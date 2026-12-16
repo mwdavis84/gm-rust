@@ -2,11 +2,15 @@
 
 mod app;
 mod benchmark;
+#[cfg(windows)]
+mod camera;
 mod compose;
 mod flow;
 mod media;
 mod motion;
 mod notifications;
+#[cfg(windows)]
+mod player;
 mod regional;
 mod ui;
 mod viewer;

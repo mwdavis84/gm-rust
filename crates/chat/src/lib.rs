@@ -41,6 +41,7 @@ pub struct Conversation {
 pub enum Media {
     Remote(String),
     Encoded(String, Bytes),
+    Clip(Bytes),
     Illustration(&'static [u8]),
     Video {
         url: String,
@@ -48,6 +49,7 @@ pub enum Media {
     },
 }
 
+pub const MAX_VIDEO_BYTES: usize = 128 * 1024 * 1024;
 pub const MAX_IMAGES: usize = 10;
 pub const GALLERY_PAGE: usize = 40;
 

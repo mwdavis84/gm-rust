@@ -36,7 +36,15 @@ impl App {
         };
         let mut items = column![].spacing(2);
         if self.active.caps.images {
-            items = items.push(option(PHOTO, "Attach photos", Msg::Browse(i)));
+            items = items.push(option(PHOTO, "Photos and videos", Msg::Browse(i)));
+            #[cfg(windows)]
+            {
+                items = items.push(option(
+                    "M3 7h4l2-3h6l2 3h4v13H3ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+                    "Camera",
+                    Msg::Camera(id, i),
+                ));
+            }
         }
         items = items.push(option(
             plans::CALENDAR,
@@ -133,7 +141,7 @@ impl App {
         if let Some(n) = c.sending_images() {
             above = above.push(
                 text(format!(
-                    "Sending {n} image{}",
+                    "Sending {n} attachment{}",
                     if n == 1 { "" } else { "s" }
                 ))
                 .size(13)
@@ -172,7 +180,11 @@ impl App {
                     .center(66)
                     .style(panel(p.base, 9.))
                     .into(),
-                Msg::View(Action::Show(id, m.clone())),
+                Msg::View(if matches!(m, Media::Clip(_)) {
+                    Action::Play(id, i, m.clone())
+                } else {
+                    Action::Show(id, m.clone())
+                }),
             );
             let remove = button(container(icon(CLOSE, Color::WHITE, 13., false)).center(21))
                 .style(flat(rgb(0x25292f), rgb(0xc44154), 13.))
@@ -246,20 +258,23 @@ impl App {
                 .width(w)
                 .height(w)
                 .into(),
+            Media::Clip(_) => container(icon(PLAY, Color::WHITE, 22., true))
+                .center(w)
+                .style(panel(rgb(0x272d39), 8.))
+                .into(),
             Media::Video { preview, .. } => preview
                 .as_ref()
                 .map(|s| self.pool.view(s.clone(), None, w, w, false))
                 .unwrap_or_else(|| space().width(w).height(w).into()),
         }
     }
-    fn video_tile(&self, i: usize, m: &Media, p: Colors, w: f32, h: f32) -> View<'static> {
-        let Media::Video { url, preview } = m else {
-            unreachable!()
-        };
-        let poster = preview
-            .as_ref()
-            .map(|s| self.pool.view(s.clone(), None, w, h, false))
-            .unwrap_or_else(|| space().width(w).height(h).into());
+    fn video_tile(&self, id: Id, i: usize, m: &Media, p: Colors, w: f32, h: f32) -> View<'static> {
+        let poster = match m {
+            Media::Video { preview, .. } => preview.as_ref(),
+            _ => None,
+        }
+        .map(|s| self.pool.view(s.clone(), None, w, h, false))
+        .unwrap_or_else(|| space().width(w).height(h).into());
         let play = container(icon(PLAY, Color::WHITE, 22., true))
             .center(43)
             .style(panel(Color::from_rgba(0., 0., 0., 0.72), 24.));
@@ -271,7 +286,7 @@ impl App {
                 .align_x(Center)
                 .align_y(Center)
         ];
-        clickable(tile.into(), Msg::View(Action::Play(i, url.clone())))
+        clickable(tile.into(), Msg::View(Action::Play(id, i, m.clone())))
     }
     pub(super) fn message_media(
         &self,
@@ -281,8 +296,8 @@ impl App {
         e: &Entry,
         p: Colors,
     ) -> View<'static> {
-        if matches!(m, Media::Video { .. }) {
-            self.video_tile(i, m, p, 302., 170.)
+        if matches!(m, Media::Video { .. } | Media::Clip(_)) {
+            self.video_tile(id, i, m, p, 302., 170.)
         } else {
             clickable(
                 self.picture(m, 302.),
@@ -307,8 +322,8 @@ impl App {
                 let mut tiles = row![].spacing(6);
                 for item in g.items.iter().skip(j * cols).take(cols) {
                     let m = &item.image;
-                    let tile = if matches!(m, Media::Video { .. }) {
-                        self.video_tile(i, m, p, d, d)
+                    let tile = if matches!(m, Media::Video { .. } | Media::Clip(_)) {
+                        self.video_tile(id, i, m, p, d, d)
                     } else {
                         clickable(
                             container(self.thumb(m, d))
@@ -424,7 +439,7 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .into(),
-            Media::Video { .. } => unreachable!(),
+            Media::Video { .. } | Media::Clip(_) => unreachable!(),
         };
         let canvas: View<'static> = Element::new(Canvas {
             id,
@@ -518,6 +533,93 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .style(panel(rgb(0x111317), 0.)),
+        )
+    }
+}
+#[cfg(windows)]
+impl App {
+    pub(super) fn player_view(&self, id: Id, v: &crate::player::Player) -> View<'static> {
+        use crate::player::Control;
+        let p = Colors::new(true);
+        let state = v.state.lock().unwrap().clone();
+        let title = row![
+            space().width(Fill),
+            tool(CLOSE, "Close · Esc", Msg::View(Action::Close(id)), p)
+        ]
+        .align_y(Center);
+        let mut middle = column![].align_x(Center).spacing(18);
+        if let Some(e) = state.error {
+            middle = middle.push(text(e).size(15).color(p.muted));
+            if v.file.is_some() {
+                middle = middle.push(action(
+                    "Open in default player",
+                    Msg::View(Action::External),
+                    p,
+                ));
+            }
+        } else if let Some(frame) = state.frame {
+            middle = middle.push(responsive(move |size| {
+                let scale =
+                    (size.width / frame.width as f32).min(size.height / frame.height as f32);
+                let w = frame.width as f32 * scale;
+                let mut strips = column![];
+                for (h, band) in &frame.bands {
+                    strips = strips.push(
+                        iced::widget::image(band.clone())
+                            .width(w)
+                            .height(*h as f32 * scale)
+                            .content_fit(iced::ContentFit::Fill),
+                    );
+                }
+                container(strips).center(Fill).into()
+            }));
+        } else {
+            middle = middle.push(text("Opening video…").size(16).color(p.muted));
+        }
+        let ms = v.dragging.unwrap_or(state.elapsed);
+        let time = |n: u64| format!("{}:{:02}", n / 60000, n / 1000 % 60);
+        let controls = row![
+            tool(
+                if state.playing {
+                    "M8 5v14m8-14v14"
+                } else {
+                    PLAY
+                },
+                if state.playing { "Pause" } else { "Play" },
+                Msg::View(Action::Control(Control::Toggle)),
+                p
+            ),
+            text(time(ms)).size(13).color(p.ink),
+            iced::widget::slider(0.0..=state.length.max(1) as f64, ms as f64, |x| Msg::View(
+                Action::Drag(x as u64)
+            ))
+            .on_release(Msg::View(Action::Release)),
+            text(time(state.length)).size(13).color(p.ink),
+            tool(
+                if state.muted {
+                    "M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6l-6 6"
+                } else {
+                    "M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q6 7 0 14"
+                },
+                if state.muted { "Unmute" } else { "Mute" },
+                Msg::View(Action::Control(Control::Mute)),
+                p
+            )
+        ]
+        .spacing(10)
+        .align_y(Center);
+        opaque(
+            container(column![
+                container(title).padding([0, 12]).height(48).align_y(Center),
+                container(middle).center(Fill),
+                container(controls)
+                    .height(64)
+                    .padding([0, 12])
+                    .align_y(Center)
+            ])
+            .style(panel(Color::BLACK, 0.))
+            .width(Fill)
+            .height(Fill),
         )
     }
 }

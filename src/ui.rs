@@ -221,7 +221,7 @@ impl App {
                 .width(w)
                 .height(w * 0.48125)
                 .into(),
-            Media::Video { .. } => space().into(),
+            Media::Video { .. } | Media::Clip(_) => space().into(),
         }
     }
     fn scale(&self, id: Id) -> f32 {
@@ -1436,7 +1436,7 @@ impl App {
             scene = scene.push(tab::layer(
                 id,
                 self.gallery_view(id, p),
-                !self.layers.images.contains_key(&id),
+                !self.layers.images.contains_key(&id) && !self.layers.playing(id),
             ));
         }
         if let Some((w, which, time)) = &d.panel
@@ -1559,6 +1559,12 @@ impl App {
                 ),
                 true,
             ));
+        }
+        #[cfg(windows)]
+        if let Some(v) = &self.layers.player
+            && v.window == id
+        {
+            scene = scene.push(tab::layer(id, self.player_view(id, v), true));
         }
         scene.into()
     }

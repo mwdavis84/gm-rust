@@ -14,6 +14,20 @@ fn sidebar_bounds_work_independently_of_conversation_count() {
     assert_eq!(sidebar.offset, 0.);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn closing_a_loading_video_discards_late_results() {
+    let mut app = local().await;
+    let id = app.main;
+    let clip = Media::Clip(chat_service::Bytes::from_static(b"\0\0\0\x18ftypmp42"));
+    let pending = app.update(Msg::View(viewer::Action::Play(id, 0, clip)));
+    assert!(app.layers.playing(id));
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(!app.layers.playing(id));
+    run(&mut app, pending).await;
+    assert!(!app.layers.playing(id));
+}
+
 #[tokio::test]
 async fn filtering_keeps_message_cache_and_resets_the_scroll_position() {
     let mut app = local().await;

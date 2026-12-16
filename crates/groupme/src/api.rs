@@ -3,6 +3,7 @@ mod management;
 mod plans;
 mod previews;
 mod push;
+mod video;
 use crate::cache::{Cache, DAY};
 use chat_service::{
     Bytes, Draft, GALLERY_PAGE, GalleryItem, GalleryPage, Icon, MAX_IMAGES, Media, Mention,
@@ -260,6 +261,7 @@ impl Post {
                 }
             }
         }
+        video::hide_duplicate_links(&images, &mut body, &mut links, &mut mentions);
         let mut seen = std::collections::HashSet::new();
         let mut reactions: Vec<Reaction> = vec![];
         let mut add = |icon: Icon, users: Vec<String>| {
@@ -381,10 +383,10 @@ fn outgoing(draft: &Draft) -> Result<Value, String> {
     let body = &draft.body;
     let (text, codes) = encode_body(body);
     if draft.images.len() > MAX_IMAGES {
-        return Err("Choose up to 10 images.".into());
+        return Err("Choose up to 10 attachments.".into());
     }
     if (text.trim().is_empty() && draft.images.is_empty()) || text.chars().count() > 1000 {
-        return Err("Add text or images, up to 1,000 characters.".into());
+        return Err("Add text or attachments, up to 1,000 characters.".into());
     }
     let mut guid = [0u8; 16];
     getrandom::fill(&mut guid).map_err(|_| "Could not create a message ID")?;
@@ -810,17 +812,18 @@ impl Session {
             #[serde(alias = "direct_message")]
             message: Post,
         }
-        self.conversation_key(id)?;
+        let conversation = self.conversation_key(id)?;
         let mut payload = outgoing(draft)?;
         for m in &draft.images {
-            let Media::Encoded(_, data) = m else {
-                return Err("Use an attached file or clipboard image.".into());
+            let attachment = match m {
+                Media::Encoded(_, data) => json!({"type":"image","url":self.upload(data).await?}),
+                Media::Clip(data) => self.upload_clip(&conversation, data).await?,
+                _ => return Err("Use an attached photo or video.".into()),
             };
-            let url = self.upload(data).await?;
             payload["message"]["attachments"]
                 .as_array_mut()
                 .unwrap()
-                .push(json!({"type":"image","url":url}));
+                .push(attachment);
         }
         let path = if let Some(peer) = id.strip_prefix("dm:") {
             let mut direct = payload["message"].take();

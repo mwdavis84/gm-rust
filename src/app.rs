@@ -237,6 +237,8 @@ pub enum Msg {
     Page(u64, usize, String, Result<Vec<Message>, String>),
     Cached(u64, usize, Vec<Message>),
     Browse(usize),
+    #[cfg(windows)]
+    Camera(Id, usize),
     Drop(Id, PathBuf),
     Files(u64, usize, Vec<PathBuf>),
     Paste(usize),
@@ -401,7 +403,7 @@ impl Chat {
     fn add_images(&mut self, images: Vec<Result<Media, String>>) {
         for image in images {
             if self.slots() == 0 {
-                self.notice = "Up to 10 images per message.".into();
+                self.notice = "Up to 10 attachments per message.".into();
                 break;
             }
             match image {
@@ -426,7 +428,7 @@ fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
                 paths
                     .into_iter()
                     .take(MAX_IMAGES)
-                    .map(compose::file)
+                    .map(compose::attachment)
                     .collect()
             })
             .await
@@ -504,7 +506,13 @@ impl App {
         let task = open.then(move |id| {
             if capture {
                 Task::perform(
-                    tokio::time::sleep(std::time::Duration::from_millis(600)),
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        if std::env::args().any(|s| s == "--video-test") {
+                            3100
+                        } else {
+                            600
+                        },
+                    )),
                     |_| Msg::Capture,
                 )
             } else {
@@ -594,6 +602,17 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             self.feed(),
+            #[cfg(windows)]
+            if let Some(player) = &self.layers.player {
+                let ms = if player.state.lock().unwrap().playing {
+                    30
+                } else {
+                    120
+                };
+                iced::time::every(std::time::Duration::from_millis(ms)).map(|_| Msg::Done)
+            } else {
+                Subscription::none()
+            },
             iced::time::every(std::time::Duration::from_secs(15))
                 .map(|_| planning::msg(planning::Op::Clock)),
             if self.fx.burst.is_some() || self.desktop.animated() {
@@ -736,7 +755,7 @@ impl App {
                     || self.picker.is_some()
                     || self.layers.open(self.main) => {}
             Msg::Escape(id)
-                if !self.layers.images.contains_key(&id)
+                if !self.layers.open(id)
                     && self
                         .desktop
                         .panel
@@ -1321,13 +1340,38 @@ impl App {
                 let i = self.index(id);
                 return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
+            #[cfg(windows)]
+            Msg::Camera(id, i) if self.showing(id, i) && self.active.caps.images => {
+                self.desktop.panel = None;
+                let c = &mut self.chats[i];
+                if c.slots() == 0 || c.preparing != 0 {
+                    c.notice = "Finish preparing attachments or remove one first.".into();
+                    return Task::none();
+                }
+                c.notice.clear();
+                c.preparing += 1;
+                let epoch = self.epoch;
+                return crate::viewer::native_window(id).then(move |hwnd| {
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || crate::camera::capture(hwnd))
+                                .await
+                                .unwrap_or_else(|_| Err("Camera unavailable".into()))
+                        },
+                        move |r| Msg::Attach(epoch, i, r.transpose().into_iter().collect()),
+                    )
+                });
+            }
             Msg::Browse(i) if self.active.caps.images => {
                 self.desktop.panel = None;
                 let epoch = self.epoch;
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
+                            .add_filter(
+                                "Photos and videos",
+                                &["png", "jpg", "jpeg", "gif", "webp", "mp4"],
+                            )
                             .pick_files()
                             .await
                             .unwrap_or_default()
@@ -1343,7 +1387,7 @@ impl App {
                 c.notice.clear();
                 let slots = c.slots();
                 if paths.len() > slots {
-                    c.notice = "Up to 10 images per message.".into();
+                    c.notice = "Up to 10 attachments per message.".into();
                     paths.truncate(slots)
                 }
                 if !paths.is_empty() {
@@ -1530,6 +1574,12 @@ impl App {
                             c.tail += 1;
                         }
                         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                            if std::env::args().any(|s| s == "--video-test")
+                                && let Ok(clip) =
+                                    compose::attachment("target/color-sample.mp4".into())
+                            {
+                                return self.media_action(viewer::Action::Play(self.main, i, clip));
+                            }
                             if std::env::args().any(|s| s == "--attach") {
                                 return self.desktop_action(Command::Add(self.main, i));
                             }

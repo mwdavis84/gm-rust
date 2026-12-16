@@ -8,7 +8,7 @@ publish = false
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chat-service = { path = "../chat" }
 async-trait = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
@@ -16,6 +16,7 @@ tokio-tungstenite = { version="0.28", features=["native-tls"] }
 futures-util = {version="0.3", features=["sink"]}
 webbrowser = "1"
 url = "2"
+linkify = "0.10"
 getrandom = "0.3"
 sha2 = "0.10"
 base64 = "0.22"

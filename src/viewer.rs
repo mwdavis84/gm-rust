@@ -70,14 +70,34 @@ pub struct Layers {
     pub galleries: HashSet<Id>,
     pub images: HashMap<Id, Viewer>,
     videos: HashMap<String, Arc<tempfile::TempPath>>,
-    pub downloading: HashSet<String>,
+    #[cfg(windows)]
+    pub player: Option<crate::player::Player>,
     serial: u64,
 }
 impl Layers {
+    pub fn playing(&self, id: Id) -> bool {
+        #[cfg(windows)]
+        {
+            self.player.as_ref().is_some_and(|p| p.window == id)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            false
+        }
+    }
     pub fn open(&self, id: Id) -> bool {
+        #[cfg(windows)]
+        if self.player.as_ref().is_some_and(|v| v.window == id) {
+            return true;
+        }
         self.galleries.contains(&id) || self.images.contains_key(&id)
     }
     pub fn remove(&mut self, id: Id) {
+        #[cfg(windows)]
+        if self.player.as_ref().is_some_and(|v| v.window == id) {
+            self.player = None;
+        }
         self.galleries.remove(&id);
         self.images.remove(&id);
     }
@@ -105,8 +125,23 @@ pub enum Action {
     Zoom(Id, f32),
     Save(Id),
     Saved(Id, u64, u64, Result<bool, String>),
-    Play(usize, String),
-    Ready(u64, usize, String, Result<Arc<tempfile::TempPath>, String>),
+    Play(Id, usize, Media),
+    Ready(
+        u64,
+        Id,
+        usize,
+        u64,
+        Option<String>,
+        Result<Arc<tempfile::TempPath>, String>,
+    ),
+    #[cfg(windows)]
+    Control(crate::player::Control),
+    #[cfg(windows)]
+    Drag(u64),
+    #[cfg(windows)]
+    Release,
+    #[cfg(windows)]
+    External,
     Played(u64, usize, Result<(), String>),
 }
 impl App {
@@ -200,6 +235,11 @@ impl App {
                 );
             }
             Action::Close(id) => {
+                #[cfg(windows)]
+                if self.layers.player.as_ref().is_some_and(|p| p.window == id) {
+                    self.layers.player = None;
+                    return Task::none();
+                }
                 if self.layers.images.remove(&id).is_none() {
                     self.layers.galleries.remove(&id);
                 }
@@ -240,38 +280,112 @@ impl App {
                     }
                 }
             }
-            Action::Play(i, url) => {
-                if let Some(file) = self.layers.videos.get(&url) {
-                    return play(epoch, i, file.clone());
+            Action::Play(id, i, media) if self.showing(id, i) => {
+                self.layers.serial += 1;
+                let serial = self.layers.serial;
+                #[cfg(windows)]
+                {
+                    self.layers.player = Some(crate::player::Player::new(id, serial));
                 }
-                if !self.layers.downloading.insert(url.clone()) {
-                    return Task::none();
+                #[cfg(not(windows))]
+                {
+                    self.chats[i].notice = "Loading video…".into();
                 }
+                let key = match &media {
+                    Media::Video { url, .. } => Some(url.clone()),
+                    _ => None,
+                };
+                let cached = key
+                    .as_ref()
+                    .and_then(|u| self.layers.videos.get(u))
+                    .cloned();
                 let service = self.active.service.clone();
-                let key = url.clone();
-                self.chats[i].notice = "Loading video…".into();
                 return Task::perform(
                     async move {
-                        let data = service.video(&key).await?;
+                        if let Some(f) = cached {
+                            return Ok(f);
+                        }
+                        let data = match media {
+                            Media::Clip(bytes) => bytes,
+                            Media::Video { url, .. } => service.video(&url).await?,
+                            _ => return Err("Video unavailable".into()),
+                        };
                         tokio::task::spawn_blocking(move || video_file(data))
                             .await
                             .map_err(|_| "Video unavailable")?
                     },
-                    move |r| Msg::View(Action::Ready(epoch, i, url.clone(), r)),
+                    move |r| Msg::View(Action::Ready(epoch, id, i, serial, key.clone(), r)),
                 );
             }
-            Action::Ready(e, i, key, r) if e == epoch => {
-                self.layers.downloading.remove(&key);
+            Action::Ready(e, id, i, serial, key, r) if e == epoch && self.showing(id, i) => {
+                #[cfg(windows)]
+                if self
+                    .layers
+                    .player
+                    .as_ref()
+                    .is_none_or(|p| p.serial != serial)
+                {
+                    return Task::none();
+                }
                 match r {
                     Ok(file) => {
-                        if self.layers.videos.len() >= 4 {
-                            self.layers.videos.clear();
+                        if let Some(key) = key {
+                            if self.layers.videos.len() >= 4 {
+                                self.layers.videos.clear();
+                            }
+                            self.layers.videos.insert(key, file.clone());
                         }
-                        self.layers.videos.insert(key, file.clone());
-                        self.chats[i].notice.clear();
-                        return play(epoch, i, file);
+                        #[cfg(windows)]
+                        {
+                            if let Some(p) = &mut self.layers.player {
+                                p.start(file);
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = serial;
+                            self.chats[i].notice.clear();
+                            return play(epoch, i, file);
+                        }
                     }
-                    Err(e) => self.chats[i].notice = e,
+                    Err(error) => {
+                        #[cfg(windows)]
+                        if let Some(p) = &self.layers.player {
+                            p.state.lock().unwrap().error = Some(error);
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            self.chats[i].notice = error;
+                        }
+                    }
+                }
+            }
+            #[cfg(windows)]
+            Action::Control(control) => {
+                if let Some(p) = &self.layers.player {
+                    p.send(control)
+                }
+            }
+            #[cfg(windows)]
+            Action::Drag(ms) => {
+                if let Some(p) = &mut self.layers.player {
+                    p.dragging = Some(ms);
+                }
+            }
+            #[cfg(windows)]
+            Action::Release => {
+                if let Some(p) = &mut self.layers.player
+                    && let Some(ms) = p.dragging.take()
+                {
+                    p.send(crate::player::Control::Seek(ms));
+                }
+            }
+            #[cfg(windows)]
+            Action::External => {
+                if let Some(p) = &self.layers.player
+                    && let Some(file) = &p.file
+                {
+                    return play(epoch, self.index(p.window), file.clone());
                 }
             }
             Action::Played(e, i, Err(err)) if e == epoch => self.chats[i].notice = err,
@@ -308,7 +422,9 @@ fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
 async fn save(service: Service, image: Media) -> Result<bool, String> {
     let (data, ext) = match image {
         Media::Illustration(svg) => (Bytes::from_static(svg), "svg"),
-        Media::Video { .. } => return Err("Use the video player to save this clip".into()),
+        Media::Video { .. } | Media::Clip(_) => {
+            return Err("Use the video player to save this clip".into());
+        }
         other => {
             let b = match other {
                 Media::Remote(url) => service.image(&url).await?,
@@ -541,6 +657,14 @@ impl Widget<Msg, Theme, Renderer> for Canvas {
         }
     }
 }
+#[cfg(windows)]
+pub fn native_window(id: Id) -> Task<isize> {
+    iced::window::run(id, |w| match w.window_handle().map(|h| h.as_raw()) {
+        Ok(raw_window_handle::RawWindowHandle::Win32(win)) => win.hwnd.get(),
+        _ => 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

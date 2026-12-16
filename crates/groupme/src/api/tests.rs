@@ -52,7 +52,22 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
                     .unwrap_or(0);
                 let mut input = vec![0; len];
                 reader.read_exact(&mut input).unwrap();
-                if path == "pictures" {
+                if path == "transcode" {
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|s| s.eq_ignore_ascii_case("X-Conversation-Id: 1"))
+                    );
+                    assert!(lines.iter().any(|s| {
+                        s.to_ascii_lowercase()
+                            .starts_with("content-type: multipart/form-data; boundary=")
+                    }));
+                    assert!(
+                        String::from_utf8_lossy(&input)
+                            .contains("name=\"file\"; filename=\"video.mp4\"")
+                    );
+                    assert!(input.windows(8).any(|b| b == b"1234ftyp"));
+                } else if path == "pictures" {
                     assert_eq!(input, b"GIF89a");
                     assert!(
                         lines
@@ -330,6 +345,39 @@ fn mention_offsets_follow_encoded_powerups_and_astral_unicode() {
     assert_eq!(decoded.body, body);
     assert_eq!(decoded.mentions, mentions);
 }
+#[test]
+fn video_links_disappear_only_for_the_attached_clip() {
+    let base = "https://v.groupme.com/123/2022-07-05T16:50:18Z/4087b1e3";
+    let clip = format!("{base}.1920x1080r90.mp4");
+    let other = format!("{base}4.mp4");
+    let decode = |text: &str, attached: bool| {
+        let mut attachments = vec![
+            json!({"type":"inline_downloader","url":base}),
+            json!({"type":"link","url":other}),
+        ];
+        if attached {
+            attachments.push(json!({"type":"video","url":clip}));
+        }
+        if let Some(index) = text.find("@Mia") {
+            attachments.push(json!({"type":"mentions","user_ids":["42"],"loci":[[index,4]]}));
+        }
+        let post: Post = serde_json::from_value(
+            json!({"id":"15","created_at":8,"text":text,"attachments":attachments}),
+        )
+        .unwrap();
+        post.message("1", &Icon::default())
+    };
+    let m = decode(&clip, true);
+    assert!(m.body.is_empty());
+    assert_eq!(m.links.len(), 1);
+    assert_eq!(m.links[0].url, other);
+    let m = decode(&format!("Watch {clip} @Mia {other}"), true);
+    assert_eq!(m.body, format!("Watch @Mia {other}"));
+    assert_eq!(&m.body[m.mentions[0].range.clone()], "@Mia");
+    assert_eq!(decode(&format!("caption\n{clip}"), true).body, "caption");
+    assert_eq!(decode(&clip, false).body, clip);
+}
+
 #[tokio::test]
 async fn newer_local_read_marker_caps_server_counts() {
     let first = "groups?omit=memberships&page=1&per_page=50&include=unread_count";
@@ -841,5 +889,44 @@ async fn calendar_create_includes_recurrence_reminders_and_offset() {
         .unwrap()
         .unwrap();
     assert_eq!(created.key.1, "abc-9");
+    worker.join().unwrap();
+}
+#[tokio::test]
+async fn clip_upload_and_transcode_before_post() {
+    let (service, worker) = fixture(vec![
+        (
+            "POST transcode",
+            200,
+            r#"{"status_url":"https://video.groupme.com/status?job=abc"}"#,
+        ),
+        (
+            "status?job=abc",
+            201,
+            r#"{"status":"complete","url":"https://v.groupme.com/1/a.mp4","thumbnail_url":"https://v.groupme.com/1/a.jpg"}"#,
+        ),
+        (
+            r#"POST groups/1/messages|{"message":{"text":"hello","attachments":[{"type":"video","url":"https://v.groupme.com/1/a.mp4","preview_url":"https://v.groupme.com/1/a.jpg"}]}}"#,
+            201,
+            r#"{"response":{"message":{"id":"99","created_at":32,"text":"hello","attachments":[{"type":"video","url":"https://v.groupme.com/1/a.mp4","preview_url":"https://v.groupme.com/1/a.jpg"}]}}}"#,
+        ),
+    ]);
+    let message = service
+        .send(
+            "1",
+            Draft {
+                body: "hello".into(),
+                images: vec![Media::Clip(Bytes::from_static(b"1234ftyp"))],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        message.media,
+        Some(Media::Video {
+            preview: Some(_),
+            ..
+        })
+    ));
     worker.join().unwrap();
 }

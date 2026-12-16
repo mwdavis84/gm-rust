@@ -479,6 +479,27 @@ fn encoded(bytes: Vec<u8>) -> Result<Media, String> {
         bytes.into(),
     ))
 }
+pub fn attachment(path: PathBuf) -> Result<Media, String> {
+    use std::io::Read;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    {
+        let file = std::fs::File::open(path).map_err(|_| "Cannot open video")?;
+        let mut bytes = Vec::new();
+        file.take(chat_service::MAX_VIDEO_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "Could not read video")?;
+        if bytes.len() > chat_service::MAX_VIDEO_BYTES {
+            return Err("Choose a video under 128 MiB".into());
+        }
+        if bytes.get(4..8) != Some(b"ftyp") {
+            return Err("Choose an MP4 video".into());
+        }
+        return Ok(Media::Clip(bytes.into()));
+    }
+    file(path)
+}
 pub fn file(path: PathBuf) -> Result<Media, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|_| "Cannot open image.")?;
