@@ -23,6 +23,9 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
     Ok(Inbox { rows, warning })
 }
 pub enum Panel {
+    Add(usize, iced::Point),
+    Info(usize),
+    Plans(usize),
     Profile(User),
     Members(usize),
     Common(User),
@@ -30,6 +33,7 @@ pub enum Panel {
 }
 #[derive(Default)]
 pub struct Desktop {
+    pub planner: planning::Planner,
     pub manage: manage::Management,
     pub open: bool,
     pub narrow: bool,
@@ -44,6 +48,9 @@ pub struct Desktop {
 }
 #[derive(Clone)]
 pub enum Command {
+    Add(Id, usize),
+    Anchor(Id, usize, iced::Point),
+    Info(Id, usize),
     Size(Id, f32),
     Back,
     MarkAll,
@@ -107,6 +114,7 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.planner = Default::default();
         self.manage = Default::default();
         self.open = false;
         self.transition = None;
@@ -235,9 +243,27 @@ impl App {
         let epoch = self.epoch;
         let service = self.active.service.clone();
         match action {
+            Add(id, i) if self.showing(id, i) => return crate::ui::tab::anchor(id, i),
+            Anchor(id, i, pt) if self.showing(id, i) => {
+                self.fx.hover = None;
+                self.desktop.panel = Some((id, Panel::Add(i, pt), Instant::now()));
+            }
+            Size(id, _) if matches!(self.desktop.panel,Some((w,Panel::Add(..),_)) if id==w) => {
+                self.desktop.panel = None;
+                return self.desktop_action(action);
+            }
+            Info(id, i) if self.showing(id, i) => {
+                self.fx.hover = None;
+                self.desktop.panel = Some((id, Panel::Info(i), Instant::now()));
+            }
             Size(id, w) if id == self.main => {
                 self.desktop.narrow = w < 600.;
                 self.desktop.wide = w >= 1200.;
+                if self.desktop.wide
+                    && matches!(self.desktop.panel,Some((w,Panel::Info(_),_)) if w==id)
+                {
+                    self.desktop.panel = None;
+                }
                 self.desktop.compact_header = w < 805.;
                 self.desktop.transition = None;
             }

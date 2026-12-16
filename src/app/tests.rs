@@ -724,3 +724,230 @@ async fn replies_preserve_powerups_and_sends_jump_even_when_away() {
         assert_eq!(app.desktop.wide, wide);
     }
 }
+
+#[tokio::test]
+async fn compose_poll_vote_revote_and_confirm_end_in_local_mode() {
+    use chat_service::{MessageKind, Phase, PlanData, Section::Polls};
+    use planning::{Field, Op, Page, Toggle, msg};
+    let mut app = local().await;
+    let w = app.main;
+    dispatch(&mut app, Msg::Desk(Command::Info(w, 0))).await;
+    assert!(matches!(
+        app.desktop.panel,
+        Some((_, desktop::Panel::Info(0), _))
+    ));
+    dispatch(&mut app, Msg::Desk(Command::Close)).await;
+    assert!(app.desktop.panel.is_none());
+    dispatch(&mut app, msg(Op::Open(w, 0, Polls, Page::Form))).await;
+    dispatch(&mut app, msg(Op::Submit)).await;
+    assert!(!app.desktop.planner.error.is_empty());
+    for (field, value) in [
+        (Field::Title, "Lunch?"),
+        (Field::Choice(0), "Pizza"),
+        (Field::Choice(1), "Ramen"),
+    ] {
+        dispatch(&mut app, msg(Op::Input(field, value.into()))).await;
+    }
+    dispatch(&mut app, msg(Op::Toggle(Toggle::Public))).await;
+    dispatch(&mut app, msg(Op::Toggle(Toggle::Multi))).await;
+    dispatch(&mut app, msg(Op::Submit)).await;
+    assert!(app.desktop.panel.is_none());
+    let MessageKind::Plan(key) = app.chats[0].entries.back().unwrap().kind.clone() else {
+        panic!("missing poll")
+    };
+    assert_eq!(key.0, Polls);
+    for choice in ["1", "2", "1"] {
+        dispatch(&mut app, msg(Op::Vote(0, key.clone(), choice.into()))).await;
+    }
+    dispatch(
+        &mut app,
+        msg(Op::Open(w, 0, Polls, Page::Detail(key.1.clone()))),
+    )
+    .await;
+    let PlanData::Poll(q) = &app.chats[0].board.items[&key].data else {
+        panic!()
+    };
+    assert_eq!(q.selected, ["2"]);
+    assert_eq!(q.options[1].count, Some(1));
+    assert!(q.options[1].voters.is_empty());
+    dispatch(&mut app, msg(Op::Confirm(true))).await;
+    dispatch(&mut app, Msg::Escape(w)).await;
+    dispatch(&mut app, msg(Op::Submit)).await;
+    assert_eq!(app.chats[0].board.items[&key].state, Phase::Active);
+    dispatch(&mut app, msg(Op::Confirm(true))).await;
+    dispatch(&mut app, msg(Op::Submit)).await;
+    dispatch(&mut app, msg(Op::Open(w, 0, Polls, Page::List))).await;
+    assert_eq!(app.chats[0].board.items[&key].state, Phase::Past);
+    assert!(
+        app.chats[0]
+            .board
+            .items
+            .values()
+            .any(|x| x.state == Phase::Cancelled)
+    );
+}
+
+#[tokio::test]
+async fn calendar_inline_rsvp_create_edit_cancel_and_reopen() {
+    use chat_service::{MessageKind, Phase, PlanData, Rsvp, Section::Calendar};
+    use planning::{Field, Op, Page, Toggle, msg};
+    let mut app = local().await;
+    let w = app.main;
+    for op in [
+        Op::Open(w, 0, Calendar, Page::Form),
+        Op::Input(Field::Title, "Game night".into()),
+        Op::Toggle(Toggle::AllDay),
+        Op::Reminder(0, Some(900)),
+        Op::Input(Field::Capacity, "10".into()),
+        Op::Toggle(Toggle::Waitlist),
+        Op::Submit,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert!(app.desktop.panel.is_none(), "{}", app.desktop.planner.error);
+    let MessageKind::Plan(key) = app.chats[0].entries.back().unwrap().kind.clone() else {
+        panic!("missing event")
+    };
+    for a in [
+        Some(Rsvp::Declined),
+        None,
+        Some(Rsvp::Going),
+        Some(Rsvp::Maybe),
+    ] {
+        dispatch(&mut app, msg(Op::Answer(0, key.clone(), a, false))).await;
+        let PlanData::Event(e) = &app.chats[0].board.items[&key].data else {
+            panic!()
+        };
+        assert_eq!(e.answer(&app.active.me.id), a);
+        assert!(e.spec.all_day && e.spec.waitlist);
+        assert_eq!(e.spec.reminders, [900]);
+        assert!(e.spec.end > e.spec.start);
+    }
+    for op in [
+        Op::Open(w, 0, Calendar, Page::Detail(key.1.clone())),
+        Op::Edit,
+        Op::Input(Field::Title, "Games and tacos".into()),
+        Op::Submit,
+        Op::Confirm(true),
+        Op::Submit,
+        Op::Open(w, 0, Calendar, Page::List),
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    let v = &app.chats[0].board.items[&key];
+    assert_eq!(v.title, "Games and tacos");
+    assert_eq!(v.state, Phase::Cancelled);
+    assert!(
+        app.active
+            .service
+            .change_plan(
+                &app.chats[0].id,
+                Some(&key.1),
+                chat_service::PlanChange::Respond(Some(Rsvp::Going), false)
+            )
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn recurring_event_distinguishes_one_occurrence_from_the_series() {
+    use chat_service::{Cadence, Phase, PlanData, Rsvp, Section::Calendar};
+    use planning::{Field, Op, Page, Toggle, msg};
+    let mut app = local().await;
+    let w = app.main;
+    for op in [
+        Op::Open(w, 0, Calendar, Page::Form),
+        Op::Input(Field::Title, "Weekly ride".into()),
+        Op::Repeat(Some(Cadence::Weekly)),
+        Op::Input(Field::Count, "3".into()),
+        Op::Submit,
+        Op::Open(w, 0, Calendar, Page::List),
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    let keys = app.chats[0]
+        .board
+        .items
+        .values()
+        .filter(|p| p.title == "Weekly ride")
+        .map(|p| p.key.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(keys.len(), 3);
+    dispatch(
+        &mut app,
+        msg(Op::Answer(0, keys[0].clone(), Some(Rsvp::Maybe), false)),
+    )
+    .await;
+    for (i, key) in keys.iter().enumerate() {
+        let PlanData::Event(e) = &app.chats[0].board.items[key].data else {
+            panic!()
+        };
+        assert_eq!(
+            e.answer(&app.active.me.id),
+            Some(if i == 0 { Rsvp::Maybe } else { Rsvp::Going })
+        );
+    }
+    dispatch(
+        &mut app,
+        msg(Op::Answer(0, keys[1].clone(), Some(Rsvp::Declined), true)),
+    )
+    .await;
+    for key in &keys {
+        let PlanData::Event(e) = &app.chats[0].board.items[key].data else {
+            panic!()
+        };
+        assert_eq!(e.answer(&app.active.me.id), Some(Rsvp::Declined));
+    }
+    for op in [
+        Op::Open(w, 0, Calendar, Page::Detail(keys[1].1.clone())),
+        Op::Toggle(Toggle::Series),
+        Op::Confirm(true),
+        Op::Submit,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    for k in keys {
+        assert_eq!(app.chats[0].board.items[&k].state, Phase::Cancelled);
+    }
+}
+#[tokio::test]
+async fn schedule_picker_back_and_reminders() {
+    use planning::{Field, Op, Page, msg};
+    let mut app = local().await;
+    let w = app.main;
+    dispatch(
+        &mut app,
+        msg(Op::Open(w, 0, chat_service::Section::Calendar, Page::Form)),
+    )
+    .await;
+    let original = app.desktop.planner.form.start_day.clone();
+    for op in [
+        Op::Picker(Field::StartDay),
+        Op::Month(true),
+        Op::Dismiss,
+        Op::Reminder(0, Some(900)),
+        Op::Reminder(1, Some(900)),
+        Op::Reminder(1, Some(3600)),
+        Op::Reminder(0, None),
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert_eq!(app.desktop.planner.form.start_day, original);
+    assert_eq!(app.desktop.planner.form.spec.reminders, [3600]);
+    let day = chrono::NaiveDate::from_ymd_opt(2040, 2, 29).unwrap();
+    for op in [
+        Op::Picker(Field::StartDay),
+        Op::Day(day),
+        Op::Picker(Field::StartTime),
+        Op::Time(Some(23), Some(45)),
+        Op::AcceptTime,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    let f = &app.desktop.planner.form;
+    assert_eq!(crate::regional::REGION.parse_day(&f.start_day), Some(day));
+    assert_eq!(
+        crate::regional::REGION.parse_day(&f.end_day),
+        day.succ_opt()
+    );
+}

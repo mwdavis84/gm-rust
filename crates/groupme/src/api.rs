@@ -1,5 +1,6 @@
 mod direct;
 mod management;
+mod plans;
 mod previews;
 mod push;
 use crate::cache::{Cache, DAY};
@@ -108,6 +109,8 @@ pub struct Post {
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    event_id: Option<Value>,
+    poll_id: Option<Value>,
     reply_id: Option<String>,
     base_reply_id: Option<String>,
     url: Option<String>,
@@ -135,6 +138,15 @@ impl Post {
             || self.sender_id.as_deref() == Some("system");
         let kind = if self.deleted_at.is_some() {
             K::Deleted
+        } else if let Some(key) = plans::reference(&event, &self.attachments) {
+            if event["type"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("calendar.event.user."))
+            {
+                K::PlanNotice(key)
+            } else {
+                K::Plan(key)
+            }
         } else if system {
             match event["type"].as_str() {
                 Some("message.deleted") => K::Deletion(

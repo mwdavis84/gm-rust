@@ -13,6 +13,17 @@ pub async fn connect() -> Result<Service> {
 
 #[async_trait]
 impl ChatService for api::Session {
+    async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
+        self.load_plans(chat, section, id).await
+    }
+    async fn change_plan(
+        &self,
+        chat: &str,
+        id: Option<&str>,
+        change: PlanChange,
+    ) -> Result<Option<Plan>> {
+        self.submit_plan(chat, id, change).await
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             send: true,

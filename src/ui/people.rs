@@ -174,6 +174,20 @@ impl App {
     }
     pub(super) fn dialog(&self, id: Id, which: &Panel, t: f32, p: Colors) -> View<'_> {
         let (title, body): (&str, View<'_>) = match which {
+            Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
+            Panel::Info(i) => {
+                let rail = crate::motion::slide(opaque(self.info_rail(id, *i, p)), 1. - t);
+                return opaque(
+                    mouse_area(
+                        container(rail)
+                            .align_right(Fill)
+                            .height(Fill)
+                            .style(panel(Color::from_rgba(0., 0., 0., 0.28 * t), 0.)),
+                    )
+                    .on_press(Msg::Desk(Cmd::Close)),
+                );
+            }
+            Panel::Plans(i) => self.plans_dialog(id, *i, p),
             Panel::Profile(u) => {
                 let shared = self.desktop.shared.get(&u.id);
                 let label = match shared {
@@ -289,7 +303,9 @@ impl App {
         let card = container(column![header, body].spacing(12))
             .padding(18)
             .width(Fill)
-            .max_width(if matches!(which, Panel::Members(_)) {
+            .max_width(if matches!(which, Panel::Plans(_)) {
+                482
+            } else if matches!(which, Panel::Members(_)) {
                 456
             } else {
                 390

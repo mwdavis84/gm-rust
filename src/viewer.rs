@@ -114,7 +114,8 @@ impl App {
         let epoch = self.epoch;
         match action {
             Action::Paste(id)
-                if !self.layers.open(id)
+                if self.desktop.panel.is_none()
+                    && !self.layers.open(id)
                     && self.picker.is_none()
                     && !self.chats.is_empty()
                     && self.showing(id, self.index(id)) =>
@@ -122,6 +123,10 @@ impl App {
                 return self.update(Msg::Paste(self.index(id)));
             }
             Action::Gallery(id) => {
+                if matches!(self.desktop.panel,Some((w,crate::app::desktop::Panel::Info(_),_)) if w==id)
+                {
+                    self.desktop.panel = None;
+                }
                 let i = self.index(id);
                 self.layers.galleries.insert(id);
                 if self.chats[i].gallery.items.is_empty() {

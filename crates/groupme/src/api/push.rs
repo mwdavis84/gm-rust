@@ -101,6 +101,17 @@ impl Session {
             self.advance_count(&id, &m.id);
             return Some(Live::Message(id, Box::new(m)));
         }
+        if data["type"] == "poll.vote" {
+            let poll = &post["poll"]["data"];
+            let group = poll["conversation_id"]
+                .as_str()
+                .or_else(|| post["group_id"].as_str())?;
+            numeric(group).ok()?;
+            return Some(Live::PlanChanged(
+                group.into(),
+                chat_service::PlanKey(chat_service::Section::Polls, poll["id"].as_str()?.into()),
+            ));
+        }
         let id = post["group_id"]
             .as_str()
             .or_else(|| data["group_id"].as_str())

@@ -1,6 +1,7 @@
 mod body;
 mod manage;
 mod people;
+mod plans;
 pub mod tab;
 use crate::app::desktop::{Command as Cmd, Panel};
 pub use body::{urls, web_url};
@@ -565,6 +566,15 @@ impl App {
         use chat_service::MessageKind as K;
         if e.span == 0 {
             return space().height(0).into();
+        }
+        if let K::Plan(key) = &e.kind {
+            let mut out = column![].align_x(Center).width(Fill).spacing(6);
+            if j == 0 || e.day != c.entries[j - 1].day {
+                out = out.push(text(e.day.clone()).size(12).color(p.muted));
+            }
+            return container(out.push(self.plan_inline(id, i, key, &e.body, p)))
+                .padding([6, 12])
+                .into();
         }
         if !e.can_reply() {
             let mut events = column![].spacing(5).align_x(Center).width(Fill);
@@ -1212,19 +1222,41 @@ impl App {
             ));
         }
         let mut header = start
-            .push(self.portrait(id, &c.name, 42., c.avatar, c.photo.as_deref()))
+            .push(if c.group && !wide && !narrow {
+                let photo = if c.photo.is_some() {
+                    self.face(id, &c.name, 42., c.photo.as_deref(), false)
+                } else {
+                    avatar(&c.name, 42., c.avatar, false)
+                };
+                clickable(photo, Msg::Desk(Cmd::Info(id, i)))
+            } else {
+                self.portrait(id, &c.name, 42., c.avatar, c.photo.as_deref())
+            })
             .push(
                 column![
-                    container(
-                        text(clip(&c.name, if compact { 15 } else { 56 }))
-                            .wrapping(text::Wrapping::None)
-                            .font(font(true))
-                            .size(if compact { 16 } else { 18 })
-                            .color(p.ink)
-                    )
-                    .clip(true)
-                    .height(25)
-                    .width(Fill),
+                    {
+                        let label = container(
+                            text(clip(&c.name, if compact { 15 } else { 56 }))
+                                .wrapping(text::Wrapping::None)
+                                .font(font(true))
+                                .size(if compact { 16 } else { 18 })
+                                .color(p.ink),
+                        )
+                        .clip(true)
+                        .height(25)
+                        .width(Fill);
+                        if wide {
+                            View::from(label)
+                        } else {
+                            View::from(
+                                button(label)
+                                    .width(Fill)
+                                    .padding(0)
+                                    .style(flat(Color::TRANSPARENT, p.field, 5.))
+                                    .on_press(Msg::Desk(Cmd::Info(id, i))),
+                            )
+                        }
+                    },
                     self.member_button(id, i, p)
                 ]
                 .width(Fill)
@@ -1376,7 +1408,7 @@ impl App {
                             .height(Fill)
                             .style(panel(p.rule, 0.)),
                     )
-                    .push(self.info_rail(self.current, p))
+                    .push(self.info_rail(id, self.current, p))
             }
             panes.into()
         } else {

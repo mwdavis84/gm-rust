@@ -12,6 +12,64 @@ const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";
 
 impl App {
+    pub(super) fn attachment_menu(
+        &self,
+        id: Id,
+        i: usize,
+        pt: iced::Point,
+        t: f32,
+        p: Colors,
+    ) -> View<'static> {
+        let option = |path: &str, name: &'static str, action: Msg| {
+            button(
+                row![
+                    icon(path, p.blue, 20., false),
+                    text(name).size(15).color(p.ink)
+                ]
+                .spacing(13)
+                .align_y(Center),
+            )
+            .on_press(action)
+            .style(flat(p.side, p.active, 8.))
+            .width(Fill)
+            .padding([10, 13])
+        };
+        let mut items = column![].spacing(2);
+        if self.active.caps.images {
+            items = items.push(option(PHOTO, "Attach photos", Msg::Browse(i)));
+        }
+        items = items.push(option(
+            plans::CALENDAR,
+            "Create event",
+            plans::create(id, i, chat_service::Section::Calendar),
+        ));
+        if self.chats[i].group {
+            items = items.push(option(
+                plans::POLL,
+                "Create poll",
+                plans::create(id, i, chat_service::Section::Polls),
+            ));
+        }
+        let popup = container(items)
+            .width(216)
+            .padding(6)
+            .style(move |_| container::Style {
+                background: Some(p.side.into()),
+                border: Border::default().color(p.rule).rounded(12).width(1),
+                shadow: iced::Shadow {
+                    color: Color::BLACK.scale_alpha(0.24 * t),
+                    offset: iced::Vector::new(0., 4.),
+                    blur_radius: 18.,
+                },
+                ..Default::default()
+            });
+        let anchor = container(opaque(popup))
+            .padding(iced::Padding::default().left(pt.x))
+            .align_bottom((pt.y - 14. + (1. - t) * 18.).max(0.));
+        opaque(
+            mouse_area(container(anchor).width(Fill).height(Fill)).on_press(Msg::Desk(Cmd::Close)),
+        )
+    }
     fn editor(&self, id: Id, i: usize, c: &Chat, p: Colors) -> View<'static> {
         let display = Display::new(&c.draft);
         let images = display
@@ -144,15 +202,12 @@ impl App {
             && !c.loading
             && c.preparing == 0
             && (!c.draft.trim().is_empty() || !c.attachments.is_empty());
-        let mut controls = row![].spacing(7).align_y(Center);
-        if self.active.caps.images {
-            controls = controls.push(tool(
-                PHOTO,
-                "Attach up to 10 images · Ctrl V to paste",
-                Msg::Browse(i),
-                p,
-            ));
-        }
+        let mut controls = row![
+            container(tool(PLUS, "Add to message", Msg::Desk(Cmd::Add(id, i)), p))
+                .id(format!("add-{id:?}"))
+        ]
+        .spacing(7)
+        .align_y(Center);
         controls = controls
             .push(self.editor(id, i, c, p))
             .push(tool(SMILE, "Emoji and PowerUps", Msg::Picker(id, None), p))

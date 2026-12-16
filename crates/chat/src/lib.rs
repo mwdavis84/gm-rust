@@ -1,9 +1,11 @@
 //! UI-independent contract. IDs are opaque and unique within one service session.
 
 mod groups;
+mod plans;
 use async_trait::async_trait;
 pub use bytes::Bytes;
 pub use groups::*;
+pub use plans::*;
 use std::sync::Arc;
 
 pub type Service = Arc<dyn ChatService>;
@@ -133,6 +135,7 @@ pub enum Live {
     Connected,
     Message(String, Box<Message>),
     Changed(String),
+    PlanChanged(String, PlanKey),
     Reconnecting,
     Resync,
 }
@@ -142,6 +145,8 @@ pub enum MessageKind {
     #[default]
     Normal,
     System,
+    Plan(PlanKey),
+    PlanNotice(PlanKey),
     Joined,
     Left,
     Removed,
@@ -237,6 +242,17 @@ pub struct Capabilities {
 pub trait ChatService: Send + Sync {
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
+    }
+    async fn plans(&self, _chat: &str, _section: Section, _id: Option<&str>) -> Result<Vec<Plan>> {
+        Err("Calendar and polls unavailable".into())
+    }
+    async fn change_plan(
+        &self,
+        _chat: &str,
+        _id: Option<&str>,
+        _change: PlanChange,
+    ) -> Result<Option<Plan>> {
+        Err("Calendar and polls unavailable".into())
     }
     async fn profile(&self) -> Result<User>;
     async fn conversations(&self) -> Result<Vec<Conversation>>;

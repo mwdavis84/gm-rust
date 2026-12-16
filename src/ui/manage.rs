@@ -25,7 +25,7 @@ fn label(a: Act) -> &'static str {
         Act::Transfer => "Transfer ownership",
     }
 }
-fn primary(name: &str, msg: Option<Msg>, p: Colors, danger: bool) -> View<'static> {
+pub(super) fn primary(name: &str, msg: Option<Msg>, p: Colors, danger: bool) -> View<'static> {
     let color = if danger { rgb(0xb52b43) } else { rgb(0x007ab9) };
     button(
         container(
@@ -68,7 +68,7 @@ fn link(label: &str, msg: Msg, p: Colors, danger: bool) -> View<'static> {
     .on_press(msg)
     .into()
 }
-fn field_style(p: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
+pub(super) fn field_style(p: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |theme, status| {
         let focus = matches!(status, text_input::Status::Focused { .. });
         text_input::Style {
@@ -159,7 +159,7 @@ fn confirm(change: &Change, g: &GroupInfo, p: Colors) -> View<'static> {
 }
 
 impl App {
-    pub(super) fn info_rail(&self, i: usize, p: Colors) -> View<'static> {
+    pub(super) fn info_rail(&self, id: Id, i: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
         let item = |path: &str, name: &str, msg| {
             button(
@@ -179,7 +179,7 @@ impl App {
         };
         let mut panel_body = column![
             space().height(20),
-            self.portrait(self.main, &c.name, 118., c.avatar, c.photo.as_deref()),
+            self.portrait(id, &c.name, 118., c.avatar, c.photo.as_deref()),
             text(clip(&c.name, 60))
                 .size(21)
                 .color(p.ink)
@@ -196,26 +196,32 @@ impl App {
         panel_body = panel_body.push(space().height(10)).push(item(
             attachments::GALLERY,
             "Gallery",
-            Msg::View(Action::Gallery(self.main)),
+            Msg::View(Action::Gallery(id)),
+        ));
+        panel_body = panel_body.push(item(
+            plans::CALENDAR,
+            "Calendar",
+            plans::browse(id, i, chat_service::Section::Calendar),
         ));
         if c.group {
+            panel_body = panel_body.push(item(
+                plans::POLL,
+                "Polls",
+                plans::browse(id, i, chat_service::Section::Polls),
+            ));
             panel_body = panel_body
-                .push(item(
-                    PEOPLE,
-                    "Members",
-                    Msg::Desk(Cmd::Members(self.main, i)),
-                ))
+                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))))
                 .push(item(
                     SETTINGS,
                     "Settings",
-                    edit(Edit::Open(self.main, i, Page::Settings)),
+                    edit(Edit::Open(id, i, Page::Settings)),
                 ));
         } else if let Some(uid) = &c.peer {
             panel_body = panel_body.push(item(
                 PEOPLE,
                 "View profile",
                 Msg::Desk(Cmd::Profile(
-                    self.main,
+                    id,
                     User {
                         id: uid.clone(),
                         name: c.name.clone(),

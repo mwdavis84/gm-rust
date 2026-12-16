@@ -88,7 +88,7 @@ impl Session {
                 .ok_or("Group unavailable")?,
         )
     }
-    fn api_host(&self, version: &str) -> String {
+    pub(super) fn api_host(&self, version: &str) -> String {
         #[cfg(test)]
         if self.base.starts_with("http://127.0.0.1:") {
             return format!("{}/{version}", self.base);

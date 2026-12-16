@@ -1,10 +1,12 @@
 //! All fixture data and mutations live in this instance. No I/O, no credentials.
+mod plans;
 use async_trait::async_trait;
 use chat_service::*;
 use chrono::Utc;
 use std::sync::{Mutex, MutexGuard};
 
 struct Thread {
+    plans: Vec<Plan>,
     group: Option<GroupInfo>,
     former: Vec<Member>,
     info: Conversation,
@@ -129,6 +131,7 @@ impl Default for LocalService {
         .enumerate()
         .map(|(i, (name, kind, messages, unread))| Thread {
             group: None,
+            plans: vec![],
             former: vec![],
             info: Conversation {
                 peer: (kind == Kind::Direct).then(|| user(name).id),
@@ -161,6 +164,7 @@ impl Default for LocalService {
             info.unread = 0;
             threads.push(Thread {
                 group: None,
+                plans: vec![],
                 former: vec![],
                 info,
                 messages: vec![line(
@@ -271,6 +275,9 @@ impl Default for LocalService {
                     }
                 }
             }
+            if i == 0 {
+                t.plans = plans::seed(&me, &mut past);
+            }
             t.messages = past;
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
@@ -299,6 +306,23 @@ impl LocalService {
 
 #[async_trait]
 impl ChatService for LocalService {
+    async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
+        self.with_thread(chat, |t| {
+            Ok(t.plans
+                .iter()
+                .filter(|p| p.key.0 == section && id.is_none_or(|k| k == p.key.1))
+                .cloned()
+                .collect())
+        })
+    }
+    async fn change_plan(
+        &self,
+        chat: &str,
+        id: Option<&str>,
+        change: PlanChange,
+    ) -> Result<Option<Plan>> {
+        self.with_thread(chat, |t| self.apply_plan(t, id, change).map(Some))
+    }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             send: true,
@@ -346,6 +370,7 @@ impl ChatService for LocalService {
         };
         threads.push(Thread {
             group: None,
+            plans: vec![],
             former: vec![],
             info: info.clone(),
             messages: vec![],

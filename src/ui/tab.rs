@@ -229,3 +229,24 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             .overlay(&mut t.children[0], l, r, vp, translation)
     }
 }
+pub fn anchor(id: Id, i: usize) -> Task<Msg> {
+    struct Find(widget::Id, Option<iced::Point>);
+    impl Operation<iced::Point> for Find {
+        fn container(&mut self, id: Option<&widget::Id>, r: Rectangle) {
+            if id == Some(&self.0) {
+                self.1 = Some(r.position());
+            }
+        }
+        fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<iced::Point>)) {
+            if self.1.is_none() {
+                f(self);
+            }
+        }
+        fn finish(&self) -> operation::Outcome<iced::Point> {
+            self.1
+                .map_or(operation::Outcome::None, operation::Outcome::Some)
+        }
+    }
+    widget::operate(Find(widget::Id::from(format!("add-{id:?}")), None))
+        .map(move |pt| Msg::Desk(super::Cmd::Anchor(id, i, pt)))
+}

@@ -5,6 +5,7 @@ version = "0.1.0"
 publish = false
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chat-service = { path = "../chat" }
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }

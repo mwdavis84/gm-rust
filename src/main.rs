@@ -7,6 +7,7 @@ mod flow;
 mod media;
 mod motion;
 mod notifications;
+mod regional;
 mod ui;
 mod viewer;
 mod virtual_list;

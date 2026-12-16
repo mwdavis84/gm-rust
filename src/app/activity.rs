@@ -152,6 +152,13 @@ impl App {
     }
     pub(super) fn live(&mut self, event: Live) -> Task<Msg> {
         match event {
+            Live::PlanChanged(chat, key) => {
+                if let Some(i) = self.chats.iter().position(|c| c.id == chat)
+                    && self.chats[i].board.items.contains_key(&key)
+                {
+                    return self.planning(planning::Op::Fetch(i, key));
+                }
+            }
             Live::Connected => {
                 if std::mem::take(&mut self.fx.reconnecting) {
                     return self.sync_list();
@@ -189,8 +196,16 @@ impl App {
                     } else {
                         Task::none()
                     };
+                    let plan = if let K::Plan(key) | K::PlanNotice(key) = &m.kind
+                        && (self.chats[i].board.items.contains_key(key)
+                            || matches!(self.desktop.panel,Some((_,super::desktop::Panel::Plans(j),_)) if i==j))
+                    {
+                        self.planning(planning::Op::Fetch(i, key.clone()))
+                    } else {
+                        Task::none()
+                    };
                     let notify = self.alert(i, &m);
-                    return Task::batch([refresh, notify, self.arrival(i, *m)]);
+                    return Task::batch([plan, refresh, notify, self.arrival(i, *m)]);
                 }
                 if matches!(m.kind, chat_service::MessageKind::Deletion(_)) {
                     return Task::none();

@@ -1,6 +1,7 @@
 pub mod desktop;
 mod events;
 pub mod manage;
+pub mod planning;
 use desktop::{Command, Desktop, Inbox};
 pub mod activity;
 #[cfg(test)]
@@ -72,9 +73,9 @@ impl Entry {
                 let day = match (Local::now().date_naive() - t.date_naive()).num_days() {
                     0 => "Today".into(),
                     1 => "Yesterday".into(),
-                    _ => t.format("%b %-d").to_string(),
+                    _ => crate::regional::REGION.date(t.date_naive()),
                 };
-                (t.format("%-I:%M %p").to_string(), day)
+                (crate::regional::REGION.time(t.time()), day)
             })
             .unwrap_or_default();
         Self {
@@ -106,6 +107,7 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Chat {
+    pub board: planning::Board,
     pub admin_busy: bool,
     pub details: Option<chat_service::GroupInfo>,
     pub archived: bool,
@@ -181,6 +183,7 @@ impl Chat {
 
 #[derive(Clone)]
 pub enum Msg {
+    Plan(Box<planning::Op>),
     Manage(manage::Edit),
     Desk(Command),
     Tab(Id, bool),
@@ -591,6 +594,8 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             self.feed(),
+            iced::time::every(std::time::Duration::from_secs(15))
+                .map(|_| planning::msg(planning::Op::Clock)),
             if self.fx.burst.is_some() || self.desktop.animated() {
                 window::frames().map(|_| Msg::Tick)
             } else {
@@ -704,6 +709,19 @@ impl App {
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
+            Msg::Escape(id)
+                if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if id==w)
+                    && self.desktop.planner.form.picker.is_some() =>
+            {
+                self.desktop.planner.form.picker = None
+            }
+            Msg::Plan(op) => return self.planning(*op),
+            Msg::Escape(id)
+                if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if w==id)
+                    && self.desktop.planner.confirm =>
+            {
+                self.desktop.planner.confirm = false
+            }
             Msg::Manage(edit) => return self.manage(edit),
             Msg::Escape(id)
                 if self.desktop.manage.confirm.is_some()
@@ -1304,6 +1322,7 @@ impl App {
                 return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
             Msg::Browse(i) if self.active.caps.images => {
+                self.desktop.panel = None;
                 let epoch = self.epoch;
                 return Task::perform(
                     async {
@@ -1511,6 +1530,32 @@ impl App {
                             c.tail += 1;
                         }
                         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                            if std::env::args().any(|s| s == "--attach") {
+                                return self.desktop_action(Command::Add(self.main, i));
+                            }
+                            if std::env::args().any(|s| s == "--info") {
+                                return self.desktop_action(Command::Info(self.main, i));
+                            }
+                            for (flag, section) in [
+                                ("--calendar", chat_service::Section::Calendar),
+                                ("--polls", chat_service::Section::Polls),
+                            ] {
+                                if std::env::args().any(|s| s == flag) {
+                                    let page = if std::env::args().any(|s| s == "--create") {
+                                        planning::Page::Form
+                                    } else if std::env::args().any(|s| s == "--detail") {
+                                        planning::Page::Detail(if flag == "--calendar" {
+                                            "walk".into()
+                                        } else {
+                                            "food".into()
+                                        })
+                                    } else {
+                                        planning::Page::List
+                                    };
+                                    return self
+                                        .planning(planning::Op::Open(self.main, i, section, page));
+                                }
+                            }
                             if std::env::args().any(|s| s == "--settings") {
                                 return self.manage(manage::Edit::Open(
                                     self.main,

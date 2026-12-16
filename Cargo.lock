@@ -480,6 +480,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "chrono",
  "tokio",
 ]
 
@@ -1263,6 +1264,7 @@ dependencies = [
  "chat-service",
  "chrono",
  "groupme-service",
+ "iana-time-zone",
  "iced",
  "iced_runtime",
  "image",
@@ -1270,7 +1272,9 @@ dependencies = [
  "local-service",
  "notify-rust",
  "open",
+ "pure-rust-locales",
  "rfd",
+ "sys-locale",
  "tempfile",
  "tokio",
  "unicode-segmentation",
@@ -1337,6 +1341,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chat-service",
+ "chrono",
  "futures-util",
  "getrandom 0.3.4",
  "reqwest",
@@ -3127,6 +3132,12 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "pure-rust-locales"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "869675ad2d7541aea90c6d88c81f46a7f4ea9af8cd0395d38f11a95126998a0d"
 
 [[package]]
 name = "pxfm"
