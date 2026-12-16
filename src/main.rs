@@ -1,0 +1,48 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod app;
+mod ui;
+
+use app::*;
+
+fn main() -> iced::Result {
+    // Composition root. No service implementation is referenced in app or ui.
+    let service: chat_service::Service =
+        std::sync::Arc::new(local_service::LocalService::default());
+    let (account, list) = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let account = Account::open(service).await.expect("local profile");
+            let list = account
+                .service
+                .conversations()
+                .await
+                .expect("local conversations");
+            (account, list)
+        });
+    #[cfg(feature = "groupme")]
+    let connect: Option<Connect> = if std::env::args().any(|s| s == "--local") {
+        None
+    } else {
+        Some(|| Box::pin(groupme_service::connect()))
+    };
+    #[cfg(not(feature = "groupme"))]
+    let connect: Option<Connect> = None;
+    iced::daemon(
+        move || App::boot(account.clone(), list.clone(), connect),
+        App::update,
+        App::view,
+    )
+    .title(App::title)
+    .subscription(App::subscription)
+    .theme(|app: &App, _| {
+        if app.dark {
+            iced::Theme::Dark
+        } else {
+            iced::Theme::Light
+        }
+    })
+    .default_font(ui::font(false))
+    .run()
+}

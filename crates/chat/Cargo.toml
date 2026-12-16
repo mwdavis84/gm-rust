@@ -1,0 +1,9 @@
+[package]
+name = "chat-service"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"

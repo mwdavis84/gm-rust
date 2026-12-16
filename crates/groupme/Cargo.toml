@@ -1,0 +1,22 @@
+[package]
+name = "groupme-service"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+chat-service = { path = "../chat" }
+async-trait = "0.1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+webbrowser = "1"
+url = "2"
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+schannel = "0.1.31"
+
+[dev-dependencies]
+serde_json = "1"
+tokio = {version = "1", features = ["macros"]}

@@ -1,0 +1,32 @@
+[workspace]
+members = ["crates/chat", "crates/local", "crates/groupme"]
+resolver = "3"
+
+[package]
+name = "gm-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+default-run = "gm-rust"
+
+[features]
+default = ["groupme"]
+groupme = ["dep:groupme-service"]
+
+[dependencies]
+chat-service = { path = "crates/chat" }
+local-service = { path = "crates/local" }
+groupme-service = { path = "crates/groupme", optional = true }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+rfd = "0.17"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[profile.dev]
+debug = 0
+
+[dev-dependencies]
+iced_runtime = "0.14"
+tokio = {version = "1",features = ["macros"]}
+async-trait = "0.1"

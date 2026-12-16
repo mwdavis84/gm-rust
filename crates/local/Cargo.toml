@@ -1,0 +1,13 @@
+[package]
+name = "local-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chat-service = { path = "../chat" }
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 308" width="640" height="308">
+<defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#72bacc"/><stop offset=".45" stop-color="#ffbf8b"/><stop offset=".69" stop-color="#ff986d"/></linearGradient>
+  <linearGradient id="hill" x2="0" y2="1"><stop stop-color="#28748a"/><stop offset="1" stop-color="#12334e"/></linearGradient>
+  <clipPath id="frame"><rect width="640" height="308" rx="16"/></clipPath>
+  <path id="pine" d="M0 0l-9 26 4-2-10 21 7-3-13 23 9-3-14 24 23-5v17h6V81l23 5-14-24 9 3L8 42l7 3L5 24l4 2Z"/>
+</defs>
+<g clip-path="url(#frame)">
+  <path fill="url(#sky)" d="M0 0h640v308H0z"/>
+  <circle fill="#ffe19a" opacity=".38" cx="424" cy="116" r="81"/>
+  <circle fill="#fff1b9" cx="424" cy="116" r="53"/>
+  <path fill="#ffe8c6" opacity=".7" d="M42 68h145l-36-4-33 1-20-5-20 4zM262 90h122l-23-5h-30l-25-3zM461 41h121l-15-3-21 1-33-6-9 4z"/>
+  <path fill="#b17f86" d="M0 152l75-40 19 4 74-28 28 15 15-2 26 17 28 6 35 18 52-19 35 6 38 11 39-19 14 1 41-22 34 18 38-15 49-22v227H0Z"/>
+  <path fill="#736a86" d="M0 104l42 18 19-1 36 19 45-11 20 4 48-21 36 18 21 3 45 24 35 3 38 11 79-15 13-6 50-9 57-29 56 14v182H0Z"/>
+  <path fill="#456484" d="M0 193l62-15 39-16 83-5 81 12 45 12 89-15 25-11 26-2 87-42 31-3 72-36v236H0Z"/>
+  <path fill="url(#hill)" d="M0 112l66 28 35 6 25 16 68 5 83 30 40 4 62 21 62-16 42 2 157-60v160H0Z"/>
+  <path fill="#153b53" d="M0 179l64 7 51 13 41 20 60 6 29 12 97-15 90-32 45-6 60-22 38 1 65-29v174H0Z"/>
+  <path fill="#0c2a3d" d="M0 196q104 8 217 61t196 3l113-49 114-23v120H0Z"/>
+  <g fill="#0c2a3d">
+    <use href="#pine" x="34" y="123"/><use href="#pine" transform="translate(92 90) scale(1.6)"/><use href="#pine" x="142" y="158"/><use href="#pine" transform="translate(172 202) scale(.54)"/><use href="#pine" transform="translate(532 144) scale(.9)"/><use href="#pine" transform="translate(588 95) scale(1.5)"/><use href="#pine" x="635" y="112"/>
+  </g>
+  <path stroke="#38445a" stroke-width="3" fill="none" d="M222 52q10 0 16 7 4-10 15-12M268 36q6 0 11 4 4-7 10-7M271 66q6 0 10 4 4-7 12-8"/>
+</g></svg>
