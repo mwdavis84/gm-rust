@@ -8,6 +8,7 @@ publish = false
 chat-service = { path = "../chat" }
 async-trait = "0.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 webbrowser = "1"
@@ -20,5 +21,4 @@ base64 = "0.22"
 schannel = "0.1.31"
 
 [dev-dependencies]
-serde_json = "1"
 tokio = {version = "1", features = ["macros"]}

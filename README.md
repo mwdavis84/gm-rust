@@ -6,9 +6,9 @@ An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by
 
 Keep local interaction within one display refresh whenever possible. Chat selection, search, typing and shortcuts should respond immediately, including when a service is slow. Run network calls and image decoding off the UI thread. Cache unchanged rows and message views, invalidate them on data changes, and limit list layout to the viewport plus a small overscan region. The desktop uses GPU rendering with a software fallback.
 
-Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds the release binary, runs the standard fixture and a 500-preview sidebar, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
+Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds the release binary, runs the standard fixture and a larger case with 500 chat previews and 2,005 messages loaded in one conversation, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
 
-The benchmark drives chat switches, alternating search and composer focus, and incremental queries through the normal update loop. It discards 24 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --release -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
+The benchmark drives chat switches, alternating search and composer focus, incremental queries, sidebar scrolling and timeline scrolling through the normal update loop. Each scroll sequence includes a large scrollbar jump. It discards 40 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --release -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
 
 ## Run locally
 
@@ -18,21 +18,32 @@ Use stable Rust with the 2024 edition. On Windows the MSVC toolchain needs the C
 cargo run --locked --no-default-features
 ```
 
-This builds the desktop app without the GroupMe adapter. The local account, conversations, history, sent messages, images and likes live in memory and reset on restart. Drag a PNG or JPEG into a conversation, or use the system file chooser. Drafts and messages are shared with pop-out windows.
+This builds the desktop app without the GroupMe adapter. The local account, conversations, history, sent messages, images and likes live in memory and reset on restart. There are 72 conversations. Blue Ridge Crew has 2,005 messages for paging tests. Drag a PNG, JPEG, WebP or animated GIF into a conversation, or use the system file chooser. The local emoji picker has a two-image test pack. Drafts and messages are shared with pop-out windows.
 
 `cargo run --locked -- --local` also disables sign-in at runtime in a full build. Append `--light` to the application arguments for light mode. The theme button switches immediately.
 
 | Shortcut | Action |
 | --- | --- |
 | Ctrl+K | Focus chat search |
-| Enter | Open the first search result or send a local message |
+| Enter | Open the first search result or send a message |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through matching chats |
 | Ctrl+O | Open or focus the selected conversation in its own window |
-| Esc | Clear search or close the pop-out |
+| Esc | Dismiss the picker, clear search or close the pop-out |
 
 ## Windows OAuth development
 
-The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. Verify the account shown before choosing **Load groups**. This loads groups and the newest 40 messages of the selected group. Refresh manually. GroupMe support is read-only. Attachment types are shown as text. Sign out to return to the local account.
+The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. Verify the account shown before choosing **Load groups**. This loads the newest 40 messages of the selected group. Scroll up to read older pages. Refresh from the header for new messages. Reopening a conversation after two minutes also refreshes it. **Sending or reacting in a connected group changes the real conversation.** Sign out to return to the local account.
+
+Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). The composer previews custom emoji and shows editable `:gm_pack_index:` codes that become emoji attachments on send.
+
+## Rendering and local data
+
+- The [list widget](src/virtual_list.rs) uses the current Iced viewport for both input and drawing. It stores a cumulative height index and keeps widget trees for the visible rows and a few neighbors. Main and pop-out widths have separate measurement slots. History is anchored at the bottom. Within two viewports of the top the app requests one earlier page, keyed by the oldest message ID. Failures show a retry control.
+- The [media pool](src/media.rs) shares a job, frame clock and texture handles across windows per resolved URL. Only visible surfaces request redraws. [GroupMe thumbnails](https://dev.groupme.com/docs/image_service) use 60 or 200 physical pixels for avatars and proportional 960 px variants for large stills on the legacy service. GIFs use originals. Newer media URLs can hand off to a GroupMe CDN. The app limits downloads to 20 MiB, decoded frames to 192 MiB across the pool, and GIFs to 500 frames. Longer loops are truncated. GIF resolution decreases as needed to fit a 32 MiB frame budget.
+- The [cache](crates/groupme/src/cache.rs) stores account-specific data under `%LOCALAPPDATA%\gm-rust\cache-v1` on Windows. It contains plaintext profile, group, recent message and reaction data and downloaded images. File names and account directories are hashed. **Sign-out leaves the cache on disk.** Close the app and delete this directory to remove all cached accounts. The OAuth token stays in memory.
+- The cache has a 192 MiB limit per account. Group metadata is reused for two minutes, the PowerUp catalog for a day, and downloaded assets for up to three days. A chat can show its cached newest page immediately while refreshing. Messages and group previews expire after 24 hours. Expired files are pruned on account open and writes. Successful writes invalidate the affected snapshots. The app always verifies the signed-in identity before opening its cache.
+
+## OAuth setup
 
 1. Register an [OAuth application](https://dev.groupme.com/applications) with the exact callback `https://localhost:47831/oauth/callback`.
 2. Put only the public client ID in `.local/client-id` at the repo root or set `GROUPME_CLIENT_ID`. The file lookup assumes the standard Cargo target directory. Never commit credentials or callback URLs containing tokens.
@@ -47,7 +58,7 @@ The check opens the default browser, receives the callback on IPv4 or IPv6 loopb
 
 Returning users can receive an authorization code with matching state. The app sends a PKCE S256 challenge and exchanges the code and verifier at GroupMe's HTTPS token endpoint. Both the initial direct-token path and the returning-user code path have been observed in Windows testing. Provider enforcement of PKCE has not been established.
 
-[GroupMe's documented flow](https://dev.groupme.com/tutorials/oauth) passes a bearer token in the HTTPS redirect query. Keep the address bar private. The listener checks a one-time browser cookie, validates state when returned, suppresses caching and replaces the browser history entry. API requests use the token header. This is a development callback, pending a production auth and [API terms](https://dev.groupme.com/terms) review. No login or message cache is written by the app. Local sign-out drops the session without revoking the authorization at GroupMe.
+[GroupMe's documented flow](https://dev.groupme.com/tutorials/oauth) passes a bearer token in the HTTPS redirect query. Keep the address bar private. The listener checks a one-time browser cookie, validates state when returned, suppresses caching and replaces the browser history entry. API requests use the token header. This is a development callback, pending a production auth and [API terms](https://dev.groupme.com/terms) review. Local sign-out drops the session without revoking the authorization at GroupMe.
 
 ## Service boundary
 
@@ -77,4 +88,4 @@ The optional Windows certificate test binds both loopback addresses on port 4783
 cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
 ```
 
-macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Real sends, direct messages, live updates, notifications and persistent sessions are future work.
+macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Live direct messages, GroupMe image uploads, push updates, notifications and persistent sessions are future work. Local mode includes direct conversations and image attachments.

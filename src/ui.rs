@@ -1,10 +1,18 @@
 use crate::app::*;
-use chat_service::Media;
+use crate::virtual_list::List;
+use chat_service::{Icon, Media};
+use std::hash::{Hash, Hasher};
+fn hash(value: impl Hash) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+const SMILE: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 14q4 6 8 0M8.5 9v1M15.5 9v1";
 use iced::{
-    Border, Center, Color, Element, Fill, Font, Left, Right, Theme, font,
+    Border, Center, Color, Element, Fill, Font, Theme, font,
     widget::{
-        button, column, container, image, lazy, row, scrollable, space, svg, text, text_input,
-        tooltip,
+        button, column, container, image, mouse_area, opaque, row, scrollable, space, stack, svg,
+        text, text_input, tooltip,
     },
     window::Id,
 };
@@ -51,7 +59,7 @@ impl Colors {
             muted: c(0xa3acb8, 0x5b6879),
             blue: c(0x60c9ff, 0x006ea9),
             active: c(0x243f53, 0xdcedfb),
-            mine: c(0x134e74, 0xd8efff),
+            mine: c(0xb6e5ff, 0x00558a),
         }
     }
 }
@@ -156,6 +164,15 @@ fn avatar(name: &str, size: f32, art: Option<&'static [u8]>) -> View<'static> {
     .style(panel(rgb(colors[n % colors.len()]), size))
     .into()
 }
+fn rail_style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let mut style = scrollable::default(theme, status);
+    style.vertical_rail.background = None;
+    style.vertical_rail.scroller.border = Border::default().rounded(4.);
+    style
+}
+fn rail_direction() -> scrollable::Direction {
+    scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(9).scroller_width(5))
+}
 fn line(p: Colors) -> View<'static> {
     container(space())
         .width(Fill)
@@ -163,21 +180,66 @@ fn line(p: Colors) -> View<'static> {
         .style(panel(p.rule, 0.))
         .into()
 }
-fn picture(m: &Media, w: f32) -> View<'static> {
-    match m {
-        Media::Illustration(bytes) => svg(svg::Handle::from_memory(*bytes))
-            .width(w)
-            .height(w * 0.48125)
-            .into(),
-        Media::Rgba {
-            width,
-            height,
-            pixels,
-        } => image(image::Handle::from_rgba(*width, *height, pixels.clone()))
-            .width(w)
-            .height(w * 0.62)
-            .border_radius(8.)
-            .into(),
+impl App {
+    fn picture(&self, m: &Media, w: f32) -> View<'static> {
+        match m {
+            Media::Remote(url) => {
+                let dims = url
+                    .rsplit('/')
+                    .next()
+                    .and_then(|s| s.split('.').next())
+                    .and_then(|s| s.split_once('x'))
+                    .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)));
+                let ratio = dims
+                    .filter(|(x, y)| *x > 0 && *y > 0)
+                    .map(|(x, y)| y as f32 / x as f32)
+                    .unwrap_or(0.65);
+                let h = (w * ratio).clamp(42., w * 0.94);
+                let key = self.active.service.image_key(url, None);
+                container(self.pool.view(key, None, w, h, false))
+                    .style(panel(Colors::new(self.dark).field, 7.))
+                    .into()
+            }
+            Media::Encoded(key, bytes) => {
+                self.pool
+                    .view(key.clone(), Some(bytes.clone()), w, w * 0.72, false)
+            }
+            Media::Illustration(bytes) => svg(svg::Handle::from_memory(*bytes))
+                .width(w)
+                .height(w * 0.48125)
+                .into(),
+            Media::Rgba {
+                width,
+                height,
+                pixels,
+            } => image(image::Handle::from_rgba(*width, *height, pixels.clone()))
+                .width(w)
+                .height(w * 0.62)
+                .border_radius(8.)
+                .into(),
+        }
+    }
+    fn scale(&self, id: Id) -> f32 {
+        self.scales.get(&id).copied().unwrap_or(1.)
+    }
+    fn portrait(
+        &self,
+        id: Id,
+        name: &str,
+        size: f32,
+        art: Option<&'static [u8]>,
+        photo: Option<&str>,
+    ) -> View<'static> {
+        let fallback = avatar(name, size, art);
+        if let Some(url) = photo {
+            let key = self
+                .active
+                .service
+                .image_key(url, Some((size * self.scale(id)).ceil() as u32));
+            stack![fallback, self.pool.view(key, None, size, size, true)].into()
+        } else {
+            fallback
+        }
     }
 }
 fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
@@ -194,8 +256,8 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 }
 
 impl App {
-    fn chat_row(i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
-        let latest = c.entries.last();
+    fn chat_row(&self, i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
+        let latest = c.entries.back();
         let preview = latest
             .map(|m| {
                 let prefix = if m.mine {
@@ -224,6 +286,8 @@ impl App {
         });
         let mut bottom = row![
             text(preview)
+                .wrapping(text::Wrapping::None)
+                .height(19)
                 .size(13)
                 .color(if c.unread > 0 { p.ink } else { p.muted })
                 .width(Fill)
@@ -239,6 +303,8 @@ impl App {
         let labels = column![
             row![
                 text(clip(&c.name, if stamp.is_empty() { 22 } else { 17 }))
+                    .wrapping(text::Wrapping::None)
+                    .height(21)
                     .font(font(true))
                     .size(15)
                     .color(p.ink)
@@ -256,13 +322,14 @@ impl App {
                 if selected { p.blue } else { Color::TRANSPARENT },
                 2.
             )),
-            avatar(&c.name, 44., c.avatar),
+            self.portrait(self.main, &c.name, 44., c.avatar, c.photo.as_deref()),
             labels
         ]
         .spacing(11)
         .align_y(Center);
         button(
             container(content)
+                .clip(true)
                 .padding(iced::Padding::default().right(12))
                 .center_y(ROW_HEIGHT - 3.),
         )
@@ -318,25 +385,38 @@ impl App {
             .spacing(13),
         )
         .padding([16, 18]);
-        let mut list = column![];
         let filtered = self.filtered();
-        if filtered.is_empty() {
-            list =
-                list.push(container(text("No matching chats").size(14).color(p.muted)).padding(16));
-        }
-        let visible = self.sidebar.range(filtered.len());
-        list = list.push(space().height(visible.start as f32 * ROW_HEIGHT));
-        for &i in &filtered[visible.clone()] {
-            let c = &self.chats[i];
-            let selected = self.current == i;
-            let key = (self.epoch, i, self.dark, c.revision, c.unread, selected);
-            list = list.push(
-                container(lazy(key, move |_| Self::chat_row(i, c, selected, p)))
-                    .height(ROW_HEIGHT)
-                    .width(Fill),
-            );
-        }
-        list = list.push(space().height((filtered.len() - visible.end) as f32 * ROW_HEIGHT));
+        let list: View<'_> = if filtered.is_empty() {
+            container(text("No matching chats").size(14).color(p.muted))
+                .padding(16)
+                .into()
+        } else {
+            let keys = filtered.clone();
+            Element::new(List {
+                len: filtered.len(),
+                fixed: Some(ROW_HEIGHT),
+                measure: None,
+                revision: 0,
+                key: Box::new(move |j| {
+                    let i = keys[j];
+                    let c = &self.chats[i];
+                    hash((
+                        self.epoch,
+                        i,
+                        self.dark,
+                        c.revision,
+                        c.unread,
+                        self.current == i,
+                        self.scale(self.main).to_bits(),
+                    ))
+                }),
+                build: Box::new(move |j| {
+                    let i = filtered[j];
+                    self.chat_row(i, &self.chats[i], self.current == i, p)
+                }),
+                prefetch: None,
+            })
+        };
         let mut footer = column![].spacing(5);
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
@@ -376,6 +456,8 @@ impl App {
             top,
             scrollable(container(list).padding([0, 9]).width(Fill))
                 .height(Fill)
+                .direction(rail_direction())
+                .style(rail_style)
                 .id("chats")
                 .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height)),
             line(p),
@@ -387,81 +469,380 @@ impl App {
         .into()
     }
 
-    fn entry(&self, i: usize, j: usize, e: &Entry, p: Colors) -> View<'static> {
-        let mine = e.mine;
-        let heading = row![
-            text(e.name.clone())
-                .size(13)
-                .font(font(true))
-                .color(if mine { p.blue } else { p.muted }),
-            text(e.time.clone()).size(12).color(p.muted)
+    fn glyph(&self, which: &Icon, size: f32, p: Colors) -> View<'static> {
+        match which {
+            Icon::Power(pack, n) => match self.active.service.power_image(*pack, *n) {
+                Some(Media::Remote(key)) => self.pool.view(key, None, size, size, false),
+                Some(Media::Illustration(bytes)) => svg(svg::Handle::from_memory(bytes))
+                    .width(size)
+                    .height(size)
+                    .into(),
+                _ => text("◇").size(size).color(p.blue).into(),
+            },
+            Icon::Unicode(s) if s == "❤️" || s == "❤" => {
+                icon(HEART, rgb(0xeb5871), size * 0.85, true)
+            }
+            Icon::Unicode(s) => container(
+                text(s.clone())
+                    .font(if cfg!(windows) {
+                        Font::with_name("Segoe UI Emoji")
+                    } else {
+                        Font::DEFAULT
+                    })
+                    .shaping(text::Shaping::Advanced)
+                    .size(size * 0.8)
+                    .color(p.ink),
+            )
+            .center(size)
+            .into(),
+        }
+    }
+    fn rich_body(&self, e: &Entry, p: Colors) -> View<'static> {
+        let color = if e.mine { p.mine } else { p.ink };
+        let part = |s: &str| {
+            text(s.to_owned())
+                .size(15)
+                .color(color)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .shaping(text::Shaping::Advanced)
+        };
+        if !e.body.contains(":gm_") {
+            return part(&e.body).width(Fill).into();
+        }
+        let mut out = row![].align_y(Center);
+        let mut tail = e.body.as_str();
+        while let Some((prefix, rest)) = tail.split_once(":gm_") {
+            if !prefix.is_empty() {
+                out = out.push(part(prefix));
+            }
+            if let Some((code, left)) = rest.split_once(':')
+                && let Some(i) = Icon::parse_token(&format!(":gm_{code}:"))
+            {
+                out = out.push(self.glyph(&i, 27., p));
+                tail = left;
+            } else {
+                out = out.push(part(":gm_"));
+                tail = rest;
+            }
+        }
+        if !tail.is_empty() {
+            out = out.push(part(tail));
+        }
+        out.wrap().into()
+    }
+    fn entry(&self, id: Id, i: usize, j: usize, p: Colors) -> View<'static> {
+        let c = &self.chats[i];
+        let e = &c.entries[j];
+        let mut line1 = row![
+            container(
+                text(clip(&e.name, 32))
+                    .wrapping(text::Wrapping::None)
+                    .size(14)
+                    .font(font(true))
+                    .color(if e.mine { p.blue } else { p.ink })
+            )
+            .clip(true)
+            .max_width(169)
+            .height(20),
+            text(e.time.clone()).size(12).color(p.muted),
         ]
         .spacing(9)
         .align_y(Center);
-        let mut content = column![heading]
-            .spacing(5)
-            .align_x(if mine { Right } else { Left });
-        let mut bubble = column![].spacing(9);
-        if !e.body.is_empty() {
-            bubble = bubble.push(text(e.body.clone()).size(15).color(p.ink));
-        }
-        if let Some(m) = &e.media {
-            bubble = bubble.push(picture(m, 286.));
-        }
-        let mut body = row![
-            container(bubble)
-                .max_width(480)
-                .padding([10, 14])
-                .style(panel(if mine { p.mine } else { p.field }, 13.))
-        ]
-        .align_y(Center)
-        .spacing(4);
-        if self.active.caps.like && !mine {
-            body = body.push(
-                button(icon(
-                    HEART,
-                    if e.liked { rgb(0xef5273) } else { p.muted },
-                    16.,
-                    e.liked,
-                ))
-                .on_press(Msg::Like(i, j))
-                .padding(6)
-                .style(flat(Color::TRANSPARENT, p.field, 9.)),
+        if e.mine {
+            line1 = line1.push(
+                container(space())
+                    .width(5)
+                    .height(5)
+                    .style(panel(p.blue, 3.)),
             );
         }
-        content = content.push(body);
-        if mine {
-            container(content).align_right(Fill).into()
-        } else {
-            row![avatar(&e.name, 34., None), content].spacing(11).into()
+        let mut content = column![line1].spacing(4).width(Fill);
+        if !e.body.is_empty() {
+            content = content.push(self.rich_body(e, p));
         }
-    }
-
-    fn history_rows(&self, c: &Chat, i: usize, p: Colors) -> View<'static> {
-        let mut rows = column![].spacing(16);
-        for (j, e) in c.entries.iter().enumerate() {
-            if j == 0 || c.entries[j - 1].day != e.day {
-                rows = rows
-                    .push(container(text(e.day.clone()).size(12).color(p.muted)).center_x(Fill));
+        for m in e.media.iter().chain(&e.extra_images) {
+            content = content.push(self.picture(m, 302.));
+        }
+        if !e.reactions.is_empty() {
+            let mut reactions = row![].spacing(5).align_y(Center);
+            for r in &e.reactions {
+                reactions = reactions.push(
+                    button(
+                        row![
+                            self.glyph(&r.icon, 18., p),
+                            text(r.count)
+                                .size(12)
+                                .color(if r.mine { p.blue } else { p.ink })
+                        ]
+                        .align_y(Center)
+                        .spacing(5),
+                    )
+                    .padding([3, 8])
+                    .style(flat(if r.mine { p.active } else { p.field }, p.rule, 10.))
+                    .on_press_maybe(
+                        self.active
+                            .caps
+                            .like
+                            .then(|| Msg::React(i, e.id.clone(), r.icon.clone())),
+                    ),
+                );
             }
-            rows = rows.push(self.entry(i, j, e, p));
+            content = content.push(reactions.wrap());
         }
-        if c.loading {
-            rows = rows.push(text("Loading messages…").size(14).color(p.muted));
-        } else if c.entries.is_empty() && c.notice.is_empty() {
-            rows = rows.push(text("No messages").size(14).color(p.muted));
+        let name = if e.mine {
+            &self.active.me.name
+        } else {
+            &e.name
+        };
+        let head = self.portrait(
+            id,
+            name,
+            36.,
+            None,
+            e.photo.as_deref().or({
+                if e.mine {
+                    self.active.me.photo.as_deref()
+                } else {
+                    None
+                }
+            }),
+        );
+        let body = row![head, container(content).clip(true).width(Fill)].spacing(12);
+        let body: View<'static> = if self.active.caps.like {
+            let pressed = e
+                .reactions
+                .iter()
+                .any(|r| r.mine && r.icon == c.default_reaction);
+            let glyph = if c.default_reaction == Icon::default() {
+                icon(
+                    HEART,
+                    if pressed { rgb(0xed5d77) } else { p.muted },
+                    16.,
+                    pressed,
+                )
+            } else {
+                self.glyph(&c.default_reaction, 18., p)
+            };
+            let tools = row![
+                button(container(glyph).center(20))
+                    .padding(5)
+                    .style(flat(Color::TRANSPARENT, p.field, 7.))
+                    .on_press(Msg::React(i, e.id.clone(), c.default_reaction.clone())),
+                button(icon(SMILE, p.muted, 17., false))
+                    .padding(6)
+                    .style(flat(Color::TRANSPARENT, p.field, 7.))
+                    .on_press(Msg::Picker(id, Some(e.id.clone())))
+            ]
+            .align_y(Center);
+            iced::widget::hover(
+                body.push(space().width(59)),
+                container(tools).align_right(Fill),
+            )
+        } else {
+            body.into()
+        };
+        let mut rows = column![].spacing(14);
+        if j == 0 || e.day != c.entries[j - 1].day {
+            rows = rows.push(
+                row![
+                    line(p),
+                    text(e.day.clone()).size(12).color(p.muted),
+                    line(p)
+                ]
+                .align_y(Center)
+                .spacing(12),
+            );
         }
-
-        rows.into()
+        container(rows.push(body))
+            .clip(true)
+            .padding(iced::Padding::default().bottom(19))
+            .width(Fill)
+            .into()
+    }
+    fn timeline(&self, id: Id, i: usize, p: Colors) -> View<'_> {
+        let c = &self.chats[i];
+        if !c.loaded && c.loading {
+            let mut placeholders = column![].spacing(31);
+            for w in [192., 248., 168., 222.] {
+                let bar = |width| {
+                    container(space())
+                        .width(width)
+                        .height(11)
+                        .style(panel(p.field, 6.))
+                };
+                placeholders = placeholders.push(
+                    row![
+                        container(space()).center(36).style(panel(p.field, 18.)),
+                        column![bar(95.), bar(w)].spacing(10)
+                    ]
+                    .spacing(12),
+                );
+            }
+            return container(placeholders)
+                .align_bottom(Fill)
+                .width(Fill)
+                .padding(26)
+                .into();
+        }
+        if c.entries.is_empty() || !c.loaded {
+            return container(
+                text(if c.notice.is_empty() {
+                    "No messages"
+                } else {
+                    "Unable to load messages"
+                })
+                .size(14)
+                .color(p.muted),
+            )
+            .center(Fill)
+            .into();
+        }
+        let day = move |j: usize| j == 0 || c.entries[j - 1].day != c.entries[j].day;
+        let list: View<'_> = Element::new(List {
+            len: c.entries.len(),
+            fixed: None,
+            revision: hash((self.epoch, i, c.revision)),
+            measure: Some(Box::new(move |j| (&c.entries[j].height, day(j)))),
+            key: Box::new(move |j| {
+                let e = &c.entries[j];
+                hash((
+                    self.epoch,
+                    i,
+                    c.revision,
+                    &e.id,
+                    e.version,
+                    day(j),
+                    self.dark,
+                    self.scale(id).to_bits(),
+                ))
+            }),
+            build: Box::new(move |j| self.entry(id, i, j, p)),
+            prefetch: (c.more && !c.paging && !c.loading && !c.page_error)
+                .then_some(Msg::Older(self.epoch, i)),
+        });
+        let mut rows = column![];
+        if c.page_error {
+            rows = rows.push(action(
+                "Couldn’t load earlier messages · Retry",
+                Msg::Older(self.epoch, i),
+                p,
+            ));
+        } else if c.paging {
+            rows = rows.push(
+                container(text("Loading earlier messages…").size(13).color(p.muted))
+                    .center_x(Fill)
+                    .height(26),
+            );
+        }
+        let mut history = scrollable(
+            container(rows.push(list))
+                .padding(iced::Padding::new(0.).left(22).right(19).top(18))
+                .width(Fill),
+        )
+        .height(Fill)
+        .direction(rail_direction())
+        .style(rail_style)
+        .anchor_bottom();
+        if id == self.main {
+            history = history.id("thread");
+        } else {
+            history = history.id(format!("thread-{i}"));
+        }
+        history.into()
+    }
+    fn picker_view(&self, id: Id, target: &Option<String>, p: Colors) -> View<'static> {
+        let i = self.index(id);
+        let choose = |icon: Icon| match target {
+            Some(mid) => Msg::React(i, mid.clone(), icon),
+            None => Msg::Insert(i, icon),
+        };
+        let title = if target.is_some() {
+            "React to message"
+        } else {
+            "Emoji"
+        };
+        let mut content = column![
+            row![
+                text(title).size(17).font(font(true)).color(p.ink),
+                space().width(Fill),
+                tool(CLOSE, "Close", Msg::Dismiss, p)
+            ]
+            .align_y(Center)
+        ]
+        .spacing(9);
+        let mut choices = row![].spacing(3);
+        for value in [
+            "❤️", "👍", "🤣", "🎉", "🔥", "😮", "👀", "😭", "🥺", "🙏", "💀", "🫶", "🤬", "💅",
+            "🫠",
+        ] {
+            let item = Icon::Unicode(value.into());
+            choices = choices.push(
+                button(self.glyph(&item, 28., p))
+                    .padding(6)
+                    .style(flat(p.side, p.active, 6.))
+                    .on_press(choose(item)),
+            );
+        }
+        content = content.push(choices.wrap());
+        if let Some(pack) = self.packs.get(self.pack) {
+            let n = self.packs.len();
+            content = content.push(line(p)).push(
+                row![
+                    action("‹", Msg::Pack((self.pack + n - 1) % n), p),
+                    text(format!("PowerUps  ·  {}", clip(&pack.name, 18)))
+                        .color(p.ink)
+                        .size(14)
+                        .width(Fill),
+                    action("›", Msg::Pack((self.pack + 1) % n), p)
+                ]
+                .align_y(Center),
+            );
+            let mut grid = row![].spacing(3);
+            for (j, label) in pack.labels.iter().enumerate() {
+                let icon = Icon::Power(pack.id, j as u32);
+                grid = grid.push(tooltip(
+                    button(self.glyph(&icon, 36., p))
+                        .padding(5)
+                        .style(flat(p.side, p.active, 6.))
+                        .on_press(choose(icon)),
+                    container(text(label.clone()).size(12).color(p.ink))
+                        .style(panel(p.field, 5.))
+                        .padding(4),
+                    tooltip::Position::FollowCursor,
+                ));
+            }
+            content = content.push(
+                scrollable(grid.wrap())
+                    .height(146)
+                    .style(rail_style)
+                    .direction(rail_direction()),
+            );
+        } else if self.catalog_pending {
+            content = content.push(text("Loading PowerUps…").size(13).color(p.muted));
+        }
+        container(content)
+            .width(390)
+            .padding(16)
+            .style(panel(p.side, 16.))
+            .into()
     }
 
     fn conversation(&self, id: Id, p: Colors) -> View<'_> {
         let i = self.index(id);
         let c = &self.chats[i];
         let mut header = row![
-            avatar(&c.name, 42., c.avatar),
+            self.portrait(id, &c.name, 42., c.avatar, c.photo.as_deref()),
             column![
-                text(&c.name).font(font(true)).size(18).color(p.ink),
+                container(
+                    text(clip(&c.name, 56))
+                        .wrapping(text::Wrapping::None)
+                        .font(font(true))
+                        .size(18)
+                        .color(p.ink)
+                )
+                .clip(true)
+                .height(25)
+                .width(Fill),
                 text(&c.subtitle).size(13).color(p.muted)
             ]
             .width(Fill)
@@ -469,29 +850,13 @@ impl App {
         ]
         .spacing(13)
         .align_y(Center);
-        if !self.active.caps.send {
+        if self.previous.is_some() || !self.active.caps.send {
             header = header.push(tool(REFRESH, "Refresh messages", Msg::Refresh(i), p));
         }
         if id == self.main {
             header = header.push(tool(POP, "Open in new window  ·  Ctrl O", Msg::Pop, p));
         }
-        // A keystroke in another widget must not rebuild message widgets or
-        // allocate fresh GPU texture handles for unchanged attachments.
-        let key = (
-            self.epoch,
-            i,
-            self.dark,
-            c.revision,
-            c.loading,
-            c.notice.is_empty(),
-        );
-        let rows = lazy(key, move |_| self.history_rows(c, i, p));
-        let mut history = scrollable(container(rows).width(Fill).padding([16, 24]))
-            .height(Fill)
-            .anchor_bottom();
-        if id == self.main {
-            history = history.id("thread");
-        }
+        let history = self.timeline(id, i, p);
         let mut footer = column![].spacing(8);
         if !c.notice.is_empty() {
             footer = footer.push(text(&c.notice).size(14).color(p.muted));
@@ -506,7 +871,7 @@ impl App {
             if let Some(m) = &c.attachment {
                 footer = footer.push(
                     row![
-                        picture(m, 86.),
+                        self.picture(m, 86.),
                         tool(
                             CLOSE,
                             "Remove image",
@@ -517,6 +882,24 @@ impl App {
                     .align_y(Center),
                 );
             }
+            let mut icons = c
+                .draft
+                .split(":gm_")
+                .skip(1)
+                .filter_map(|part| {
+                    let code = part.split_once(':')?.0;
+                    Icon::parse_token(&format!(":gm_{code}:"))
+                })
+                .peekable();
+            if icons.peek().is_some() {
+                let mut preview = row![text("PowerUps").size(12).color(p.muted)]
+                    .spacing(5)
+                    .align_y(Center);
+                for icon in icons.take(7) {
+                    preview = preview.push(self.glyph(&icon, 26., p));
+                }
+                footer = footer.push(preview);
+            }
             let mut draft = text_input("Write a message", &c.draft)
                 .size(15)
                 .style(input(p))
@@ -525,6 +908,8 @@ impl App {
                 .on_submit(Msg::Send(i));
             if id == self.main {
                 draft = draft.id("compose");
+            } else {
+                draft = draft.id(format!("compose-{i}"));
             }
             let ready =
                 !c.writing && !c.loading && (!c.draft.trim().is_empty() || c.attachment.is_some());
@@ -532,11 +917,12 @@ impl App {
                 container(
                     row![
                         if self.active.caps.images {
-                            tool(PHOTO, "Attach a JPEG or PNG", Msg::Browse(i), p)
+                            tool(PHOTO, "Attach an image or GIF", Msg::Browse(i), p)
                         } else {
                             space().into()
                         },
                         draft,
+                        tool(SMILE, "Emoji and PowerUps", Msg::Picker(id, None), p),
                         button(icon(SEND, Color::WHITE, 19., false))
                             .on_press_maybe(ready.then_some(Msg::Send(i)))
                             .padding(9)
@@ -570,7 +956,18 @@ impl App {
         if self.chats.is_empty() {
             return container(text("No conversations")).center(Fill).into();
         }
-        let chat = self.conversation(id, p);
+        let mut chat = stack![self.conversation(id, p)];
+        if let Some((window, target)) = &self.picker
+            && id == *window
+        {
+            let overlay = mouse_area(
+                container(opaque(self.picker_view(id, target, p)))
+                    .center(Fill)
+                    .style(panel(Color::from_rgba(0., 0., 0., 0.3), 0.)),
+            )
+            .on_press(Msg::Dismiss);
+            chat = chat.push(opaque(overlay));
+        }
         if id == self.main {
             row![
                 self.rail(p),
@@ -582,7 +979,7 @@ impl App {
             ]
             .into()
         } else {
-            chat
+            chat.into()
         }
     }
 }

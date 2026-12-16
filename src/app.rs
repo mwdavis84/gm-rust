@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod tests;
+use crate::media::{Frames, Pool};
+use chat_service::{Bytes, Icon, PAGE, Pack, Reaction, replace_reaction};
 use chat_service::{Capabilities, Conversation, Draft, Kind, Media, Message, Service, User};
 use chrono::{DateTime, Local};
 use iced::{
@@ -8,6 +10,7 @@ use iced::{
     widget::{operation, scrollable::AbsoluteOffset},
     window::{self, Id},
 };
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf, pin::Pin};
 
 pub type Connect = fn() -> Pin<Box<dyn Future<Output = Result<Service, String>> + Send>>;
@@ -36,7 +39,11 @@ pub struct Entry {
     pub day: String,
     pub body: String,
     pub media: Option<Media>,
-    pub liked: bool,
+    pub photo: Option<String>,
+    pub extra_images: Vec<Media>,
+    pub reactions: Vec<Reaction>,
+    pub height: crate::virtual_list::Measure,
+    pub version: u64,
 }
 impl Entry {
     fn from_message(m: Message, me: &str) -> Self {
@@ -60,7 +67,11 @@ impl Entry {
             day,
             body: m.body,
             media: m.media,
-            liked: m.liked,
+            photo: m.author.photo,
+            extra_images: m.extra_images,
+            reactions: m.reactions,
+            height: Default::default(),
+            version: 0,
         }
     }
 }
@@ -74,14 +85,22 @@ pub struct Chat {
     pub subtitle: String,
     pub group: bool,
     pub avatar: Option<&'static [u8]>,
-    pub entries: Vec<Entry>,
+    pub photo: Option<String>,
+    pub default_reaction: Icon,
+    pub paging: bool,
+    pub more: bool,
+    pub page_error: bool,
+    pub entries: std::collections::VecDeque<Entry>,
+    known: std::collections::HashSet<String>,
     pub unread: u32,
     pub draft: String,
     pub attachment: Option<Media>,
     pub loading: bool,
     pub notice: String,
     pub writing: bool,
-    loaded: bool,
+    sending: Option<Draft>,
+    pub loaded: bool,
+    updated: Option<std::time::Instant>,
 }
 impl Chat {
     fn from_info(c: Conversation, me: &str) -> Self {
@@ -96,6 +115,8 @@ impl Chat {
             name: c.name,
             group: c.kind != Kind::Direct,
             avatar: c.avatar,
+            photo: c.photo,
+            default_reaction: c.default_reaction,
             subtitle,
             unread: c.unread,
             entries: c
@@ -112,8 +133,8 @@ impl Chat {
 pub enum Msg {
     SidebarScrolled(f32, f32),
     BenchmarkFrame,
+    BenchScroll(&'static str, f32),
     FocusComposer,
-    Idle,
     Closed(Id),
     Select(usize),
     Search(String),
@@ -125,7 +146,19 @@ pub enum Msg {
     Pop,
     Draft(usize, String),
     Send(usize),
-    Like(usize, usize),
+    React(usize, String, Icon),
+    Reacted(u64, usize, String, Option<Icon>, Result<(), String>),
+    Picker(Id, Option<String>),
+    Dismiss,
+    Pack(usize),
+    Insert(usize, Icon),
+    Packs(u64, Result<Vec<Pack>, String>),
+    Fetch(String, Option<Bytes>),
+    Fetched(u64, String, Option<Arc<Frames>>),
+    Scale(Id, f32),
+    Older(u64, usize),
+    Page(u64, usize, String, Result<Vec<Message>, String>),
+    Cached(u64, usize, Vec<Message>),
     Browse(usize),
     Drop(Id, PathBuf),
     Attach(u64, usize, Result<Option<Media>, String>),
@@ -135,13 +168,19 @@ pub enum Msg {
     Groups(Result<Vec<Conversation>, String>),
     Refresh(usize),
     History(u64, usize, Result<Vec<Message>, String>),
-    Written(u64, usize, bool, Result<Message, String>),
+    Written(u64, usize, Result<Message, String>),
     Logout,
     Capture,
     Saved,
 }
 
 pub struct App {
+    pub pool: Pool,
+    pub scales: HashMap<Id, f32>,
+    pub picker: Option<(Id, Option<String>)>,
+    pub pack: usize,
+    pub packs: Vec<Pack>,
+    pub catalog_pending: bool,
     pub sidebar: Sidebar,
     benchmark: Option<crate::benchmark::Benchmark>,
     pub main: Id,
@@ -169,12 +208,6 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
-    pub fn range(&self, count: usize) -> std::ops::Range<usize> {
-        let first = (self.offset / ROW_HEIGHT).floor() as usize;
-        let last = ((self.offset + self.height) / ROW_HEIGHT).ceil() as usize;
-        first.saturating_sub(5).min(count)..(last + 5).min(count)
-    }
-
     fn jump(&mut self, y: f32) -> Task<Msg> {
         if self.offset == y {
             return Task::none();
@@ -223,12 +256,32 @@ fn prepare_image(path: PathBuf) -> Result<Option<Media>, String> {
     let mut reader = ::image::ImageReader::new(std::io::BufReader::new(file))
         .with_guessed_format()
         .map_err(|_| "Cannot read this file")?;
+    if reader.format() == Some(::image::ImageFormat::Gif) {
+        use std::{
+            hash::{Hash, Hasher},
+            io::Read,
+        };
+        let mut data = Vec::new();
+        reader
+            .into_inner()
+            .take(20 * 1024 * 1024)
+            .read_to_end(&mut data)
+            .map_err(|_| "Cannot read GIF")?;
+        let mut hash = std::hash::DefaultHasher::new();
+        data.hash(&mut hash);
+        return Ok(Some(Media::Encoded(
+            format!("local:{}", hash.finish()),
+            data.into(),
+        )));
+    }
     let mut limits = ::image::Limits::default();
     limits.max_alloc = Some(128 * 1024 * 1024);
     limits.max_image_width = Some(10000);
     limits.max_image_height = Some(10000);
     reader.limits(limits);
-    let input = reader.decode().map_err(|_| "Choose a valid JPEG or PNG")?;
+    let input = reader
+        .decode()
+        .map_err(|_| "Choose a valid JPEG, PNG, WebP or GIF")?;
     let img = input.thumbnail(1200, 900).to_rgba8();
     Ok(Some(Media::Rgba {
         width: img.width(),
@@ -254,9 +307,19 @@ impl App {
         mut list: Vec<Conversation>,
         connect: Option<Connect>,
     ) -> (Self, Task<Msg>) {
-        let (main, open) = window::open(settings(true));
+        let mut initial = settings(true);
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
+            initial.size = initial.min_size.unwrap();
+        }
+        let (main, open) = window::open(initial);
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
         let mut app = Self {
+            pool: Pool::default(),
+            scales: HashMap::new(),
+            picker: None,
+            pack: 0,
+            packs: vec![],
+            catalog_pending: false,
             sidebar: Sidebar {
                 offset: 0.,
                 height: 760.,
@@ -279,14 +342,14 @@ impl App {
             epoch: 0,
             previous: None,
         };
-        let task = open.then(move |_| {
+        let task = open.then(move |id| {
             if capture {
                 Task::perform(
                     tokio::time::sleep(std::time::Duration::from_millis(600)),
                     |_| Msg::Capture,
                 )
             } else {
-                Task::none()
+                window::scale_factor(id).map(move |s| Msg::Scale(id, s))
             }
         });
         let load = if app.chats.is_empty() {
@@ -294,7 +357,12 @@ impl App {
         } else {
             app.refresh(0)
         };
-        (app, Task::batch([task, load]))
+        let preview = if capture && std::env::args().any(|s| s == "--picker") {
+            app.update(Msg::Picker(main, None))
+        } else {
+            Task::none()
+        };
+        (app, Task::batch([task, load, preview]))
     }
 
     pub fn index(&self, id: Id) -> usize {
@@ -327,6 +395,7 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             iced::event::listen_with(|event, _, id| match event {
+                Event::Window(window::Event::Rescaled(s)) => Some(Msg::Scale(id, s)),
                 Event::Window(window::Event::FileDropped(path)) => Some(Msg::Drop(id, path)),
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     match key.as_ref() {
@@ -358,12 +427,22 @@ impl App {
         let id = c.id.clone();
         let service = self.active.service.clone();
         let epoch = self.epoch;
-        Task::perform(async move { service.history(&id).await }, move |rows| {
-            Msg::History(epoch, i, rows)
-        })
+        let cached = if !c.loaded {
+            let s = service.clone();
+            let key = id.clone();
+            Task::perform(async move { s.cached_history(&key).await }, move |v| {
+                Msg::Cached(epoch, i, v.unwrap_or_default())
+            })
+        } else {
+            Task::none()
+        };
+        cached.chain(Task::perform(
+            async move { service.history(&id).await },
+            move |rows| Msg::History(epoch, i, rows),
+        ))
     }
 
-    fn write(&mut self, i: usize, like: Option<usize>) -> Task<Msg> {
+    fn write(&mut self, i: usize, like: Option<(String, Icon)>) -> Task<Msg> {
         let c = &mut self.chats[i];
         if c.loading || c.writing {
             return Task::none();
@@ -375,39 +454,103 @@ impl App {
             body: c.draft.clone(),
             media: c.attachment.clone(),
         };
-        let reaction = like.map(|j| (c.entries[j].id.clone(), !c.entries[j].liked));
-        if reaction.is_none() && draft.body.trim().is_empty() && draft.media.is_none() {
+        c.notice.clear();
+        if let Some((message, icon)) = like {
+            let Some(m) = c.entries.iter().find(|m| m.id == message) else {
+                return Task::none();
+            };
+            let next = (!m.reactions.iter().any(|r| r.mine && r.icon == icon)).then_some(icon);
+            c.writing = true;
+            let mid = message.clone();
+            let value = next.clone();
+            return Task::perform(
+                async move { service.react(&id, &mid, value).await },
+                move |res| Msg::Reacted(epoch, i, message.clone(), next.clone(), res),
+            );
+        }
+        if draft.body.trim().is_empty() && draft.media.is_none() {
             return Task::none();
         }
         c.writing = true;
-        c.notice.clear();
-        Task::perform(
-            async move {
-                if let Some((message, liked)) = reaction {
-                    service.set_liked(&id, &message, liked).await
-                } else {
-                    service.send(&id, draft).await
-                }
-            },
-            move |result| Msg::Written(epoch, i, like.is_none(), result),
-        )
+        c.sending = Some(draft.clone());
+        c.draft.clear();
+        c.attachment = None;
+        Task::perform(async move { service.send(&id, draft).await }, move |r| {
+            Msg::Written(epoch, i, r)
+        })
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::SidebarScrolled(offset, height) => self.sidebar = Sidebar { offset, height },
+            Msg::BenchScroll(id, y) => {
+                return operation::scroll_to(id, AbsoluteOffset { x: 0., y });
+            }
             Msg::BenchmarkFrame => {
+                if self.benchmark.as_ref().is_some_and(|b| b.large) {
+                    let first = &self.chats[0];
+                    if first.loading || first.paging {
+                        return Task::none();
+                    }
+                    if first.more {
+                        return self.update(Msg::Older(self.epoch, 0));
+                    }
+                }
                 return match self.benchmark.as_mut().and_then(|b| b.next(self.main)) {
                     Some(action) => self.update(action),
                     None => iced::exit(),
                 };
             }
             Msg::FocusComposer => return operation::focus("compose"),
-            Msg::Idle => {}
+            Msg::Scale(id, s) => {
+                self.scales.insert(id, s);
+            }
+            Msg::Fetch(key, bytes) => {
+                return Pool::load(self.epoch, self.active.service.clone(), key, bytes);
+            }
+            Msg::Fetched(epoch, key, result) if epoch == self.epoch => {
+                self.pool.finish(&key, result)
+            }
+            Msg::Dismiss => self.picker = None,
+            Msg::Pack(n) => self.pack = n,
+            Msg::Escape(_) if self.picker.is_some() => self.picker = None,
+            Msg::Picker(id, target) => {
+                self.picker = Some((id, target));
+                if self.packs.is_empty() && !self.catalog_pending {
+                    self.catalog_pending = true;
+                    let epoch = self.epoch;
+                    let service = self.active.service.clone();
+                    return Task::perform(async move { service.packs().await }, move |p| {
+                        Msg::Packs(epoch, p)
+                    });
+                }
+            }
+            Msg::Packs(epoch, r) if epoch == self.epoch => {
+                self.catalog_pending = false;
+                match r {
+                    Ok(p) => self.packs = p,
+                    Err(e) => self.status = e,
+                }
+            }
+            Msg::Insert(i, icon) => {
+                let pop = self.picker.take().is_some_and(|(w, _)| w != self.main);
+                let field = if pop {
+                    format!("compose-{i}")
+                } else {
+                    "compose".into()
+                };
+                self.chats[i].draft.push_str(&icon.token());
+                return Task::batch([
+                    operation::focus(field.clone()),
+                    operation::move_cursor_to_end(field),
+                ]);
+            }
             Msg::Closed(id) => {
                 if id == self.main {
                     return iced::exit();
                 }
+                self.scales.remove(&id);
+                self.picker = None;
                 self.windows.remove(&id);
             }
             Msg::Escape(id) if id != self.main => return window::close(id),
@@ -419,9 +562,14 @@ impl App {
                 ]);
             }
             Msg::Select(i) => {
+                self.picker = None;
                 self.current = i;
                 self.chats[i].unread = 0;
-                let load = if !self.chats[i].loaded {
+                let load = if !self.chats[i].loaded
+                    || self.chats[i]
+                        .updated
+                        .is_none_or(|t| t.elapsed().as_secs() > 120)
+                {
                     self.refresh(i)
                 } else {
                     Task::none()
@@ -429,7 +577,7 @@ impl App {
                 return Task::batch([
                     load,
                     operation::focus("compose"),
-                    operation::snap_to_end("thread"),
+                    operation::scroll_to("thread", AbsoluteOffset { x: 0., y: 0. }),
                 ]);
             }
             Msg::Search(s) => {
@@ -481,32 +629,67 @@ impl App {
                 }
                 let (id, open) = window::open(settings(false));
                 self.windows.insert(id, self.current);
-                return open.map(|_| Msg::Idle);
+                return open
+                    .then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
             }
-            Msg::Draft(i, value) if self.active.caps.send && !self.chats[i].writing => {
-                self.chats[i].draft = value
+            Msg::Draft(i, value) if self.active.caps.send => self.chats[i].draft = value,
+            Msg::Send(i) if self.active.caps.send && self.picker.is_none() => {
+                return self.write(i, None);
             }
-            Msg::Send(i) if self.active.caps.send => return self.write(i, None),
-            Msg::Like(i, j) if self.active.caps.like => return self.write(i, Some(j)),
-            Msg::Written(epoch, i, send, result) if epoch == self.epoch => {
+            Msg::React(i, message, icon) if self.active.caps.like => {
+                self.picker = None;
+                return self.write(i, Some((message, icon)));
+            }
+            Msg::Reacted(epoch, i, id, next, result) if epoch == self.epoch => {
                 let c = &mut self.chats[i];
                 c.writing = false;
                 match result {
-                    Ok(message) => {
-                        c.revision += 1;
-                        let entry = Entry::from_message(message, &self.active.me.id);
-                        if let Some(old) = c.entries.iter_mut().find(|m| m.id == entry.id) {
-                            *old = entry;
-                        } else {
-                            c.entries.push(entry);
-                        }
-                        if send {
-                            c.draft.clear();
-                            c.attachment = None;
-                            return operation::snap_to_end("thread");
+                    Ok(()) => {
+                        if let Some(m) = c.entries.iter_mut().find(|m| m.id == id) {
+                            replace_reaction(&mut m.reactions, next);
+                            m.version += 1;
+                            m.height.set([None, None]);
+                            c.revision += 1;
                         }
                     }
                     Err(e) => c.notice = e,
+                }
+            }
+            Msg::Written(epoch, i, result) if epoch == self.epoch => {
+                let c = &mut self.chats[i];
+                c.writing = false;
+                let sent = c.sending.take();
+                match result {
+                    Ok(m) => {
+                        c.revision += 1;
+                        if c.known.insert(m.id.clone()) {
+                            c.entries
+                                .push_back(Entry::from_message(m, &self.active.me.id));
+                        }
+                        let pop = operation::scroll_to(
+                            format!("thread-{i}"),
+                            AbsoluteOffset { x: 0., y: 0. },
+                        );
+                        return if self.current == i {
+                            Task::batch([
+                                pop,
+                                operation::scroll_to("thread", AbsoluteOffset { x: 0., y: 0. }),
+                            ])
+                        } else {
+                            pop
+                        };
+                    }
+                    Err(e) => {
+                        if let Some(draft) = sent {
+                            if c.draft.is_empty() {
+                                c.draft = draft.body;
+                            } else {
+                                c.draft = format!("{} {}", draft.body, c.draft);
+                            }
+                            c.attachment = draft.media;
+                        }
+                        c.notice = e;
+                    }
                 }
             }
             Msg::Drop(id, path) if self.active.caps.images => {
@@ -517,7 +700,7 @@ impl App {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .add_filter("Images", &["png", "jpg", "jpeg"])
+                            .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
                             .pick_file()
                             .await
                     },
@@ -586,6 +769,11 @@ impl App {
                             std::mem::replace(&mut self.chats, chats),
                         ));
                         self.epoch += 1;
+                        self.pool = Pool::default();
+                        self.picker = None;
+                        self.pack = 0;
+                        self.packs.clear();
+                        self.catalog_pending = false;
                         self.current = 0;
                         self.search.clear();
                         self.status.clear();
@@ -600,19 +788,84 @@ impl App {
                 }
             }
             Msg::Refresh(i) => return self.refresh(i),
+            Msg::Cached(epoch, i, rows) if epoch == self.epoch && !rows.is_empty() => {
+                let c = &mut self.chats[i];
+                if !c.loaded && c.loading {
+                    c.revision += 1;
+                    c.loaded = true;
+                    c.entries = rows
+                        .into_iter()
+                        .map(|m| Entry::from_message(m, &self.active.me.id))
+                        .collect();
+                }
+            }
             Msg::History(epoch, i, result) if epoch == self.epoch => {
                 let c = &mut self.chats[i];
                 c.loading = false;
                 match result {
                     Ok(rows) => {
+                        let overlap = rows
+                            .first()
+                            .and_then(|r| c.entries.iter().position(|e| e.id == r.id));
+                        if !c.loaded || overlap.is_none() || rows.len() < PAGE {
+                            c.more = rows.len() >= PAGE;
+                            c.entries.clear();
+                        } else {
+                            c.entries.truncate(overlap.unwrap_or_default());
+                        }
+                        if c.updated.is_none() {
+                            c.more = rows.len() >= PAGE;
+                        }
+                        c.page_error = false;
+                        c.updated = Some(std::time::Instant::now());
                         c.revision += 1;
                         c.loaded = true;
-                        c.entries = rows
-                            .into_iter()
-                            .map(|m| Entry::from_message(m, &self.active.me.id))
-                            .collect();
+                        c.known = c.entries.iter().map(|m| m.id.clone()).collect();
+                        for m in rows {
+                            if c.known.insert(m.id.clone()) {
+                                c.entries
+                                    .push_back(Entry::from_message(m, &self.active.me.id));
+                            }
+                        }
                     }
                     Err(e) => c.notice = e,
+                }
+            }
+            Msg::Older(epoch, i) if epoch == self.epoch => {
+                let c = &mut self.chats[i];
+                if c.paging || c.loading || !c.more || c.entries.is_empty() {
+                    return Task::none();
+                }
+                c.paging = true;
+                c.page_error = false;
+                let cursor = c.entries[0].id.clone();
+                let key = cursor.clone();
+                let id = c.id.clone();
+                let svc = self.active.service.clone();
+                return Task::perform(async move { svc.older(&id, &key).await }, move |r| {
+                    Msg::Page(epoch, i, cursor.clone(), r)
+                });
+            }
+            Msg::Page(epoch, i, cursor, r) if epoch == self.epoch => {
+                let c = &mut self.chats[i];
+                c.paging = false;
+                if c.entries.front().is_none_or(|e| e.id != cursor) {
+                    return Task::none();
+                }
+                match r {
+                    Ok(rows) => {
+                        let count = rows.len();
+                        let previous = c.entries.len();
+                        for m in rows.into_iter().rev() {
+                            if c.known.insert(m.id.clone()) {
+                                c.entries
+                                    .push_front(Entry::from_message(m, &self.active.me.id));
+                            }
+                        }
+                        c.more = count >= PAGE && c.entries.len() > previous;
+                        c.revision += 1;
+                    }
+                    Err(_) => c.page_error = true,
                 }
             }
             Msg::Logout if !self.busy => {
@@ -620,6 +873,11 @@ impl App {
                 self.status.clear();
                 if let Some((account, chats)) = self.previous.take() {
                     self.epoch += 1;
+                    self.pool = Pool::default();
+                    self.picker = None;
+                    self.pack = 0;
+                    self.packs.clear();
+                    self.catalog_pending = false;
                     self.active = account;
                     self.chats = chats;
                     self.current = 0;
@@ -627,6 +885,8 @@ impl App {
                     for c in &mut self.chats {
                         c.loading = false;
                         c.writing = false;
+                        c.sending = None;
+                        c.paging = false;
                         c.loaded = false;
                     }
                     return Task::batch([

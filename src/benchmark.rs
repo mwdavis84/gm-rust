@@ -6,15 +6,16 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub struct Benchmark {
+    pub large: bool,
     step: usize,
     start: Option<Instant>,
-    samples: [Vec<f64>; 3],
+    samples: [Vec<f64>; 5],
 }
 
-const STEPS: usize = 12;
+const STEPS: usize = 20;
 const WARMUP: usize = STEPS * 2;
 const END: usize = WARMUP + STEPS * 12;
-const NAMES: [&str; 3] = ["select", "focus", "search"];
+const NAMES: [&str; 5] = ["select", "focus", "search", "sidebar", "timeline"];
 
 impl Benchmark {
     pub fn configure(chats: &mut Vec<Conversation>) -> Option<Self> {
@@ -23,7 +24,8 @@ impl Benchmark {
         }
         // Exercise a large sidebar without creating any extra service traffic.
         // Only the original fixture conversations are opened by the benchmark.
-        if std::env::args().any(|s| s == "--large") {
+        let large = std::env::args().any(|s| s == "--large");
+        if large {
             let n = chats.len();
             for i in n..500 {
                 let mut preview = chats[i % n].clone();
@@ -32,7 +34,10 @@ impl Benchmark {
                 chats.push(preview);
             }
         }
-        Some(Self::default())
+        Some(Self {
+            large,
+            ..Self::default()
+        })
     }
 
     pub fn next(&mut self, main: iced::window::Id) -> Option<Msg> {
@@ -68,7 +73,15 @@ impl Benchmark {
             8 => Msg::Search("m".into()),
             9 => Msg::Search("ma".into()),
             10 => Msg::Search("may".into()),
-            _ => Msg::Search(String::new()),
+            11 => Msg::Search(String::new()),
+            12 => Msg::BenchScroll("chats", 80.),
+            13 => Msg::BenchScroll("chats", 420.),
+            14 => Msg::BenchScroll("chats", if self.large { 27000. } else { 3150. }),
+            15 => Msg::BenchScroll("chats", 0.),
+            16 => Msg::BenchScroll("thread", 110.),
+            17 => Msg::BenchScroll("thread", 470.),
+            18 => Msg::BenchScroll("thread", if self.large { 100000. } else { 1630. }),
+            _ => Msg::BenchScroll("thread", 0.),
         };
         self.step += 1;
         self.start = Some(Instant::now());

@@ -8,11 +8,8 @@ fn sidebar_bounds_work_independently_of_conversation_count() {
         offset: 0.,
         height: 8. * ROW_HEIGHT,
     };
-    assert_eq!(sidebar.range(0), 0..0);
-    assert_eq!(sidebar.range(8), 0..8);
-    assert_eq!(sidebar.range(10_000), 0..13);
     let _ = sidebar.reveal(9999);
-    assert_eq!(sidebar.range(10_000), 9987..10_000);
+    assert_eq!(sidebar.offset, 9992. * ROW_HEIGHT);
     let _ = sidebar.reveal(0);
     assert_eq!(sidebar.offset, 0.);
 }
@@ -26,7 +23,11 @@ async fn filtering_keeps_message_cache_and_resets_the_scroll_position() {
     assert_eq!(app.filtered(), vec![4]);
     assert_eq!(app.sidebar.offset, 0.);
     assert_eq!(app.chats[0].revision, before);
-    let task = app.update(Msg::Like(0, 0));
+    let task = app.update(Msg::React(
+        0,
+        app.chats[0].entries[0].id.clone(),
+        Icon::default(),
+    ));
     run(&mut app, task).await;
     assert!(app.chats[0].revision > before);
 }
@@ -61,6 +62,7 @@ impl chat_service::ChatService for AnotherService {
         Ok(User {
             id: "abc".into(),
             name: "Test user".into(),
+            photo: None,
         })
     }
     async fn conversations(&self) -> Result<Vec<Conversation>, String> {
@@ -70,6 +72,8 @@ impl chat_service::ChatService for AnotherService {
             kind: Kind::Direct,
             latest: None,
             avatar: None,
+            photo: None,
+            default_reaction: Icon::default(),
             unread: 2,
         }])
     }
@@ -80,7 +84,8 @@ impl chat_service::ChatService for AnotherService {
             author: self.profile().await?,
             body: "Sent by Test user".into(),
             media: None,
-            liked: false,
+            reactions: vec![],
+            extra_images: vec![],
             timestamp: 1,
         }])
     }
@@ -117,14 +122,21 @@ async fn image_and_like_are_persisted_by_the_active_service() {
         .find_map(|e| e.media.clone())
         .unwrap();
     let _ = app.update(Msg::Attach(app.epoch, 0, Ok(Some(photo))));
+    let older = app.update(Msg::Older(app.epoch, 0));
+    run(&mut app, older).await;
     let n = app.chats[0].entries.len();
-    for msg in [Msg::Like(0, 0), Msg::Send(0), Msg::Send(0), Msg::Refresh(0)] {
+    for msg in [
+        Msg::React(0, app.chats[0].entries[0].id.clone(), Icon::default()),
+        Msg::Send(0),
+        Msg::Send(0),
+        Msg::Refresh(0),
+    ] {
         let task = app.update(msg);
         run(&mut app, task).await;
     }
-    assert!(app.chats[0].entries[0].liked);
+    assert!(app.chats[0].entries[0].reactions[0].mine);
     assert!(app.chats[0].attachment.is_none());
-    assert!(app.chats[0].entries.last().unwrap().media.is_some());
+    assert!(app.chats[0].entries.back().unwrap().media.is_some());
     assert_eq!(app.chats[0].entries.len(), n + 1);
 }
 
@@ -158,8 +170,61 @@ async fn popouts_share_drafts_and_keep_their_conversation() {
     assert_eq!(app.index(popped), 0);
     let send = app.update(Msg::Send(app.index(popped)));
     run(&mut app, send).await;
-    assert_eq!(app.chats[0].entries.last().unwrap().body, "see you there");
+    assert_eq!(app.chats[0].entries.back().unwrap().body, "see you there");
     assert!(app.chats[0].draft.is_empty());
     let _ = app.update(Msg::Closed(popped));
     assert!(app.windows.is_empty());
+}
+#[tokio::test]
+async fn history_is_cursor_based_and_single_flight() {
+    let mut app = local().await;
+    let initial = app.chats[0].entries[0].id.clone();
+    let task = app.update(Msg::Older(app.epoch, 0));
+    let duplicate = app.update(Msg::Older(app.epoch, 0));
+    run(&mut app, duplicate).await;
+    assert!(app.chats[0].paging);
+    assert_eq!(app.chats[0].entries.len(), PAGE);
+    run(&mut app, task).await;
+    assert_eq!(app.chats[0].entries[PAGE].id, initial);
+    for _ in 0..55 {
+        let task = app.update(Msg::Older(app.epoch, 0));
+        run(&mut app, task).await;
+    }
+    let c = &app.chats[0];
+    assert_eq!(c.entries.len(), 2005);
+    assert!(!c.more);
+    let ids: std::collections::HashSet<_> = c.entries.iter().map(|m| &m.id).collect();
+    assert_eq!(ids.len(), 2005);
+}
+#[tokio::test]
+async fn picker_replaces_then_removes_my_reaction_without_changing_other_votes() {
+    let mut app = local().await;
+    let i = app.chats[0]
+        .entries
+        .iter()
+        .position(|e| !e.reactions.is_empty())
+        .unwrap();
+    let id = app.chats[0].entries[i].id.clone();
+    let picker = app.update(Msg::Picker(app.main, Some(id.clone())));
+    run(&mut app, picker).await;
+    assert_eq!(app.packs[0].labels.len(), 2);
+    for count in [3, 2] {
+        let task = app.update(Msg::React(0, id.clone(), Icon::Power(0, 0)));
+        run(&mut app, task).await;
+        let r = &app.chats[0].entries[i].reactions;
+        assert_eq!(r.len(), count);
+        assert_eq!(r[0].count, 2);
+        assert_eq!(r[1].count, 2);
+        assert_eq!(r.iter().filter(|r| r.mine).count(), count - 2);
+    }
+}
+#[tokio::test]
+async fn draft_entered_while_sending_is_kept() {
+    let mut app = local().await;
+    let _ = app.update(Msg::Insert(0, Icon::Power(0, 1)));
+    let task = app.update(Msg::Send(0));
+    let _ = app.update(Msg::Draft(0, "next".into()));
+    run(&mut app, task).await;
+    assert_eq!(app.chats[0].draft, "next");
+    assert_eq!(app.chats[0].entries.back().unwrap().body, ":gm_0_1:");
 }

@@ -17,6 +17,7 @@ fn user(name: &str) -> User {
     User {
         id: format!("local:{name}"),
         name: name.into(),
+        photo: None,
     }
 }
 
@@ -30,7 +31,8 @@ impl Default for LocalService {
             timestamp: now - 60 * ago,
             body: body.into(),
             media: None,
-            liked: false,
+            reactions: vec![],
+            extra_images: vec![],
         };
         let mut photo = line(
             "Maya Chen",
@@ -38,7 +40,18 @@ impl Default for LocalService {
             "Made a little print of the view from last time.",
         );
         photo.media = Some(Media::Illustration(include_bytes!("../assets/ridge.svg")));
-        photo.liked = true;
+        photo.reactions = vec![
+            Reaction {
+                icon: Icon::default(),
+                count: 3,
+                mine: true,
+            },
+            Reaction {
+                icon: Icon::Unicode("🔥".into()),
+                count: 2,
+                mine: false,
+            },
+        ];
         let trail = vec![
             line(
                 "Noah Reed",
@@ -57,7 +70,7 @@ impl Default for LocalService {
         let group = |count| Kind::Group {
             members: Some(count),
         };
-        let threads = [
+        let mut threads: Vec<_> = [
             ("Blue Ridge Crew", group(8), trail, 0),
             (
                 "Jules Rivera",
@@ -110,12 +123,55 @@ impl Default for LocalService {
                 name: name.into(),
                 kind,
                 unread,
+                photo: None,
+                default_reaction: Icon::default(),
                 avatar: (i == 0).then_some(include_bytes!("../assets/trail.svg").as_slice()),
                 latest: None,
             },
             messages,
         })
         .collect();
+        for n in 8..72 {
+            let mut info = threads[3].info.clone();
+            info.id = format!("local-{n}");
+            info.name = format!(
+                "{} · {}",
+                [
+                    "Weekend walks",
+                    "Reading group",
+                    "Travel plans",
+                    "Neighbors",
+                    "Sketch club"
+                ][n % 5],
+                n
+            );
+            info.unread = 0;
+            threads.push(Thread {
+                info,
+                messages: vec![line(
+                    "Alex",
+                    5000 + n as i64,
+                    "Will everyone be around next week?",
+                )],
+            });
+        }
+        for (i, t) in threads.iter_mut().enumerate() {
+            let start = (now - t.messages[0].timestamp) / 60;
+            let mut past:Vec<_>=(1..=if i==0 {2000} else {80}).rev().map(|n|{
+                let (name,body)=match n%6 {
+                  0=>("Alex","What time should we meet?"),
+                  1=>("Noah Reed","See you there!"),
+                  2=>("Maya Chen","I’ll send the details this afternoon. We have a few options if the weather changes, so let me know what works best for you."),
+                  3=>(&*me.name,"I can make it a little earlier if that helps."),
+                  4=>("Sam","Sounds great to me."),
+                  _=>("Jules","How about Saturday morning?"),
+                };
+                line(name,start+n*11,body)
+            }).collect();
+            past.append(&mut t.messages);
+            t.messages = past;
+        }
+        threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
             me,
             threads: Mutex::new(threads),
@@ -163,7 +219,31 @@ impl ChatService for LocalService {
     async fn history(&self, id: &str) -> Result<Vec<Message>> {
         self.with_thread(id, |t| {
             t.info.unread = 0;
-            Ok(t.messages.clone())
+            Ok(t.messages[t.messages.len().saturating_sub(PAGE)..].to_vec())
+        })
+    }
+    async fn packs(&self) -> Result<Vec<Pack>> {
+        Ok(vec![Pack {
+            id: 0,
+            name: "Local trails".into(),
+            labels: vec!["Sunrise".into(), "Blue ridge".into()],
+        }])
+    }
+    fn power_image(&self, pack: u32, index: u32) -> Option<Media> {
+        match (pack, index) {
+            (0, 0) => Some(Media::Illustration(include_bytes!("../assets/trail.svg"))),
+            (0, 1) => Some(Media::Illustration(include_bytes!("../assets/ridge.svg"))),
+            _ => None,
+        }
+    }
+    async fn older(&self, id: &str, before: &str) -> Result<Vec<Message>> {
+        self.with_thread(id, |t| {
+            let end = t
+                .messages
+                .iter()
+                .position(|m| m.id == before)
+                .ok_or("Invalid cursor")?;
+            Ok(t.messages[end.saturating_sub(PAGE)..end].to_vec())
         })
     }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
@@ -177,21 +257,22 @@ impl ChatService for LocalService {
                 timestamp: Utc::now().timestamp(),
                 body: draft.body.trim().into(),
                 media: draft.media,
-                liked: false,
+                reactions: vec![],
+                extra_images: vec![],
             };
             t.messages.push(message.clone());
             Ok(message)
         })
     }
-    async fn set_liked(&self, id: &str, message: &str, liked: bool) -> Result<Message> {
+    async fn react(&self, id: &str, message: &str, choice: Option<Icon>) -> Result<()> {
         self.with_thread(id, |t| {
             let m = t
                 .messages
                 .iter_mut()
                 .find(|m| m.id == message)
                 .ok_or("Unknown message")?;
-            m.liked = liked;
-            Ok(m.clone())
+            replace_reaction(&mut m.reactions, choice);
+            Ok(())
         })
     }
 }
@@ -219,7 +300,17 @@ mod tests {
             .unwrap();
         assert_eq!(sent.author, service.profile().await.unwrap());
         let saved = service.history(id).await.unwrap();
-        assert_eq!(saved.len(), before.len() + 1);
+        assert_eq!(saved.len(), PAGE);
+        assert_eq!(
+            service
+                .older(id, &saved[0].id)
+                .await
+                .unwrap()
+                .last()
+                .unwrap()
+                .id,
+            before[0].id
+        );
         assert_eq!(saved.last().unwrap().id, sent.id);
         assert_eq!(
             service.conversations().await.unwrap()[0]
@@ -260,9 +351,20 @@ mod tests {
             .unwrap();
         assert!(sent.media.is_some());
         for liked in [true, false] {
-            service.set_liked(id, &sent.id, liked).await.unwrap();
+            service
+                .react(id, &sent.id, liked.then(Icon::default))
+                .await
+                .unwrap();
             assert_eq!(
-                service.history(id).await.unwrap().last().unwrap().liked,
+                service
+                    .history(id)
+                    .await
+                    .unwrap()
+                    .last()
+                    .unwrap()
+                    .reactions
+                    .iter()
+                    .any(|r| r.mine),
                 liked
             );
         }

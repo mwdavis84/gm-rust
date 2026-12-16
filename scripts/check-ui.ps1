@@ -22,7 +22,7 @@ try {
             throw "Benchmark failed to complete for $scenario."
         }
         $rows = Import-Csv -LiteralPath $report.FullName
-        if ($rows.Count -ne 3) { throw 'Incomplete benchmark report.' }
+        if ($rows.Count -ne 5) { throw 'Incomplete benchmark report.' }
         foreach ($row in $rows) {
             $p95 = [double]::Parse($row.p95_ms, [Globalization.CultureInfo]::InvariantCulture)
             Write-Output "$scenario $($row.action)  median $($row.median_ms) ms  p95 $p95 ms  max $($row.max_ms) ms"

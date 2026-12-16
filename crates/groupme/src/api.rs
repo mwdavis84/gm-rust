@@ -1,51 +1,229 @@
+use crate::cache::{Cache, DAY};
+use chat_service::{Bytes, Icon, Media, Message, Pack, Reaction, User};
 use reqwest::{Client, header::HeaderValue};
-use serde::{Deserialize, de::DeserializeOwned};
-use std::time::Duration;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 #[derive(Deserialize)]
 struct Response<T> {
     response: T,
 }
-
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Profile {
     pub id: String,
     pub name: String,
+    pub image_url: Option<String>,
 }
-
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Group {
     pub id: String,
     pub name: String,
+    pub image_url: Option<String>,
+    pub members_count: Option<usize>,
+    pub unread_count: Option<u32>,
+    pub like_icon: Option<WireIcon>,
+    pub messages: Option<Summary>,
 }
-
-#[derive(Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Summary {
+    pub last_message_id: Option<String>,
+    pub last_message_created_at: Option<i64>,
+    pub preview: Option<Preview>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Preview {
+    pub nickname: Option<String>,
+    pub text: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct WireIcon {
+    #[serde(rename = "type", default)]
+    kind: String,
+    code: Option<String>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pack_id: Option<u32>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pack_index: Option<u32>,
+}
+fn optional_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let v = Value::deserialize(d)?;
+    Ok(v.as_str()
+        .and_then(|s| s.parse().ok())
+        .or_else(|| v.as_u64().and_then(|n| n.try_into().ok())))
+}
+impl WireIcon {
+    pub fn icon(&self) -> Icon {
+        if self.kind == "emoji"
+            && let (Some(p), Some(i)) = (self.pack_id, self.pack_index)
+        {
+            return Icon::Power(p, i);
+        }
+        self.code
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .map(|s| Icon::Unicode(s.clone()))
+            .unwrap_or_default()
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct WireReaction {
+    #[serde(flatten)]
+    icon: WireIcon,
+    #[serde(default)]
+    user_ids: Vec<String>,
+}
+#[derive(Serialize, Deserialize)]
 pub struct Post {
     pub id: String,
-    #[serde(default)]
     pub sender_id: Option<String>,
     pub name: Option<String>,
     pub user_id: Option<String>,
+    pub avatar_url: Option<String>,
     pub text: Option<String>,
-    pub created_at: u64,
+    pub created_at: i64,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    favorited_by: Vec<String>,
+    reactions: Option<Vec<WireReaction>>,
 }
-
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    url: Option<String>,
+    preview_url: Option<String>,
+    placeholder: Option<String>,
+    charmap: Option<Vec<[u32; 2]>>,
 }
-
+impl Post {
+    pub fn message(self, me: &str, default: &Icon) -> Message {
+        let mut body = self.text.unwrap_or_default();
+        let mut images = vec![];
+        for item in self.attachments {
+            match item.kind.as_str() {
+                "image" if item.url.is_some() || item.preview_url.is_some() => {
+                    images.push(Media::Remote(item.url.or(item.preview_url).unwrap()))
+                }
+                "emoji" => {
+                    let marker = item
+                        .placeholder
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "�".into());
+                    let mut codes = item.charmap.unwrap_or_default().into_iter();
+                    let mut parts = body.split(&marker);
+                    let mut out = parts.next().unwrap_or_default().to_string();
+                    for part in parts {
+                        if let Some([p, i]) = codes.next() {
+                            out.push_str(&Icon::Power(p, i).token());
+                        } else {
+                            out.push_str(&marker);
+                        }
+                        out.push_str(part);
+                    }
+                    body = out;
+                }
+                "mentions" | "reply" => {}
+                _ => body.push_str(&format!(" [{}]", item.kind)),
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut reactions: Vec<Reaction> = vec![];
+        let mut add = |icon: Icon, users: Vec<String>| {
+            for id in users {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(r) = reactions.iter_mut().find(|r| r.icon == icon) {
+                    r.count += 1;
+                    r.mine |= id == me;
+                } else {
+                    reactions.push(Reaction {
+                        icon: icon.clone(),
+                        count: 1,
+                        mine: id == me,
+                    });
+                }
+            }
+        };
+        for r in self.reactions.unwrap_or_default() {
+            add(r.icon.icon(), r.user_ids);
+        }
+        add(default.clone(), self.favorited_by);
+        let mut images = images.into_iter();
+        Message {
+            id: self.id,
+            author: User {
+                id: self.user_id.or(self.sender_id).unwrap_or_default(),
+                name: self.name.unwrap_or_else(|| "GroupMe".into()),
+                photo: self.avatar_url,
+            },
+            timestamp: self.created_at,
+            body,
+            media: images.next(),
+            extra_images: images.collect(),
+            reactions,
+        }
+    }
+}
 #[derive(Deserialize)]
 struct History {
     messages: Vec<Post>,
 }
 
+fn numeric(id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Invalid GroupMe identifier".into());
+    }
+    Ok(())
+}
+fn outgoing(body: &str) -> Result<Value, String> {
+    let mut text = String::new();
+    let mut codes = vec![];
+    let mut tail = body.trim();
+    while let Some((head, rest)) = tail.split_once(":gm_") {
+        text.push_str(head);
+        if let Some((code, left)) = rest.split_once(':')
+            && let Some(Icon::Power(p, i)) = Icon::parse_token(&format!(":gm_{code}:"))
+        {
+            text.push('�');
+            codes.push([p, i]);
+            tail = left;
+        } else {
+            text.push_str(":gm_");
+            tail = rest;
+        }
+    }
+    text.push_str(tail);
+    if text.is_empty() || text.chars().count() > 1000 {
+        return Err("Send between 1 and 1,000 characters.".into());
+    }
+    let mut guid = [0u8; 16];
+    getrandom::fill(&mut guid).map_err(|_| "Could not create a message ID")?;
+    let attachments = if codes.is_empty() {
+        vec![]
+    } else {
+        vec![json!({"type":"emoji","placeholder":"�","charmap":codes})]
+    };
+    Ok(
+        json!({"message":{"text":text,"source_guid":format!("{:032x}",u128::from_le_bytes(guid)),"attachments":attachments}}),
+    )
+}
+
+#[derive(Default)]
+struct Account {
+    profile: OnceLock<Profile>,
+    cache: OnceLock<Cache>,
+    defaults: std::sync::RwLock<std::collections::HashMap<String, Icon>>,
+}
 // The token stays in memory. Never derive Debug for credential-bearing objects.
 #[derive(Clone)]
 pub struct Session {
+    account: Arc<Account>,
     http: Client,
     token: HeaderValue,
     base: String,
@@ -62,6 +240,7 @@ impl Session {
             .build()
             .map_err(|_| "Unable to initialize HTTPS")?;
         Ok(Self {
+            account: Default::default(),
             http,
             token,
             base: "https://api.groupme.com/v3".into(),
@@ -92,13 +271,7 @@ impl Session {
             .map_err(|_| "Unexpected response from GroupMe".into())
     }
 
-    pub async fn fetch_profile(&self) -> Result<Profile, String> {
-        self.get("users/me")
-            .await?
-            .ok_or_else(|| "No profile returned".into())
-    }
-
-    pub async fn groups(&self) -> Result<Vec<Group>, String> {
+    async fn fetch_groups(&self) -> Result<Vec<Group>, String> {
         let mut all = Vec::new();
         for page in 1..=100 {
             let batch: Vec<Group> = self
@@ -118,21 +291,306 @@ impl Session {
         Ok(all)
     }
 
-    pub async fn fetch_history(&self, id: &str) -> Result<Vec<Post>, String> {
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-            return Err("Invalid group identifier".into());
+    pub async fn fetch_profile(&self) -> Result<Profile, String> {
+        if let Some(me) = self.account.profile.get() {
+            return Ok(me.clone());
         }
-        let Some(mut history) = self
-            .get::<History>(&format!("groups/{id}/messages?limit=40"))
-            .await?
-        else {
-            return Ok(Vec::new());
+        let me: Profile = self.get("users/me").await?.ok_or("No profile returned")?;
+        if self.base == "https://api.groupme.com/v3"
+            && let Some(cache) = Cache::open(&me.id).await
+        {
+            cache.save("profile", &me).await;
+            let _ = self.account.cache.set(cache);
+        }
+        let _ = self.account.profile.set(me.clone());
+        Ok(me)
+    }
+
+    pub async fn groups(&self) -> Result<Vec<Group>, String> {
+        let cache = self.account.cache.get();
+        let groups = if let Some(cache) = cache
+            && let Some(groups) = cache.json::<Vec<Group>>("groups", 120).await
+        {
+            groups
+        } else {
+            let groups = self.fetch_groups().await?;
+            if let Some(cache) = cache {
+                cache.save("groups", &groups).await;
+            }
+            groups
         };
-        history.messages.reverse();
-        Ok(history.messages)
+        let mut defs = self.account.defaults.write().unwrap();
+        for g in &groups {
+            defs.insert(
+                g.id.clone(),
+                g.like_icon.as_ref().map(WireIcon::icon).unwrap_or_default(),
+            );
+        }
+        Ok(groups)
+    }
+    pub fn convert(&self, id: &str, posts: Vec<Post>) -> Vec<Message> {
+        let default = self
+            .account
+            .defaults
+            .read()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let me = self
+            .account
+            .profile
+            .get()
+            .map(|p| p.id.as_str())
+            .unwrap_or_default();
+        posts.into_iter().map(|p| p.message(me, &default)).collect()
+    }
+    pub async fn cached(&self, id: &str) -> Option<Vec<Message>> {
+        let posts = self
+            .account
+            .cache
+            .get()?
+            .json(&format!("history/{id}"), DAY)
+            .await?;
+        Some(self.convert(id, posts))
+    }
+    pub async fn fetch_history(
+        &self,
+        id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
+        numeric(id)?;
+        let mut path = format!("groups/{id}/messages?limit={}", chat_service::PAGE);
+        if let Some(cursor) = before {
+            numeric(cursor)?;
+            path.push_str(&format!("&before_id={cursor}"));
+        }
+        let mut posts = self
+            .get::<History>(&path)
+            .await?
+            .map(|h| h.messages)
+            .unwrap_or_default();
+        posts.reverse();
+        if before.is_none()
+            && let Some(c) = self.account.cache.get()
+        {
+            c.save(&format!("history/{id}"), &posts).await;
+        }
+        Ok(self.convert(id, posts))
+    }
+    async fn post(
+        &self,
+        id: &str,
+        path: String,
+        body: Option<Value>,
+    ) -> Result<reqwest::Response, String> {
+        numeric(id)?;
+        let mut req = self
+            .http
+            .post(format!("{}/{path}", self.base))
+            .header("X-Access-Token", self.token.clone());
+        if let Some(v) = body {
+            req = req.json(&v);
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|_| "Unable to confirm write. Refresh before retrying.")?;
+        if !res.status().is_success() {
+            return Err(format!("GroupMe returned HTTP {}", res.status().as_u16()));
+        }
+        if let Some(cache) = self.account.cache.get() {
+            cache.invalidate(&format!("history/{id}")).await;
+            cache.invalidate("groups").await;
+        }
+        Ok(res)
+    }
+    pub async fn change(
+        &self,
+        id: &str,
+        message: &str,
+        choice: Option<Icon>,
+    ) -> Result<(), String> {
+        numeric(message)?;
+        let action = if choice.is_some() { "like" } else { "unlike" };
+        let default = self
+            .account
+            .defaults
+            .read()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let body = choice.filter(|i| *i != default).map(|i| {
+            let icon = match i {
+                Icon::Unicode(code) => json!({"type":"unicode","code":code}),
+                Icon::Power(p, n) => json!({"type":"emoji","pack_id":p,"pack_index":n}),
+            };
+            json!({"like_icon":icon})
+        });
+        self.post(id, format!("messages/{id}/{message}/{action}"), body)
+            .await?;
+        Ok(())
+    }
+    pub async fn publish(&self, id: &str, text: &str) -> Result<Message, String> {
+        #[derive(Deserialize)]
+        struct Sent {
+            message: Post,
+        }
+        let r = self
+            .post(id, format!("groups/{id}/messages"), Some(outgoing(text)?))
+            .await?;
+        let sent = r
+            .json::<Response<Sent>>()
+            .await
+            .map_err(|_| "Sent. Refresh to see your message.")?;
+        Ok(self.convert(id, vec![sent.response.message]).remove(0))
+    }
+    pub async fn catalog(&self) -> Result<Vec<Pack>, String> {
+        let cache = self.account.cache.get();
+        let data = if let Some(c) = cache
+            && let Some(data) = c.json("catalog", DAY).await
+        {
+            data
+        } else {
+            let data = self
+                .http
+                .get("https://powerup.groupme.com/powerups")
+                .header("X-Access-Token", self.token.clone())
+                .send()
+                .await
+                .map_err(|_| "Cannot load PowerUps")?
+                .error_for_status()
+                .map_err(|_| "PowerUps unavailable")?
+                .json::<Value>()
+                .await
+                .map_err(|_| "Invalid catalog")?;
+            if let Some(c) = cache {
+                c.save("catalog", &data).await;
+            }
+            data
+        };
+        let packs = data["powerups"]
+            .as_array()
+            .ok_or("Invalid PowerUps")?
+            .iter()
+            .filter_map(|p| {
+                let meta = &p["meta"];
+                let labels: Vec<_> = meta["transliterations"]
+                    .as_array()?
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or("Emoji").to_owned())
+                    .collect();
+                (!labels.is_empty()).then_some(Pack {
+                    id: meta["pack_id"].as_u64()? as u32,
+                    name: p["name"].as_str()?.to_owned(),
+                    labels,
+                })
+            })
+            .collect();
+        Ok(packs)
+    }
+    pub async fn download(&self, key: &str) -> Result<Bytes, String> {
+        let url = url::Url::parse(key).map_err(|_| "Invalid image URL")?;
+        if url.scheme() != "https"
+            || !matches!(
+                url.host_str(),
+                Some(
+                    "m.groupme.com"
+                        | "image.groupme.com"
+                        | "i.groupme.com"
+                        | "powerups.s3.amazonaws.com"
+                )
+            )
+            || url.port().is_some()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Unsupported image source".into());
+        }
+        let cache = self.account.cache.get();
+        if let Some(c) = cache
+            && let Some(b) = c.get(key, DAY * 3).await
+        {
+            return Ok(b.into());
+        }
+        // Follow only the media service's known CDN handoff. Build a fresh
+        // request without credentials, even when the redirect is permanent.
+        let mut req = self.http.get(url.clone());
+        if url.host_str() == Some("m.groupme.com") {
+            req = req.header("X-Access-Token", self.token.clone());
+        }
+        let mut res = req.send().await.map_err(|_| "Image download failed")?;
+        if res.status().is_redirection() {
+            let next = res
+                .headers()
+                .get("location")
+                .and_then(|h| url::Url::parse(h.to_str().ok()?).ok())
+                .ok_or("Invalid CDN location")?;
+            if next.scheme() != "https"
+                || !matches!(
+                    next.host_str(),
+                    Some("cdn2.groupme.com" | "cdn.groupme.com" | "i.groupme.com")
+                )
+                || next.port().is_some()
+                || !next.username().is_empty()
+                || next.password().is_some()
+            {
+                return Err("Unsupported image redirect".into());
+            }
+            res = self
+                .http
+                .get(next)
+                .send()
+                .await
+                .map_err(|_| "Image download failed")?;
+        }
+        if !res.status().is_success() {
+            return Err("Image unavailable".into());
+        }
+        let mut data = Vec::new();
+        while let Some(part) = res.chunk().await.map_err(|_| "Incomplete image")? {
+            if data.len() + part.len() > 20 * 1024 * 1024 {
+                return Err("Image too large".into());
+            }
+            data.extend_from_slice(&part);
+        }
+        if let Some(c) = cache {
+            c.put(key, data.clone()).await;
+        }
+        Ok(data.into())
     }
 }
-
+pub fn variant(source: &str, avatar: Option<u32>) -> String {
+    let Some(filename) = source.strip_prefix("https://i.groupme.com/") else {
+        return source.into();
+    };
+    let base = source
+        .strip_suffix(".avatar")
+        .or_else(|| source.strip_suffix(".preview"))
+        .or_else(|| source.strip_suffix(".large"))
+        .unwrap_or(source);
+    if filename.to_ascii_lowercase().contains(".gif.") {
+        return base.into();
+    }
+    let suffix = match avatar {
+        Some(0..=60) => ".avatar",
+        Some(_) => ".preview",
+        None => {
+            let max = filename
+                .split('.')
+                .next()
+                .and_then(|d| d.split_once('x'))
+                .and_then(|(x, y)| Some(x.parse::<u32>().ok()?.max(y.parse().ok()?)));
+            if max.is_some_and(|s| s <= 960) {
+                ""
+            } else {
+                ".large"
+            }
+        }
+    };
+    format!("{base}{suffix}")
+}
 #[cfg(test)]
 mod tests;
 
