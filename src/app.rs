@@ -1,4 +1,6 @@
 pub mod desktop;
+mod events;
+pub mod manage;
 use desktop::{Command, Desktop, Inbox};
 pub mod activity;
 #[cfg(test)]
@@ -38,6 +40,10 @@ impl Account {
 
 #[derive(Clone)]
 pub struct Entry {
+    pub other_attachment: bool,
+    pub kind: chat_service::MessageKind,
+    pub span: usize,
+    pub expanded: bool,
     pub reply: Option<chat_service::Reply>,
     pub author: String,
     pub timestamp: i64,
@@ -72,6 +78,10 @@ impl Entry {
             })
             .unwrap_or_default();
         Self {
+            kind: m.kind,
+            other_attachment: m.other_attachment,
+            span: 1,
+            expanded: false,
             reply: m.reply,
             author: m.author.id,
             timestamp: m.timestamp,
@@ -96,6 +106,10 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Chat {
+    pub admin_busy: bool,
+    pub details: Option<chat_service::GroupInfo>,
+    pub archived: bool,
+    erased: std::collections::HashSet<String>,
     pub peer: Option<String>,
     pub reply: Option<chat_service::Reply>,
     pub quoting: std::collections::HashSet<String>,
@@ -167,6 +181,7 @@ impl Chat {
 
 #[derive(Clone)]
 pub enum Msg {
+    Manage(manage::Edit),
     Desk(Command),
     Tab(Id, bool),
     Done,
@@ -226,7 +241,8 @@ pub enum Msg {
     Attach(u64, usize, Vec<Result<Media, String>>),
     Remove(usize, usize),
     Mention(Id, usize, User),
-    Members(u64, usize, Result<Vec<User>, String>),
+    Members(u64, usize, Result<Box<chat_service::GroupInfo>, String>),
+    Expand(usize, String),
     Suggest(Id, bool),
     View(viewer::Action),
     Login,
@@ -427,6 +443,14 @@ impl App {
         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
             initial.size = initial.min_size.unwrap();
         }
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--wide") {
+            initial.size = (1250., 690.).into();
+        }
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--compact") {
+            initial.size = (600., 560.).into();
+        }
+        let compact_header = initial.size.width < 805.;
+        let wide = initial.size.width >= 1200.;
         let narrow = initial.size.width < 600.;
         let (main, open) = window::open(initial);
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
@@ -436,6 +460,8 @@ impl App {
             desktop: Desktop {
                 open: show && !list.is_empty(),
                 narrow,
+                wide,
+                compact_header,
                 notifier: (!capture && connect.is_some()).then(|| {
                     Arc::new(crate::notifications::Native)
                         as Arc<dyn crate::notifications::Notifier>
@@ -544,7 +570,9 @@ impl App {
             .chats
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| (term.is_empty() || c.search_key.contains(&term)).then_some(i))
+            .filter_map(|(i, c)| {
+                (!c.archived && (term.is_empty() || c.search_key.contains(&term))).then_some(i)
+            })
             .collect();
         list.sort_by_key(|i| {
             let c = &self.chats[*i];
@@ -676,6 +704,13 @@ impl App {
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
+            Msg::Manage(edit) => return self.manage(edit),
+            Msg::Escape(id)
+                if self.desktop.manage.confirm.is_some()
+                    && matches!(&self.desktop.panel,Some((w,desktop::Panel::Members(_),_)) if *w==id) =>
+            {
+                self.desktop.manage.confirm = None
+            }
             Msg::Desk(action) => return self.desktop_action(action),
             Msg::Next(_) | Msg::Find(_) | Msg::Pop
                 if self.desktop.panel.is_some()
@@ -1009,7 +1044,7 @@ impl App {
                     operation::focus("compose"),
                 ]);
             }
-            Msg::Select(i) if i < self.chats.len() => {
+            Msg::Select(i) if i < self.chats.len() && !self.chats[i].archived => {
                 self.active.service.check_live();
                 if self.desktop.narrow && !self.desktop.open {
                     self.desktop.transition = Some(std::time::Instant::now())
@@ -1111,13 +1146,34 @@ impl App {
                     return self.roster(i);
                 }
             }
+            Msg::Expand(i, mid) => self.chats[i].toggle_events(&mid),
             Msg::Members(epoch, i, r) if epoch == self.epoch => {
                 let c = &mut self.chats[i];
                 c.loading_members = false;
                 match r {
                     Ok(m) => {
-                        c.subtitle = format!("{} members", m.len());
-                        c.members = Some(m);
+                        c.subtitle = format!("{} members", m.members.len());
+                        if !m.name.is_empty() {
+                            c.name = m.name.clone();
+                            c.search_key = c.name.to_lowercase();
+                            c.photo = m.photo.clone();
+                            if c.photo.is_some() {
+                                c.avatar = None;
+                            }
+                        }
+                        c.members = Some(m.members.iter().map(|m| m.user.clone()).collect());
+                        c.details = Some(*m);
+                        c.revision += 1;
+                        if cfg!(debug_assertions)
+                            && std::env::args().any(|s| s == "--preview")
+                            && std::env::args().any(|s| s == "--invite")
+                        {
+                            return self.manage(manage::Edit::Open(
+                                self.main,
+                                i,
+                                manage::Page::Invite,
+                            ));
+                        }
                     }
                     Err(e) => {
                         c.query = None;
@@ -1151,6 +1207,7 @@ impl App {
             Msg::Send(i)
                 if self.active.caps.send
                     && self.picker.is_none()
+                    && self.chats[i].can_post(&self.active.me.id)
                     && self.chats[i].preparing == 0 =>
             {
                 return self.write(i, None);
@@ -1205,7 +1262,15 @@ impl App {
                 c.writing = false;
                 let sent = c.sending.take();
                 match result {
-                    Ok(m) => return self.arrival(i, *m),
+                    Ok(m) => {
+                        for id in std::iter::once(self.main).chain(self.windows.keys().copied()) {
+                            if self.showing(id, i) {
+                                self.desktop.seeking.remove(&id);
+                                self.fx.jump(id, None)
+                            }
+                        }
+                        return self.arrival(i, *m);
+                    }
                     Err(e) => {
                         if let Some(draft) = sent {
                             if c.reply.is_none() {
@@ -1381,6 +1446,7 @@ impl App {
                         .into_iter()
                         .map(|m| Entry::from_message(m, &self.active.me.id))
                         .collect();
+                    c.regroup();
                 }
             }
             Msg::History(epoch, i, result) if epoch == self.epoch => {
@@ -1388,6 +1454,12 @@ impl App {
                 c.loading = false;
                 match result {
                     Ok(mut rows) => {
+                        let tombstones = c
+                            .entries
+                            .iter()
+                            .filter(|m| m.kind == chat_service::MessageKind::Deleted)
+                            .cloned()
+                            .collect::<Vec<_>>();
                         let old_head = c.entries.back().map(|e| e.id.clone());
                         let was_loaded = c.loaded;
                         let count = rows.len();
@@ -1420,10 +1492,32 @@ impl App {
                                     .push_back(Entry::from_message(m, &self.active.me.id));
                             }
                         }
+                        for tombstone in tombstones {
+                            if !c.known.contains(&tombstone.id)
+                                && (!c.more
+                                    || c.entries.front().is_some_and(|first| {
+                                        first.timestamp <= tombstone.timestamp
+                                    }))
+                            {
+                                let position = c.entries.partition_point(|entry| {
+                                    entry.timestamp <= tombstone.timestamp
+                                });
+                                c.known.insert(tombstone.id.clone());
+                                c.entries.insert(position, tombstone);
+                            }
+                        }
+                        c.regroup();
                         if was_loaded && c.entries.back().map(|m| &m.id) != old_head.as_ref() {
                             c.tail += 1;
                         }
                         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                            if std::env::args().any(|s| s == "--settings") {
+                                return self.manage(manage::Edit::Open(
+                                    self.main,
+                                    i,
+                                    manage::Page::Settings,
+                                ));
+                            }
                             if std::env::args().any(|s| s == "--members") {
                                 return self.desktop_action(Command::Members(self.main, i));
                             }
@@ -1438,6 +1532,8 @@ impl App {
                                 }
                                 if std::env::args().any(|s| s == "--reply") {
                                     let mid = e.id.clone();
+                                    c.entries.back_mut().unwrap().body =
+                                        "Great :gm_0_0: view :gm_0_1:".into();
                                     return self.desktop_action(Command::Reply(self.main, i, mid));
                                 }
                             }
@@ -1493,6 +1589,7 @@ impl App {
                                     .push_front(Entry::from_message(m, &self.active.me.id));
                             }
                         }
+                        c.regroup();
                         c.more = count >= PAGE && c.entries.len() > previous;
                         c.revision += 1;
                         c.snapshot += 1;

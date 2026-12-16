@@ -1,0 +1,313 @@
+use super::desktop::Panel;
+use super::*;
+use chat_service::{GroupChange, Member};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Page {
+    #[default]
+    People,
+    Former,
+    Banned,
+    Invite,
+    Settings,
+    Personal,
+    Transfer,
+    Actions,
+}
+#[derive(Clone, Copy)]
+pub enum Field {
+    Name,
+    Topic,
+    Nickname,
+    Search,
+}
+#[derive(Default)]
+pub struct Management {
+    pub page: Page,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub nickname: Option<String>,
+    pub photo: Option<Media>,
+    pub query: String,
+    pub selected: Vec<User>,
+    pub target: Option<Member>,
+    pub people: Option<Vec<User>>,
+    pub former: Option<Vec<Member>>,
+    pub confirm: Option<GroupChange>,
+    pub error: String,
+    pub loading: bool,
+    pub generation: u64,
+}
+impl Management {
+    pub fn change(&self, g: &chat_service::GroupInfo, uid: &str) -> Option<GroupChange> {
+        let avatar = self.photo.as_ref().and_then(|m| {
+            if let Media::Encoded(_, b) = m {
+                Some(b.clone())
+            } else {
+                None
+            }
+        });
+        let diff = |v: &Option<String>, old: &str| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|t| *t != old)
+                .map(str::to_owned)
+        };
+        match self.page {
+            Page::Settings => Some(GroupChange::Details {
+                name: diff(&self.name, &g.name),
+                topic: diff(&self.topic, &g.topic),
+                avatar,
+            }),
+            Page::Personal => Some(GroupChange::Personal {
+                nickname: diff(&self.nickname, &g.find(uid)?.user.name),
+                avatar,
+            }),
+            Page::Invite => Some(GroupChange::Add(self.selected.clone())),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone)]
+pub enum Edit {
+    Open(Id, usize, Page),
+    Go(Page),
+    Input(Field, String),
+    Pick,
+    ClearPhoto,
+    Photo(u64, u64, Result<Option<Media>, String>),
+    Loaded(u64, u64, Result<Vec<User>, String>),
+    Inactive(u64, u64, Result<Vec<Member>, String>),
+    Toggle(User),
+    Actions(Member),
+    Review(Box<GroupChange>),
+    Cancel,
+    Approve,
+    Saved(u64, u64, usize, bool, Result<(), String>),
+}
+impl App {
+    fn manage_page(&mut self, id: Id, i: usize, page: Page) -> Task<Msg> {
+        let c = &self.chats[i];
+        let elevated = c
+            .details
+            .as_ref()
+            .is_some_and(|g| g.admin(&self.active.me.id));
+        if matches!(page, Page::Former | Page::Banned) && !elevated {
+            return Task::none();
+        }
+        if page == Page::Invite
+            && !c
+                .details
+                .as_ref()
+                .is_some_and(|g| g.manage(&self.active.me.id))
+        {
+            return Task::none();
+        }
+        if page == Page::Transfer
+            && !c
+                .details
+                .as_ref()
+                .is_some_and(|g| g.owner(&self.active.me.id))
+        {
+            return Task::none();
+        }
+        let key = c.id.clone();
+        let epoch = self.epoch;
+        let serial = self.desktop.manage.generation.wrapping_add(1);
+        let previous = std::mem::take(&mut self.desktop.manage);
+        self.desktop.manage = Management {
+            page,
+            generation: serial,
+            former: previous.former,
+            people: previous.people,
+            ..Default::default()
+        };
+        self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
+        let form = &mut self.desktop.manage;
+        let svc = self.active.service.clone();
+        if page == Page::Invite && form.people.is_none() {
+            form.loading = true;
+            return Task::perform(async move { svc.contacts().await }, move |r| {
+                Msg::Manage(Edit::Loaded(epoch, serial, r))
+            });
+        }
+        if matches!(page, Page::Former | Page::Banned) && form.former.is_none() {
+            form.loading = true;
+            return Task::perform(async move { svc.former(&key).await }, move |r| {
+                Msg::Manage(Edit::Inactive(epoch, serial, r))
+            });
+        }
+        self.roster(i)
+    }
+    pub(super) fn manage(&mut self, edit: Edit) -> Task<Msg> {
+        use Edit::*;
+        let epoch = self.epoch;
+        if let Open(id, i, page) = edit {
+            if self.showing(id, i) && self.chats.get(i).is_some_and(|c| c.group && !c.archived) {
+                self.desktop.manage.former = None;
+                self.desktop.manage.people = None;
+                self.fx.hover = None;
+                return self.manage_page(id, i, page);
+            }
+            return Task::none();
+        }
+        if let Saved(e, serial, i, depart, result) = edit {
+            if e != epoch {
+                return Task::none();
+            }
+            let active = self.desktop.manage.generation == serial
+                && matches!(self.desktop.panel,Some((_,Panel::Members(j),_)) if j==i);
+            let c = &mut self.chats[i];
+            c.admin_busy = false;
+            self.desktop.shared.clear();
+            c.members = None;
+            c.details = None;
+            if let Err(err) = result {
+                if active {
+                    let f = &mut self.desktop.manage;
+                    f.error = err;
+                    f.former = None;
+                    f.selected.clear()
+                } else {
+                    c.notice = err
+                }
+                return self.roster(i);
+            }
+            if active {
+                self.desktop.panel = None;
+            }
+            if depart {
+                c.archived = true;
+                c.entries.clear();
+                c.known.clear();
+                c.attachments.clear();
+                c.draft.clear();
+                if self.current == i {
+                    self.desktop.open = false;
+                    self.desktop.transition = None;
+                    self.fx.clear(self.main);
+                    self.layers.remove(self.main);
+                    self.picker = None;
+                }
+                let close: Vec<_> = self
+                    .windows
+                    .iter()
+                    .filter_map(|(id, j)| (*j == i).then_some(window::close(*id)))
+                    .collect();
+                return Task::batch(close);
+            }
+            return self.roster(i);
+        }
+        let Some((id, Panel::Members(i), _)) = &self.desktop.panel else {
+            return Task::none();
+        };
+        let (id, i) = (*id, *i);
+        let c = &mut self.chats[i];
+        if c.admin_busy {
+            return Task::none();
+        }
+        let f = &mut self.desktop.manage;
+        let serial = f.generation;
+        match edit {
+            Go(page) => return self.manage_page(id, i, page),
+            Input(field, text) => match field {
+                Field::Name => f.name = Some(text),
+                Field::Topic => f.topic = Some(text),
+                Field::Nickname => f.nickname = Some(text),
+                Field::Search => {
+                    f.query = text;
+                    return operation::scroll_to("people", AbsoluteOffset { x: 0., y: 0. });
+                }
+            },
+            Toggle(user) => {
+                if let Some(n) = f.selected.iter().position(|u| u.id == user.id) {
+                    f.selected.remove(n);
+                } else {
+                    f.selected.push(user)
+                }
+            }
+            Actions(m) => {
+                f.target = Some(m);
+                f.page = Page::Actions;
+            }
+            Pick => {
+                f.loading = true;
+                f.error.clear();
+                return Task::perform(
+                    async {
+                        let Some(file) = rfd::AsyncFileDialog::new()
+                            .add_filter("Group picture", &["png", "jpg", "jpeg", "webp", "gif"])
+                            .pick_file()
+                            .await
+                        else {
+                            return Ok(None);
+                        };
+                        tokio::task::spawn_blocking(move || compose::file(file.path().to_owned()))
+                            .await
+                            .map_err(|_| "Could not read photo")?
+                            .map(Some)
+                    },
+                    move |r| Msg::Manage(Photo(epoch, serial, r)),
+                );
+            }
+            ClearPhoto => f.photo = None,
+            Photo(e, n, r) if epoch == e && serial == n => {
+                f.loading = false;
+                match r {
+                    Ok(Some(m)) => f.photo = Some(m),
+                    Err(e) => f.error = e,
+                    _ => {}
+                }
+            }
+            Loaded(e, n, r) if epoch == e && serial == n => {
+                f.loading = false;
+                match r {
+                    Ok(v) => f.people = Some(v),
+                    Err(e) => f.error = e,
+                }
+            }
+            Inactive(e, n, r) if epoch == e && serial == n => {
+                f.loading = false;
+                match r {
+                    Ok(v) => f.former = Some(v),
+                    Err(e) => f.error = e,
+                }
+            }
+            Cancel => f.confirm = None,
+            Review(change) => {
+                if let Some(g) = &c.details {
+                    match g.validate(&self.active.me.id, &change) {
+                        Ok(()) => {
+                            f.error.clear();
+                            f.confirm = Some(*change)
+                        }
+                        Err(e) => f.error = e,
+                    }
+                }
+            }
+            Approve => {
+                let Some(change) = f.confirm.take() else {
+                    return Task::none();
+                };
+                let Some(g) = &c.details else {
+                    return Task::none();
+                };
+                if let Err(e) = g.validate(&self.active.me.id, &change) {
+                    f.error = e;
+                    return Task::none();
+                }
+                c.admin_busy = true;
+                let depart = matches!(change, GroupChange::Leave | GroupChange::Delete);
+                let service = self.active.service.clone();
+                let key = c.id.clone();
+                return Task::perform(
+                    async move { service.change_group(&key, change).await },
+                    move |r| Msg::Manage(Saved(epoch, serial, i, depart, r)),
+                );
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+}

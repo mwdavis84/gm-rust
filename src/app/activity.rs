@@ -123,6 +123,7 @@ impl App {
         if !c.known.insert(m.id.clone()) {
             return Task::none();
         }
+        let event = m.kind != chat_service::MessageKind::Normal;
         let duplicate = c.entries.back().is_some_and(|e| e.id == m.id);
         if c.loading {
             c.arrivals.push(m.clone());
@@ -140,6 +141,9 @@ impl App {
         c.bump = self.fx.sequence;
         c.entries
             .push_back(Entry::from_message(m, &self.active.me.id));
+        if event {
+            c.regroup()
+        }
         c.revision += 1;
         if c.loaded {
             c.tail += 1;
@@ -157,13 +161,39 @@ impl App {
             Live::Resync => return self.sync_list(),
             Live::Message(id, m) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == id) {
+                    if self.chats[i].archived {
+                        return Task::none();
+                    }
+                    if let chat_service::MessageKind::Deletion(target) = &m.kind {
+                        self.chats[i].deleted(target);
+                        self.chats[i].regroup();
+                        return Task::none();
+                    }
                     if self.chats[i].known.contains(&m.id)
                         || self.chats[i].entries.back().is_some_and(|e| e.id == m.id)
                     {
                         return Task::none();
                     }
+                    use chat_service::MessageKind as K;
+                    let membership = matches!(m.kind, K::Joined | K::Removed | K::Left | K::System);
+                    let refresh = if membership && self.chats[i].group {
+                        self.chats[i].members = None;
+                        self.desktop.shared.clear();
+                        if (self.desktop.open && self.current == i)
+                            || self.windows.values().any(|j| *j == i)
+                        {
+                            self.roster(i)
+                        } else {
+                            Task::none()
+                        }
+                    } else {
+                        Task::none()
+                    };
                     let notify = self.alert(i, &m);
-                    return Task::batch([notify, self.arrival(i, *m)]);
+                    return Task::batch([refresh, notify, self.arrival(i, *m)]);
+                }
+                if matches!(m.kind, chat_service::MessageKind::Deletion(_)) {
+                    return Task::none();
                 }
                 if self.desktop.pending_events.len() < 64
                     && !self
@@ -278,8 +308,9 @@ impl App {
         let epoch = self.epoch;
         let service = self.active.service.clone();
         let key = c.id.clone();
-        Task::perform(async move { service.members(&key).await }, move |r| {
-            Msg::Members(epoch, i, r)
-        })
+        Task::perform(
+            async move { service.group_info(&key).await.map(Box::new) },
+            move |r| Msg::Members(epoch, i, r),
+        )
     }
 }

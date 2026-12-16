@@ -1,4 +1,5 @@
 mod direct;
+mod management;
 mod previews;
 mod push;
 use crate::cache::{Cache, DAY};
@@ -86,6 +87,9 @@ struct WireReaction {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Post {
+    system: Option<bool>,
+    deleted_at: Option<Value>,
+    event: Option<Value>,
     pub id: String,
     pub sender_id: Option<String>,
     pub name: Option<String>,
@@ -122,8 +126,51 @@ fn string_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>
 }
 impl Post {
     pub fn message(self, me: &str, default: &Icon) -> Message {
+        use chat_service::MessageKind as K;
         let mut body = self.text.unwrap_or_default();
+        let event = self.event.unwrap_or_default();
+        let system = event["type"] == "message.deleted"
+            || self.system == Some(true)
+            || self.user_id.as_deref() == Some("system")
+            || self.sender_id.as_deref() == Some("system");
+        let kind = if self.deleted_at.is_some() {
+            K::Deleted
+        } else if system {
+            match event["type"].as_str() {
+                Some("message.deleted") => K::Deletion(
+                    event["data"]["message_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| event["data"]["message_id"].as_u64().map(|n| n.to_string()))
+                        .unwrap_or_default(),
+                ),
+                Some(
+                    "membership.announce.added"
+                    | "membership.announce.joined"
+                    | "membership.announce.rejoined",
+                ) => K::Joined,
+                Some("membership.notifications.exited") => K::Left,
+                Some("membership.notifications.removed") => K::Removed,
+                _ if body.to_ascii_lowercase().contains("deleted a message")
+                    || body.to_ascii_lowercase().contains("message was deleted") =>
+                {
+                    K::Deletion(String::new())
+                }
+                _ if body.ends_with(" joined the group")
+                    || body.ends_with(" joined the group.") =>
+                {
+                    K::Joined
+                }
+                _ if body.ends_with(" left the group") || body.ends_with(" left the group.") => {
+                    K::Left
+                }
+                _ => K::System,
+            }
+        } else {
+            K::Normal
+        };
         let mut images = vec![];
+        let mut other_attachment = false;
         let mut links = vec![];
         let mut reply = None;
         let mut mentions = vec![];
@@ -195,7 +242,10 @@ impl Post {
                     }
                 }
                 "mentions" => {}
-                _ => body.push_str(&format!(" [{}]", item.kind)),
+                _ => {
+                    other_attachment = true;
+                    body.push_str(&format!(" [{}]", item.kind))
+                }
             }
         }
         let mut seen = std::collections::HashSet::new();
@@ -224,7 +274,9 @@ impl Post {
         }
         add(default.clone(), self.favorited_by);
         let mut images = images.into_iter();
-        Message {
+        let mut message = Message {
+            other_attachment,
+            kind,
             reply,
             links,
             id: self.id,
@@ -239,7 +291,11 @@ impl Post {
             extra_images: images.collect(),
             reactions,
             mentions,
+        };
+        if message.kind == K::Deleted {
+            message.tombstone()
         }
+        message
     }
 }
 #[derive(Deserialize)]
@@ -652,33 +708,6 @@ impl Session {
             .await?;
         Ok(())
     }
-    pub async fn roster(&self, id: &str) -> Result<Vec<User>, String> {
-        numeric(id)?;
-        #[derive(Deserialize)]
-        struct Info {
-            members: Vec<Member>,
-        }
-        #[derive(Deserialize)]
-        struct Member {
-            user_id: String,
-            nickname: String,
-            image_url: Option<String>,
-        }
-        let info = self
-            .get::<Info>(&format!("groups/{id}"))
-            .await?
-            .ok_or("Group unavailable")?;
-        Ok(info
-            .members
-            .into_iter()
-            .map(|m| User {
-                id: m.user_id,
-                name: m.nickname,
-                photo: m.image_url.map(original),
-            })
-            .collect())
-    }
-
     pub async fn gallery_page(
         &self,
         id: &str,

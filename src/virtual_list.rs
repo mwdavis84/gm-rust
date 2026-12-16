@@ -128,7 +128,7 @@ impl Widget<Msg, Theme, Renderer> for List<'_> {
                     }
                     // Iced's own text shaping and wrapping determine the exact extent.
                     let row = Item::new(0, (self.build)(i), renderer, w);
-                    let h = row.node.size().height.ceil().max(1.);
+                    let h = row.node.size().height.ceil();
                     memo.set([Some((w.to_bits(), day, h)), cache[0]]);
                     h
                 });

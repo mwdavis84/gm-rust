@@ -30,8 +30,11 @@ pub enum Panel {
 }
 #[derive(Default)]
 pub struct Desktop {
+    pub manage: manage::Management,
     pub open: bool,
     pub narrow: bool,
+    pub wide: bool,
+    pub compact_header: bool,
     pub transition: Option<Instant>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
@@ -83,7 +86,15 @@ impl Entry {
                 .as_ref()
                 .map_or_else(|| self.id.clone(), |r| r.base.clone()),
             sender: self.name.clone(),
-            text: self.brief(),
+            attachment: self.media.is_some() || !self.links.is_empty() || self.other_attachment,
+            text: self
+                .body
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(256)
+                .collect(),
         }
     }
 }
@@ -96,6 +107,7 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.manage = Default::default();
         self.open = false;
         self.transition = None;
         self.panel = None;
@@ -118,7 +130,14 @@ impl App {
             .any(|id| self.showing(id, i) && !self.fx.unfocused.contains(&id))
     }
     pub(super) fn alert(&self, i: usize, m: &Message) -> Task<Msg> {
-        if self.desktop.notifier.is_none() || self.quiet(i) || m.author.id == self.active.me.id {
+        if self.desktop.notifier.is_none()
+            || self.quiet(i)
+            || m.author.id == self.active.me.id
+            || matches!(
+                m.kind,
+                chat_service::MessageKind::Deleted | chat_service::MessageKind::Deletion(_)
+            )
+        {
             return Task::none();
         }
         let c = &self.chats[i];
@@ -218,6 +237,8 @@ impl App {
         match action {
             Size(id, w) if id == self.main => {
                 self.desktop.narrow = w < 600.;
+                self.desktop.wide = w >= 1200.;
+                self.desktop.compact_header = w < 805.;
                 self.desktop.transition = None;
             }
             Back => {
@@ -271,12 +292,15 @@ impl App {
             }
             Common(id, u) => self.desktop.panel = Some((id, Panel::Common(u), Instant::now())),
             Members(id, i) => {
-                self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
-                return self.roster(i);
+                return self.manage(manage::Edit::Open(id, i, manage::Page::People));
             }
             Close => self.desktop.panel = None,
             OpenGroup(key) => {
-                if let Some(i) = self.chats.iter().position(|c| c.id == key && c.group) {
+                if let Some(i) = self
+                    .chats
+                    .iter()
+                    .position(|c| c.id == key && c.group && !c.archived)
+                {
                     return self.choose(i);
                 }
                 self.desktop.panel = None;
@@ -312,7 +336,11 @@ impl App {
             Reply(id, i, mid) => {
                 self.fx.menu = None;
                 let c = &mut self.chats[i];
-                c.reply = c.entries.iter().find(|m| m.id == mid).map(Entry::as_reply);
+                c.reply = c
+                    .entries
+                    .iter()
+                    .find(|m| m.id == mid && m.can_reply())
+                    .map(Entry::as_reply);
                 return operation::focus(if id == self.main {
                     "compose".into()
                 } else {
@@ -363,7 +391,12 @@ impl App {
             }
             Delete(id, i, mid) if self.showing(id, i) => {
                 self.fx.menu = None;
-                if self.chats[i].entries.iter().any(|m| m.mine && m.id == mid) {
+                if self.chats[i].can_delete()
+                    && self.chats[i]
+                        .entries
+                        .iter()
+                        .any(|m| m.mine && m.can_reply() && m.id == mid)
+                {
                     self.desktop.panel = Some((id, Panel::Delete(i, mid), Instant::now()))
                 }
             }
@@ -372,7 +405,13 @@ impl App {
                     && self.showing(id, i)
                 {
                     let c = &mut self.chats[i];
-                    if !c.writing && !c.loading && c.entries.iter().any(|m| m.mine && m.id == mid) {
+                    if c.can_delete()
+                        && !c.writing
+                        && !c.loading
+                        && c.entries
+                            .iter()
+                            .any(|m| m.mine && m.can_reply() && m.id == mid)
+                    {
                         c.writing = true;
                         let key = c.id.clone();
                         return Task::perform(
@@ -391,32 +430,8 @@ impl App {
                 match r {
                     Err(e) => c.notice = e,
                     Ok(()) => {
-                        c.entries.retain(|m| m.id != mid);
-                        c.known.remove(&mid);
-                        c.gallery.refresh();
-                        c.revision += 1;
-                        c.snapshot += 1;
-                        if c.reply.as_ref().is_some_and(|r| r.id == mid) {
-                            c.reply = None
-                        }
-                        c.quotes.insert(
-                            mid.clone(),
-                            chat_service::Reply {
-                                id: mid.clone(),
-                                text: "Message deleted".into(),
-                                ..Default::default()
-                            },
-                        );
-                        for entry in &mut c.entries {
-                            if let Some(r) = &mut entry.reply
-                                && r.id == mid
-                            {
-                                r.text = "Message deleted".into()
-                            }
-                        }
-                        if c.entries.is_empty() && c.more {
-                            return self.refresh(i);
-                        }
+                        c.deleted(&mid);
+                        c.regroup();
                     }
                 }
             }

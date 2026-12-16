@@ -83,6 +83,8 @@ impl chat_service::ChatService for AnotherService {
     async fn history(&self, id: &str) -> Result<Vec<Message>, String> {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
+            other_attachment: false,
+            kind: Default::default(),
             reply: None,
             links: vec![],
             id: "a".into(),
@@ -286,6 +288,8 @@ async fn selecting_a_real_member_tracks_edits_and_protects_against_stale_mention
 }
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
+        other_attachment: false,
+        kind: Default::default(),
         reply: None,
         id: id.into(),
         author: User {
@@ -539,7 +543,12 @@ async fn quote_jump_and_delete_require_ownership_and_confirmation() {
     assert!(a.chats[0].known.contains(&mid));
     dispatch(&mut a, Msg::Desk(Command::Delete(id, 0, mid.clone()))).await;
     dispatch(&mut a, Msg::Desk(Command::Confirm)).await;
-    assert!(!a.chats[0].known.contains(&mid));
+    assert!(
+        a.chats[0]
+            .entries
+            .iter()
+            .any(|m| m.id == mid && m.kind == chat_service::MessageKind::Deleted)
+    );
     assert!(
         a.active
             .service
@@ -547,7 +556,7 @@ async fn quote_jump_and_delete_require_ownership_and_confirmation() {
             .await
             .unwrap()
             .iter()
-            .all(|m| m.id != mid)
+            .any(|m| m.id == mid && m.kind == chat_service::MessageKind::Deleted)
     )
 }
 #[tokio::test]
@@ -586,4 +595,132 @@ async fn a_reaction_popover_remains_anchored_on_reentry() {
         .insert(id, (iced::Point::new(120., 90.), Default::default()));
     dispatch(&mut app, msg).await;
     assert_eq!(app.fx.hover.unwrap().1, start);
+}
+#[tokio::test]
+async fn group_management_is_scoped_and_requires_explicit_confirmation() {
+    use chat_service::{GroupChange as C, MemberAction as A, Status};
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let group = app.chats[0].id.clone();
+    let open = || Msg::Manage(E::Open(main, 0, Page::Settings));
+    let review = |change| Msg::Manage(E::Review(Box::new(change)));
+    let approve = || Msg::Manage(E::Approve);
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Delete)).await;
+    assert!(app.desktop.manage.confirm.is_some());
+    dispatch(&mut app, Msg::Escape(main)).await;
+    dispatch(&mut app, approve()).await;
+    assert!(app.active.service.group_info(&group).await.is_ok());
+    dispatch(
+        &mut app,
+        review(C::Details {
+            name: Some("Trail club".into()),
+            topic: Some("Meet at six".into()),
+            avatar: None,
+        }),
+    )
+    .await;
+    assert_ne!(app.chats[0].name, "Trail club");
+    dispatch(&mut app, approve()).await;
+    assert_eq!(app.chats[0].name, "Trail club");
+    assert_eq!(app.chats[0].details.as_ref().unwrap().topic, "Meet at six");
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Invite))).await;
+    let users = app
+        .desktop
+        .manage
+        .people
+        .clone()
+        .unwrap()
+        .into_iter()
+        .filter(|u| app.chats[0].details.as_ref().unwrap().find(&u.id).is_none())
+        .take(2)
+        .collect::<Vec<_>>();
+    for u in &users {
+        dispatch(&mut app, Msg::Manage(E::Toggle(u.clone()))).await
+    }
+    assert_eq!(app.desktop.manage.selected.len(), 2);
+    dispatch(&mut app, review(C::Add(users.clone()))).await;
+    dispatch(&mut app, approve()).await;
+    let target = app.chats[0]
+        .details
+        .as_ref()
+        .unwrap()
+        .find(&users[0].id)
+        .unwrap()
+        .clone();
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Former))).await;
+    let former = app.desktop.manage.former.as_ref().unwrap()[0].clone();
+    dispatch(&mut app, review(C::Member(A::Ban, former))).await;
+    dispatch(&mut app, approve()).await;
+    assert_eq!(
+        app.active.service.former(&group).await.unwrap()[0].status,
+        Status::Banned
+    );
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Member(A::Transfer, target))).await;
+    dispatch(&mut app, approve()).await;
+    assert!(
+        !app.chats[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .owner(&app.active.me.id)
+    );
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Delete)).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    dispatch(&mut app, review(C::Leave)).await;
+    dispatch(&mut app, approve()).await;
+    assert!(!app.filtered().contains(&0) && !app.desktop.open);
+    assert!(app.active.service.group_info(&group).await.is_err());
+}
+#[tokio::test]
+async fn joined_rows_expand_and_deletion_notices_target_the_original() {
+    use chat_service::{Live, MessageKind as K};
+    let mut app = local().await;
+    for n in 0..10 {
+        let mut incoming = event(&app, 0, &format!("join{n}"));
+        if let Msg::Live(_, Live::Message(_, m)) = &mut incoming {
+            m.kind = K::Joined;
+            m.body = format!("Person {n} joined");
+        }
+        dispatch(&mut app, incoming).await;
+    }
+    let c = &app.chats[0];
+    assert_eq!(c.entries[c.entries.len() - 10].span, 10);
+    assert_eq!(c.entries.back().unwrap().span, 0);
+    dispatch(&mut app, Msg::Expand(0, "join0".into())).await;
+    let c = &app.chats[0];
+    assert!(c.entries[c.entries.len() - 10].expanded);
+    let before = c.entries.len();
+    let mut notice = event(&app, 0, "deleted-entry");
+    let target = c.entries[0].id.clone();
+    if let Msg::Live(_, Live::Message(_, m)) = &mut notice {
+        m.kind = K::Deletion(target.clone())
+    }
+    dispatch(&mut app, notice).await;
+    assert_eq!(app.chats[0].entries.len(), before);
+    assert_eq!(app.chats[0].entries[0].kind, K::Deleted);
+    assert_eq!(app.chats[0].entries[0].id, target);
+}
+#[tokio::test]
+async fn replies_preserve_powerups_and_sends_jump_even_when_away() {
+    let mut app = local().await;
+    let id = app.main;
+    let raw = "Look :gm_0_1:";
+    dispatch(&mut app, Msg::Draft(0, raw.into())).await;
+    dispatch(&mut app, Msg::Scrolled(id, 0, true, false)).await;
+    dispatch(&mut app, Msg::Send(0)).await;
+    assert_eq!(app.fx.jumps[&id].1, None);
+    let mut reply = app.chats[0].entries.back().unwrap().clone();
+    assert_eq!(reply.as_reply().text, raw);
+    reply.media = Some(Media::Illustration(app.chats[0].avatar.unwrap()));
+    assert!(reply.as_reply().attachment);
+    for (w, wide) in [(1199., false), (1200., true)] {
+        dispatch(&mut app, Msg::Desk(Command::Size(id, w))).await;
+        assert_eq!(app.desktop.wide, wide);
+    }
 }

@@ -1,4 +1,5 @@
 mod body;
+mod manage;
 mod people;
 pub mod tab;
 use crate::app::desktop::{Command as Cmd, Panel};
@@ -275,7 +276,7 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 
 impl App {
     fn chat_row(&self, i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
-        let latest = c.entries.back();
+        let latest = c.last_visible();
         let preview = latest
             .map(|m| {
                 let prefix = if m.mine {
@@ -515,7 +516,11 @@ impl App {
         .width(if self.desktop.narrow {
             Fill
         } else {
-            iced::Length::Fixed(316.)
+            iced::Length::Fixed(if self.desktop.compact_header {
+                278.
+            } else {
+                316.
+            })
         })
         .height(Fill)
         .style(panel(p.side, 0.))
@@ -557,6 +562,69 @@ impl App {
     fn entry(&self, id: Id, i: usize, j: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
         let e = &c.entries[j];
+        use chat_service::MessageKind as K;
+        if e.span == 0 {
+            return space().height(0).into();
+        }
+        if !e.can_reply() {
+            let mut events = column![].spacing(5).align_x(Center).width(Fill);
+            if j == 0 || e.day != c.entries[j - 1].day {
+                events = events.push(text(e.day.clone()).size(12).color(p.muted))
+            }
+            if e.span > 1 {
+                let verb = match e.kind {
+                    K::Joined => "joined the group",
+                    K::Left => "left the group",
+                    _ => "were removed",
+                };
+                let summary = format!(
+                    "{} people {verb}  {}",
+                    e.span,
+                    if e.expanded { "⌃" } else { "⌄" }
+                );
+                events = events.push(
+                    button(text(summary).size(13).color(p.blue))
+                        .padding([5, 12])
+                        .style(flat(p.field, p.active, 14.))
+                        .on_press(Msg::Expand(i, e.id.clone())),
+                );
+                if e.expanded {
+                    for row in c.entries.range(j..j + e.span) {
+                        events =
+                            events.push(text(row.body.clone()).size(13).center().color(p.muted))
+                    }
+                }
+            } else if e.kind == K::Deleted {
+                events = events
+                    .push(
+                        row![
+                            text(e.name.clone())
+                                .font(font(true))
+                                .size(13)
+                                .color(p.muted),
+                            text(e.time.clone()).size(12).color(p.muted)
+                        ]
+                        .spacing(10)
+                        .align_y(Center)
+                        .width(Fill),
+                    )
+                    .push(
+                        row![
+                            icon("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15", p.muted, 15., false),
+                            text("Message deleted").size(14).color(p.muted)
+                        ]
+                        .width(Fill)
+                        .spacing(7)
+                        .align_y(Center),
+                    );
+            } else {
+                events = events.push(text(e.body.clone()).size(13).center().color(p.muted))
+            }
+            return container(events)
+                .padding(iced::Padding::default().bottom(16))
+                .width(Fill)
+                .into();
+        }
         let mut line1 = row![
             container(
                 text(clip(&e.name, 32))
@@ -943,7 +1011,14 @@ impl App {
                 .style(flat(bg, rgb(0x168ac3), 24.));
             view = view.push(
                 container(arrow)
-                    .padding([12, 24])
+                    .padding([
+                        12,
+                        if id == self.main && self.desktop.narrow {
+                            14
+                        } else {
+                            28
+                        },
+                    ])
                     .align_right(Fill)
                     .align_bottom(Fill),
             );
@@ -1125,6 +1200,8 @@ impl App {
         let i = self.index(id);
         let c = &self.chats[i];
         let narrow = id == self.main && self.desktop.narrow;
+        let wide = id == self.main && self.desktop.wide;
+        let compact = id == self.main && (self.desktop.compact_header || narrow);
         let mut start = row![];
         if narrow {
             start = start.push(tool(
@@ -1139,10 +1216,10 @@ impl App {
             .push(
                 column![
                     container(
-                        text(clip(&c.name, 56))
+                        text(clip(&c.name, if compact { 15 } else { 56 }))
                             .wrapping(text::Wrapping::None)
                             .font(font(true))
-                            .size(18)
+                            .size(if compact { 16 } else { 18 })
                             .color(p.ink)
                     )
                     .clip(true)
@@ -1153,21 +1230,35 @@ impl App {
                 .width(Fill)
                 .spacing(2),
             )
-            .spacing(if narrow { 6 } else { 11 })
+            .spacing(if compact { 6 } else { 11 })
             .align_y(Center);
-        if self.previous.is_some() || !self.active.caps.send {
+        if !compact && (self.previous.is_some() || !self.active.caps.send) {
             header = header.push(tool(REFRESH, "Refresh messages", Msg::Refresh(i), p));
         }
-        if id == self.main && !narrow {
+        if id == self.main && !compact {
             header = header.push(tool(POP, "Open in new window  ·  Ctrl O", Msg::Pop, p));
         }
-        header = header.push(tool(
-            attachments::GALLERY,
-            "Gallery",
-            Msg::View(Action::Gallery(id)),
-            p,
-        ));
-        if id == self.main && !narrow {
+        if !wide {
+            if c.group {
+                header = header.push(tool(
+                    manage::SETTINGS,
+                    "Group settings",
+                    Msg::Manage(crate::app::manage::Edit::Open(
+                        id,
+                        i,
+                        crate::app::manage::Page::Settings,
+                    )),
+                    p,
+                ))
+            }
+            header = header.push(tool(
+                attachments::GALLERY,
+                "Gallery",
+                Msg::View(Action::Gallery(id)),
+                p,
+            ));
+        }
+        if id == self.main && !compact {
             header = header.push(tool(CLOSE, "Close chat", Msg::Desk(Cmd::Back), p));
         }
         let history = self.timeline(id, i, p);
@@ -1182,7 +1273,13 @@ impl App {
         if !c.notice.is_empty() {
             footer = footer.push(text(&c.notice).size(14).color(p.muted));
         }
-        if !self.active.caps.send {
+        if !c.can_post(&self.active.me.id) {
+            footer = footer.push(
+                text("Only admins can post in this announcement group.")
+                    .color(p.muted)
+                    .size(13),
+            );
+        } else if !self.active.caps.send {
             footer = footer.push(
                 text("Read only  ·  Refresh for updates")
                     .color(p.muted)
@@ -1192,10 +1289,18 @@ impl App {
             footer = footer.push(self.compose_box(id, i, c, p));
         }
         container(column![
-            container(header).padding([14, if narrow { 8 } else { 16 }]),
+            container(header).padding([14, if compact { 8 } else { 16 }]),
             line(p),
-            history,
-            container(footer).padding([14, if narrow { 8 } else { 22 }])
+            container(
+                container(column![
+                    history,
+                    container(footer).padding([14, if narrow { 8 } else { 22 }])
+                ])
+                .max_width(800)
+                .width(Fill)
+            )
+            .center_x(Fill)
+            .height(Fill)
         ])
         .style(panel(p.base, 0.))
         .width(Fill)
@@ -1213,11 +1318,19 @@ impl App {
         } else {
             container(
                 column![
-                    text(format!("You look great today, {}", self.active.me.name))
-                        .center()
-                        .size(24)
-                        .font(font(true))
-                        .color(p.ink),
+                    text(format!(
+                        "You look great today, {}",
+                        self.active
+                            .me
+                            .name
+                            .split_whitespace()
+                            .next()
+                            .unwrap_or("friend")
+                    ))
+                    .center()
+                    .size(24)
+                    .font(font(true))
+                    .color(p.ink),
                     text("Pop open a chat to start the conversation")
                         .size(15)
                         .center()
@@ -1247,15 +1360,25 @@ impl App {
             }
             scene.into()
         } else if id == self.main {
-            row![
+            let mut panes = row![
                 self.rail(p),
                 container(space())
                     .height(Fill)
                     .width(1)
                     .style(panel(p.rule, 0.)),
                 chat
-            ]
-            .into()
+            ];
+            if d.wide && active {
+                panes = panes
+                    .push(
+                        container(space())
+                            .width(1)
+                            .height(Fill)
+                            .style(panel(p.rule, 0.)),
+                    )
+                    .push(self.info_rail(self.current, p))
+            }
+            panes.into()
         } else {
             chat.into()
         };
@@ -1376,7 +1499,12 @@ impl App {
                 action("Reply", Msg::Desk(Cmd::Reply(id, i, mid.clone())), p),
                 action("Copy message", Msg::Copy(body.clone()), p)
             ];
-            if self.chats[i].entries.iter().any(|m| m.id == *mid && m.mine) {
+            if self.chats[i].can_delete()
+                && self.chats[i]
+                    .entries
+                    .iter()
+                    .any(|m| m.id == *mid && m.mine && m.can_reply())
+            {
                 items = items.push(action(
                     "Delete message",
                     Msg::Desk(Cmd::Delete(id, i, mid.clone())),

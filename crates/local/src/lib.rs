@@ -5,12 +5,15 @@ use chrono::Utc;
 use std::sync::{Mutex, MutexGuard};
 
 struct Thread {
+    group: Option<GroupInfo>,
+    former: Vec<Member>,
     info: Conversation,
     messages: Vec<Message>,
 }
 pub struct LocalService {
     me: User,
     threads: Mutex<Vec<Thread>>,
+    photos: Mutex<std::collections::HashMap<String, Bytes>>,
 }
 
 fn user(name: &str) -> User {
@@ -26,6 +29,8 @@ impl Default for LocalService {
         let me = user("Jamie Taylor");
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
+            other_attachment: false,
+            kind: MessageKind::Normal,
             reply: None,
             links: vec![],
             id: format!("seed-{ago}"),
@@ -123,6 +128,8 @@ impl Default for LocalService {
         .into_iter()
         .enumerate()
         .map(|(i, (name, kind, messages, unread))| Thread {
+            group: None,
+            former: vec![],
             info: Conversation {
                 peer: (kind == Kind::Direct).then(|| user(name).id),
                 id: format!("local-{i}"),
@@ -153,6 +160,8 @@ impl Default for LocalService {
             );
             info.unread = 0;
             threads.push(Thread {
+                group: None,
+                former: vec![],
                 info,
                 messages: vec![line(
                     "Alex",
@@ -191,12 +200,84 @@ impl Default for LocalService {
                     }
                 }
             }
+            if t.info.kind != Kind::Direct {
+                let mut users = vec![me.clone()];
+                for m in past.iter().rev() {
+                    if !users.iter().any(|u| u.id == m.author.id) {
+                        users.push(m.author.clone())
+                    }
+                    for uid in m.reactions.iter().flat_map(|r| &r.users) {
+                        if let Some(name) = uid.strip_prefix("local:")
+                            && !users.iter().any(|u| &u.id == uid)
+                        {
+                            users.push(user(name))
+                        }
+                    }
+                }
+                let owner = if i == 0 { 0 } else { 1 };
+                let members = users
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, user)| Member {
+                        id: format!("m{i}-{j}"),
+                        user,
+                        role: if j == owner {
+                            Role::Owner
+                        } else if (i == 0 && j == 1) || (i == 2 && j == 0) {
+                            Role::Admin
+                        } else {
+                            Role::Member
+                        },
+                        status: Status::Active,
+                    })
+                    .collect();
+                t.group = Some(GroupInfo {
+                    name: t.info.name.clone(),
+                    topic: if i == 0 {
+                        "Trail plans, photos and weekend meetups".into()
+                    } else {
+                        String::new()
+                    },
+                    members,
+                    open: i % 3 == 0,
+                    ..Default::default()
+                });
+                t.former = vec![
+                    Member {
+                        id: "past-1".into(),
+                        user: user("Morgan Park"),
+                        role: Role::Member,
+                        status: Status::Left,
+                    },
+                    Member {
+                        id: "past-2".into(),
+                        user: user("Riley Adams"),
+                        role: Role::Member,
+                        status: Status::Banned,
+                    },
+                ];
+                if i == 0 {
+                    for (m, name) in past
+                        .iter_mut()
+                        .rev()
+                        .skip(7)
+                        .take(3)
+                        .zip(["Sam", "Alex", "Jules"])
+                    {
+                        m.author = user("GroupMe");
+                        m.body = format!("{name} joined the group");
+                        m.kind = MessageKind::Joined;
+                        m.media = None;
+                    }
+                }
+            }
             t.messages = past;
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
             me,
             threads: Mutex::new(threads),
+            photos: Default::default(),
         }
     }
 }
@@ -264,6 +345,8 @@ impl ChatService for LocalService {
             unread: 0,
         };
         threads.push(Thread {
+            group: None,
+            former: vec![],
             info: info.clone(),
             messages: vec![],
         });
@@ -273,16 +356,7 @@ impl ChatService for LocalService {
         Ok(self
             .threads()?
             .iter()
-            .filter(|t| {
-                t.info.kind != Kind::Direct
-                    && (user == self.me.id
-                        || t.messages.iter().any(|m| {
-                            m.author.id == user
-                                || m.reactions
-                                    .iter()
-                                    .any(|r| r.users.iter().any(|id| id == user))
-                        }))
-            })
+            .filter(|t| t.group.as_ref().is_some_and(|g| g.find(user).is_some()))
             .map(|t| SharedGroup {
                 id: t.info.id.clone(),
                 name: t.info.name.clone(),
@@ -302,12 +376,13 @@ impl ChatService for LocalService {
                 .iter()
                 .position(|m| m.id == mid && m.author.id == self.me.id)
                 .ok_or("Only your own messages can be deleted")?;
-            t.messages.remove(pos);
+            t.messages[pos].tombstone();
             for m in &mut t.messages {
                 if let Some(reply) = &mut m.reply
                     && reply.id == mid
                 {
                     reply.text = "Message deleted".into();
+                    reply.attachment = false;
                 }
             }
             Ok(())
@@ -354,27 +429,160 @@ impl ChatService for LocalService {
         })
     }
     async fn members(&self, id: &str) -> Result<Vec<User>> {
+        Ok(self
+            .group_info(id)
+            .await?
+            .members
+            .into_iter()
+            .map(|m| m.user)
+            .collect())
+    }
+    async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.with_thread(id, |t| {
-            let mut users = vec![self.me.clone()];
-            for m in t.messages.iter().rev() {
-                if !users.iter().any(|u| u.id == m.author.id) {
-                    users.push(m.author.clone());
-                }
-            }
-            for uid in t
-                .messages
-                .iter()
-                .flat_map(|m| &m.reactions)
-                .flat_map(|r| &r.users)
-            {
-                if let Some(name) = uid.strip_prefix("local:")
-                    && !users.iter().any(|u| &u.id == uid)
-                {
-                    users.push(user(name))
-                }
-            }
-            Ok(users)
+            t.group
+                .clone()
+                .ok_or_else(|| "This is a direct chat".into())
         })
+    }
+    async fn former(&self, id: &str) -> Result<Vec<Member>> {
+        self.with_thread(id, |t| {
+            if t.group.as_ref().is_some_and(|g| g.admin(&self.me.id)) {
+                Ok(t.former.clone())
+            } else {
+                Err("Admin permission required".into())
+            }
+        })
+    }
+    async fn contacts(&self) -> Result<Vec<User>> {
+        Ok([
+            "Alex",
+            "Avery Tate",
+            "Cameron Hill",
+            "Drew Lee",
+            "Harper Kelly",
+            "Jo Bell",
+            "Kai Cruz",
+            "Morgan Park",
+            "Taylor Blake",
+            "Zoe Kim",
+        ]
+        .into_iter()
+        .map(user)
+        .collect())
+    }
+    async fn image(&self, key: &str) -> Result<Bytes> {
+        self.photos
+            .lock()
+            .unwrap()
+            .get(key)
+            .cloned()
+            .ok_or("Image unavailable".into())
+    }
+    async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
+        let mut threads = self.threads()?;
+        let pos = threads
+            .iter()
+            .position(|t| t.info.id == id)
+            .ok_or("Unknown conversation")?;
+        let t = &mut threads[pos];
+        let g = t.group.as_mut().ok_or("Group required")?;
+        let uid = &self.me.id;
+        g.validate(uid, &change)?;
+        let photo = |data: Bytes| {
+            let mut map = self.photos.lock().unwrap();
+            let key = format!("demo-avatar-{}", map.len());
+            map.insert(key.clone(), data);
+            key
+        };
+        match change {
+            GroupChange::Details {
+                name,
+                topic,
+                avatar,
+            } => {
+                if let Some(name) = name {
+                    g.name = name.clone();
+                    t.info.name = name
+                }
+                if let Some(topic) = topic {
+                    g.topic = topic
+                }
+                if let Some(b) = avatar {
+                    g.photo = Some(photo(b));
+                    t.info.photo = g.photo.clone();
+                    t.info.avatar = None
+                }
+            }
+            GroupChange::Personal { nickname, avatar } => {
+                let m = g.members.iter_mut().find(|m| m.user.id == *uid).unwrap();
+                if let Some(n) = nickname {
+                    m.user.name = n
+                }
+                if let Some(b) = avatar {
+                    m.user.photo = Some(photo(b))
+                }
+            }
+            GroupChange::Add(users) => {
+                if users.iter().any(|u| {
+                    t.former.iter().any(|m| {
+                        matches!(m.status, Status::Banned | Status::Removed) && m.user.id == u.id
+                    })
+                }) {
+                    return Err("Cannot add a blocked contact".into());
+                }
+                for u in users {
+                    t.former.retain(|m| m.user.id != u.id);
+                    g.members.push(Member {
+                        id: format!("new-{}-{}", g.members.len(), u.id),
+                        user: u,
+                        role: Role::Member,
+                        status: Status::Active,
+                    })
+                }
+            }
+            GroupChange::Member(action, mut target) => {
+                if action == MemberAction::Ban {
+                    let m = t
+                        .former
+                        .iter_mut()
+                        .find(|m| **m == target)
+                        .ok_or("Membership changed")?;
+                    m.status = Status::Banned;
+                } else {
+                    let j = g
+                        .members
+                        .iter()
+                        .position(|m| m.id == target.id)
+                        .ok_or("Membership changed")?;
+                    match action {
+                        MemberAction::Promote => g.members[j].role = Role::Admin,
+                        MemberAction::Demote => g.members[j].role = Role::Member,
+                        MemberAction::Transfer => {
+                            for m in &mut g.members {
+                                if m.role == Role::Owner {
+                                    m.role = Role::Admin
+                                }
+                            }
+                            g.members[j].role = Role::Owner;
+                        }
+                        MemberAction::Remove => {
+                            g.members.remove(j);
+                            target.status = Status::Removed;
+                            t.former.push(target)
+                        }
+                        MemberAction::Ban => unreachable!(),
+                    }
+                }
+            }
+            GroupChange::Leave | GroupChange::Delete => {
+                threads.remove(pos);
+                return Ok(());
+            }
+        }
+        t.info.kind = Kind::Group {
+            members: Some(g.members.len()),
+        };
+        Ok(())
     }
     async fn gallery(&self, id: &str, before: Option<&str>) -> Result<GalleryPage> {
         self.with_thread(id, |t| {
@@ -417,13 +625,20 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                other_attachment: false,
+                kind: MessageKind::Normal,
                 reply: draft.reply,
                 links: vec![],
                 id: format!(
                     "{id}-{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
-                author: self.me.clone(),
+                author: t
+                    .group
+                    .as_ref()
+                    .and_then(|g| g.find(&self.me.id))
+                    .map(|m| m.user.clone())
+                    .unwrap_or_else(|| self.me.clone()),
                 timestamp: Utc::now().timestamp(),
                 body: draft.body,
                 media: images.next(),

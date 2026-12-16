@@ -122,7 +122,7 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
                 let target = (distance.get() - node.size().height * 0.8).clamp(0., op.max);
                 s.animation = Some((Instant::now(), op.offset, target));
             } else {
-                s.animation = Some((Instant::now(), op.offset, 0.));
+                s.animation = Some((Instant::now(), set.unwrap_or(op.offset), 0.));
             }
         }
         if set.is_some() {

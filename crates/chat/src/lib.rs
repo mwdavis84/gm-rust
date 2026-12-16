@@ -1,7 +1,9 @@
 //! UI-independent contract. IDs are opaque and unique within one service session.
 
+mod groups;
 use async_trait::async_trait;
 pub use bytes::Bytes;
+pub use groups::*;
 use std::sync::Arc;
 
 pub type Service = Arc<dyn ChatService>;
@@ -86,6 +88,7 @@ pub fn track_edit(old: &str, new: &str, mentions: &mut Vec<Mention>) {
 
 #[derive(Clone, Default)]
 pub struct Reply {
+    pub attachment: bool,
     pub id: String,
     pub base: String,
     pub sender: String,
@@ -134,8 +137,21 @@ pub enum Live {
     Resync,
 }
 
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub enum MessageKind {
+    #[default]
+    Normal,
+    System,
+    Joined,
+    Left,
+    Removed,
+    Deleted,
+    Deletion(String),
+}
 #[derive(Clone)]
 pub struct Message {
+    pub other_attachment: bool,
+    pub kind: MessageKind,
     pub reply: Option<Reply>,
     pub links: Vec<LinkPreview>,
     pub id: String,
@@ -266,6 +282,32 @@ pub trait ChatService: Send + Sync {
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
     }
+    async fn group_info(&self, id: &str) -> Result<GroupInfo> {
+        let members = self
+            .members(id)
+            .await?
+            .into_iter()
+            .map(|user| Member {
+                id: String::new(),
+                user,
+                role: Role::Member,
+                status: Status::Active,
+            })
+            .collect();
+        Ok(GroupInfo {
+            members,
+            ..Default::default()
+        })
+    }
+    async fn contacts(&self) -> Result<Vec<User>> {
+        Err("Contacts unavailable".into())
+    }
+    async fn former(&self, _id: &str) -> Result<Vec<Member>> {
+        Err("Former members unavailable".into())
+    }
+    async fn change_group(&self, _id: &str, _change: GroupChange) -> Result<()> {
+        Err("Group changes unavailable".into())
+    }
     async fn members(&self, _conversation: &str) -> Result<Vec<User>> {
         Ok(vec![])
     }
@@ -301,5 +343,18 @@ pub trait ChatService: Send + Sync {
     }
     async fn image(&self, _key: &str) -> Result<Bytes> {
         Err("Image unavailable".into())
+    }
+}
+impl Message {
+    pub fn tombstone(&mut self) {
+        self.kind = MessageKind::Deleted;
+        self.other_attachment = false;
+        self.body = "Message deleted".into();
+        self.reply = None;
+        self.links.clear();
+        self.media = None;
+        self.extra_images.clear();
+        self.reactions.clear();
+        self.mentions.clear();
     }
 }

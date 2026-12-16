@@ -89,7 +89,25 @@ impl ChatService for api::Session {
         self.gallery_page(id, before).await
     }
     async fn members(&self, id: &str) -> Result<Vec<User>> {
-        self.roster(id).await
+        Ok(self
+            .details(id)
+            .await?
+            .members
+            .into_iter()
+            .map(|m| m.user)
+            .collect())
+    }
+    async fn group_info(&self, id: &str) -> Result<GroupInfo> {
+        self.details(id).await
+    }
+    async fn contacts(&self) -> Result<Vec<User>> {
+        self.book().await
+    }
+    async fn former(&self, id: &str) -> Result<Vec<Member>> {
+        self.inactive(id).await
+    }
+    async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
+        self.manage(id, change).await
     }
     async fn video(&self, key: &str) -> Result<Bytes> {
         self.download(key, true).await
@@ -129,6 +147,8 @@ impl api::Session {
                 latest: g.messages.and_then(|s| {
                     let preview = s.preview?;
                     Some(Message {
+                        other_attachment: false,
+                        kind: Default::default(),
                         reply: None,
                         links: vec![],
                         id: s.last_message_id?,

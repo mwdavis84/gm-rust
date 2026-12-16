@@ -29,14 +29,21 @@ impl App {
         } else {
             format!("compose-{i}")
         };
-        let input = text_input("Write a message", &display.shown)
-            .id(field)
-            .size(SIZE)
-            .font(font(false))
-            .style(input(p))
-            .padding(4)
-            .on_input(move |s| Msg::Draft(i, s))
-            .on_submit(submit);
+        let input = text_input(
+            if id == self.main && self.desktop.compact_header {
+                "Message"
+            } else {
+                "Write a message"
+            },
+            &display.shown,
+        )
+        .id(field)
+        .size(SIZE)
+        .font(font(false))
+        .style(input(p))
+        .padding(4)
+        .on_input(move |s| Msg::Draft(i, s))
+        .on_submit(submit);
         Element::new(Inline {
             ink: p.ink,
             suggesting: c.query.is_some(),
@@ -59,7 +66,7 @@ impl App {
         if let Some(r) = &c.reply {
             panel_content = panel_content.push(
                 row![
-                    people::quote_card(r, p),
+                    self.quote_card(r, p),
                     tool(CLOSE, "Cancel reply", Msg::Desk(Cmd::CancelReply(i)), p)
                 ]
                 .align_y(Center),

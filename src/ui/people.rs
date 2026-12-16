@@ -2,46 +2,70 @@ use super::*;
 use chat_service::Reply;
 use iced::widget::column;
 
-pub(super) fn quote_card(reply: &Reply, p: Colors) -> View<'static> {
-    let label = if reply.sender.is_empty() {
-        "Reply"
-    } else {
-        &reply.sender
-    };
-    let snippet = if reply.text.is_empty() {
-        "Loading original…"
-    } else {
-        &reply.text
-    };
-    container(
-        row![
-            container(space())
-                .width(3)
-                .height(34)
-                .style(panel(p.blue, 2.)),
-            column![
-                text(clip(label, 42))
-                    .size(13)
-                    .font(font(true))
-                    .color(p.blue)
-                    .wrapping(text::Wrapping::None),
-                text(clip(snippet, 120))
+impl App {
+    pub(super) fn quote_card(&self, reply: &Reply, p: Colors) -> View<'static> {
+        let label = if reply.sender.is_empty() {
+            "Reply"
+        } else {
+            &reply.sender
+        };
+        let mut summary = row![].align_y(Center).spacing(2);
+        if reply.attachment {
+            summary = summary.push(icon(PHOTO, p.muted, 16., false))
+        }
+        let shown = if reply.text.is_empty() && !reply.attachment {
+            "Loading original…"
+        } else {
+            &reply.text
+        };
+        let display = crate::compose::Display::new(shown);
+        let mut start = 0;
+        for (at, image) in &display.icons {
+            let end = display.byte(*at);
+            if start < end {
+                summary = summary.push(
+                    text(shown[start..end].to_owned())
+                        .size(13)
+                        .color(p.muted)
+                        .wrapping(text::Wrapping::None),
+                )
+            }
+            summary = summary.push(self.glyph(image, 17., p));
+            start = display.byte(*at + 1);
+        }
+        if start < shown.len() {
+            summary = summary.push(
+                text(shown[start..].to_owned())
                     .size(13)
                     .color(p.muted)
-                    .wrapping(text::Wrapping::None)
+                    .wrapping(text::Wrapping::None),
+            )
+        }
+        container(
+            row![
+                container(space())
+                    .width(3)
+                    .height(34)
+                    .style(panel(p.blue, 2.)),
+                column![
+                    text(clip(label, 42))
+                        .size(13)
+                        .font(font(true))
+                        .color(p.blue)
+                        .wrapping(text::Wrapping::None),
+                    container(summary).height(18).clip(true)
+                ]
+                .width(Fill)
             ]
-            .width(Fill)
-        ]
-        .spacing(9),
-    )
-    .height(44)
-    .padding([5, 8])
-    .width(Fill)
-    .clip(true)
-    .into()
-}
+            .spacing(9),
+        )
+        .height(44)
+        .padding([5, 8])
+        .width(Fill)
+        .clip(true)
+        .into()
+    }
 
-impl App {
     pub(super) fn quote_preview(&self, i: usize, id: Id, r: &Reply, p: Colors) -> View<'static> {
         let c = &self.chats[i];
         let original = c
@@ -50,10 +74,10 @@ impl App {
             .then(|| c.entries.iter().find(|e| e.id == r.id).map(Entry::as_reply))
             .flatten();
         let supplied = original.as_ref().or_else(|| c.quotes.get(&r.id));
-        let pending = supplied.is_none() && r.text.is_empty();
+        let pending = supplied.is_none() && !r.attachment && r.text.is_empty();
         let quote = supplied.unwrap_or(r);
         let mid = r.id.clone();
-        let card = button(quote_card(quote, p))
+        let card = button(self.quote_card(quote, p))
             .padding(0)
             .width(Fill)
             .style(flat(p.field, p.active, 6.))
@@ -197,50 +221,9 @@ impl App {
                             ),
                     );
                 }
-                ("Profile", profile.into())
+                ("", profile.into())
             }
-            Panel::Members(i) => {
-                let c = &self.chats[*i];
-                let list: View<'_> = if let Some(users) = &c.members {
-                    let len = users.len();
-                    let rows = Element::new(List {
-                        seek: None,
-                        len,
-                        fixed: Some(52.),
-                        measure: None,
-                        revision: 0,
-                        key: Box::new(move |j| {
-                            hash((&users[j].id, &users[j].name, &users[j].photo, self.dark))
-                        }),
-                        build: Box::new(move |j| {
-                            let u = &users[j];
-                            self.person_row(
-                                id,
-                                &u.name,
-                                u.photo.as_deref(),
-                                false,
-                                Msg::Desk(Cmd::Profile(id, u.clone())),
-                                p,
-                            )
-                        }),
-                        from_bottom: false,
-                        prefetch: None,
-                    });
-                    scrollable(rows)
-                        .height((len as f32 * 52.).min(300.))
-                        .style(rail_style)
-                        .into()
-                } else {
-                    text(if c.loading_members {
-                        "Loading members…"
-                    } else {
-                        "Couldn’t load members"
-                    })
-                    .color(p.muted)
-                    .into()
-                };
-                ("Members", list)
-            }
+            Panel::Members(i) => self.management(id, *i, p),
             Panel::Common(u) => {
                 let mut items = column![];
                 if let Some(Ok(groups)) = self.desktop.shared.get(&u.id) {
@@ -306,7 +289,11 @@ impl App {
         let card = container(column![header, body].spacing(12))
             .padding(18)
             .width(Fill)
-            .max_width(390)
+            .max_width(if matches!(which, Panel::Members(_)) {
+                456
+            } else {
+                390
+            })
             .style(panel(p.side, 16.));
         opaque(
             mouse_area(

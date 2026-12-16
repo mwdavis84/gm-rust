@@ -413,3 +413,197 @@ async fn dm_list_history_reply_and_confirmed_delete_use_distinct_ids() {
     assert!(s.history("dm:../../outside").await.is_err());
     server.join().unwrap()
 }
+const PROFILE: (&str, u16, &str) = ("users/me", 200, r#"{"response":{"id":"42","name":"Test"}}"#);
+const GROUP: (&str, u16, &str) = (
+    "groups/1",
+    200,
+    r#"{"response":{"id":"1","name":"Hikers","type":"closed","creator_user_id":"42","description":"Trails","message_deletion_mode":["sender"],"members":[{"id":"500","user_id":"42","nickname":"Me","roles":["admin","owner"]},{"id":"501","user_id":"44","nickname":"Kai","roles":["user"]},{"id":"502","user_id":"46","nickname":"Finn","roles":["admin"]}]}}"#,
+);
+const ORDINARY: (&str, u16, &str) = (
+    "groups/1",
+    200,
+    r#"{"response":{"id":"1","name":"Hikers","type":"closed","creator_user_id":"46","members":[{"id":"500","user_id":"42","nickname":"Me","roles":["user"]},{"id":"501","user_id":"44","nickname":"Kai","roles":["user"]}]}}"#,
+);
+const PAST: (&str, u16, &str) = (
+    "groups/1/members?filter=inactive",
+    200,
+    r#"{"response":{"memberships":[{"id":"880","user_id":"48","state":"exited","nickname":"Dee"},{"id":"881","user_id":"50","state":"exited_removed","nickname":"Lee"}]}}"#,
+);
+
+#[tokio::test]
+async fn group_changes_check_roles_and_use_membership_ids() {
+    use chat_service::{GroupChange as C, MemberAction as A, Status};
+    let (s, server) = fixture(vec![
+        PROFILE,
+        GROUP,
+        GROUP,
+        (
+            "POST groups/1/members/501/update|{\"role\":\"admin\"}",
+            200,
+            "{}",
+        ),
+        GROUP,
+        (
+            "POST groups/1/members/502/update|{\"role\":\"user\"}",
+            200,
+            "{}",
+        ),
+        GROUP,
+        ("POST groups/1/members/501/remove", 200, ""),
+        PAST,
+        GROUP,
+        PAST,
+        ("POST v2/groups/1/memberships/880/destroy", 200, "{}"),
+        GROUP,
+        (
+            r#"POST groups/change_owners|{"requests":[{"group_id":"1","owner_id":"44"}]}"#,
+            200,
+            r#"{"response":{"results":[{"group_id":"1","owner_id":"44","status":"403"}]}}"#,
+        ),
+        GROUP,
+        ("POST groups/1/destroy", 204, ""),
+        ORDINARY,
+        ORDINARY,
+        ORDINARY,
+        ("POST v2/groups/1/memberships/500/destroy", 200, "{}"),
+    ]);
+    s.profile().await.unwrap();
+    let g = s.group_info("1").await.unwrap();
+    let target = g.find("44").unwrap().clone();
+    assert!(g.owner("42") && !g.open);
+    s.change_group("1", C::Member(A::Promote, target.clone()))
+        .await
+        .unwrap();
+    s.change_group("1", C::Member(A::Demote, g.find("46").unwrap().clone()))
+        .await
+        .unwrap();
+    s.change_group("1", C::Member(A::Remove, target.clone()))
+        .await
+        .unwrap();
+    let past = s.former("1").await.unwrap();
+    assert_eq!(past[1].status, Status::Banned);
+    s.change_group("1", C::Member(A::Ban, past[0].clone()))
+        .await
+        .unwrap();
+    assert!(
+        s.change_group("1", C::Member(A::Transfer, target.clone()))
+            .await
+            .is_err()
+    );
+    s.change_group("1", C::Delete).await.unwrap();
+    assert!(s.change_group("1", C::Delete).await.is_err());
+    assert!(
+        s.change_group("1", C::Member(A::Promote, target))
+            .await
+            .is_err()
+    );
+    s.change_group("1", C::Leave).await.unwrap();
+    server.join().unwrap()
+}
+#[tokio::test]
+async fn group_pictures_settings_and_personal_profile_are_distinct() {
+    use chat_service::GroupChange as C;
+    let photo = (
+        "POST pictures",
+        200,
+        r#"{"payload":{"picture_url":"https://i.groupme.com/pic"}}"#,
+    );
+    let (s, server) = fixture(vec![
+        PROFILE,
+        GROUP,
+        photo,
+        (
+            r#"POST groups/1/update|{"name":"Hike","description":"Sunrise","image_url":"https://i.groupme.com/pic"}"#,
+            200,
+            "{}",
+        ),
+        ORDINARY,
+        photo,
+        (
+            r#"POST groups/1/memberships/update|{"membership":{"nickname":"Trail","avatar_url":"https://i.groupme.com/pic"}}"#,
+            200,
+            "{}",
+        ),
+    ]);
+    s.profile().await.unwrap();
+    s.change_group(
+        "1",
+        C::Details {
+            name: Some("Hike".into()),
+            topic: Some("Sunrise".into()),
+            avatar: Some(Bytes::from_static(b"GIF89a")),
+        },
+    )
+    .await
+    .unwrap();
+    s.change_group(
+        "1",
+        C::Personal {
+            nickname: Some("Trail".into()),
+            avatar: Some(Bytes::from_static(b"GIF89a")),
+        },
+    )
+    .await
+    .unwrap();
+    server.join().unwrap()
+}
+#[tokio::test]
+async fn relationships_page_and_add_status_are_verified() {
+    use chat_service::GroupChange as C;
+    let add = r#"POST groups/1/members/add|{"members":[{"user_id":"61","nickname":"Amy"},{"user_id":"62","nickname":"Bo"}]}"#;
+    let (s, server) = fixture(vec![
+        PROFILE,
+        (
+            "v4/relationships",
+            200,
+            r#"[{"user_id":"62","name":"Bo","created_at_iso8601":"abc"}]"#,
+        ),
+        (
+            "v4/relationships?since=abc",
+            200,
+            r#"[{"user_id":"62","name":"Bo"},{"user_id":"68","name":"Blocked","blocked":true},{"user_id":"61","name":"Amy","created_at_iso8601":"xyz"}]"#,
+        ),
+        ("v4/relationships?since=xyz", 200, "[]"),
+        GROUP,
+        (add, 202, r#"{"response":{"results_id":"job"}}"#),
+        ("groups/1/members/results/job", 503, ""),
+        (
+            "groups/1/members/results/job",
+            200,
+            r#"{"response":{"members":[{"user_id":"61"},{"user_id":"62"}]}}"#,
+        ),
+        GROUP,
+        (add, 403, ""),
+    ]);
+    s.profile().await.unwrap();
+    let contacts = s.contacts().await.unwrap();
+    assert_eq!(contacts.len(), 2);
+    s.change_group("1", C::Add(contacts.clone())).await.unwrap();
+    assert!(
+        s.change_group("1", C::Add(contacts))
+            .await
+            .unwrap_err()
+            .contains("verification")
+    );
+    server.join().unwrap()
+}
+#[test]
+fn event_types_and_deleted_posts_do_not_depend_on_english_strings() {
+    use chat_service::MessageKind as K;
+    let map = |v| {
+        serde_json::from_value::<Post>(v)
+            .unwrap()
+            .message("42", &Icon::default())
+    };
+    let deleted = map(
+        json!({"created_at":1,"id":"1","deleted_at":2,"text":"private","attachments":[{"type":"image","url":"https://i.groupme.com/pic"}]}),
+    );
+    assert_eq!(deleted.kind, K::Deleted);
+    assert!(deleted.media.is_none() && !deleted.body.contains("private"));
+    assert_eq!(map(json!({"created_at":3,"id":"2","system":true,"event":{"type":"message.deleted","data":{"message_id":"1"}}})).kind,K::Deletion("1".into()));
+    assert_eq!(map(json!({"created_at":3,"id":"3","system":true,"event":{"type":"membership.announce.joined"}})).kind,K::Joined);
+    assert_eq!(
+        map(json!({"created_at":4,"id":"4","text":"I joined the group."})).kind,
+        K::Normal
+    );
+}

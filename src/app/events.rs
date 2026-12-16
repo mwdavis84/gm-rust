@@ -1,0 +1,150 @@
+use super::*;
+use chat_service::MessageKind as Kind;
+
+impl Entry {
+    pub fn can_reply(&self) -> bool {
+        self.kind == Kind::Normal
+    }
+    pub fn invalidate(&mut self) {
+        self.version += 1;
+        self.height.set([None, None]);
+    }
+    fn erase(&mut self) {
+        self.kind = Kind::Deleted;
+        self.other_attachment = false;
+        self.body = "Message deleted".into();
+        self.media = None;
+        self.extra_images.clear();
+        self.links.clear();
+        self.urls.clear();
+        self.mentions.clear();
+        self.reactions.clear();
+        self.reply = None;
+        self.invalidate();
+    }
+}
+impl Chat {
+    pub fn last_visible(&self) -> Option<&Entry> {
+        self.entries.iter().rev().find(|e| e.span != 0)
+    }
+    pub fn can_delete(&self) -> bool {
+        self.details
+            .as_ref()
+            .is_none_or(|g| g.self_delete != Some(false))
+    }
+    pub fn can_post(&self, uid: &str) -> bool {
+        !self.archived
+            && self
+                .details
+                .as_ref()
+                .is_none_or(|g| !g.announcement || g.admin(uid))
+    }
+    pub(super) fn deleted(&mut self, mid: &str) {
+        if mid.is_empty() {
+            return;
+        }
+        self.erased.insert(mid.to_owned());
+        self.gallery.refresh();
+        if self.reply.as_ref().is_some_and(|r| r.id == mid) {
+            self.reply = None
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == mid) {
+            entry.erase()
+        }
+        self.revision += 1;
+        self.snapshot += 1;
+        self.quotes.insert(
+            mid.into(),
+            chat_service::Reply {
+                id: mid.into(),
+                text: "Message deleted".into(),
+                ..Default::default()
+            },
+        );
+    }
+    // Keep every server ID in the deque so hidden notices still work as page
+    // cursors. Only the first row in a run has a nonzero measured height.
+    pub(super) fn regroup(&mut self) {
+        let mut head = None;
+        for j in 0..self.entries.len() {
+            let e = &self.entries[j];
+            if let Kind::Deletion(target) = &e.kind
+                && !target.is_empty()
+            {
+                self.erased.insert(target.clone());
+            }
+            if e.kind == Kind::Deleted {
+                self.erased.insert(e.id.clone());
+            }
+            let collapsible = matches!(e.kind, Kind::Joined | Kind::Left | Kind::Removed);
+            if let Some(start) = head
+                && (!collapsible
+                    || e.kind != self.entries[j - 1].kind
+                    || e.day != self.entries[j - 1].day)
+            {
+                self.set_span(start, j - start);
+                head = None;
+            }
+            if collapsible {
+                if head.is_none() {
+                    head = Some(j)
+                } else {
+                    self.set_span(j, 0)
+                }
+            } else {
+                self.set_span(
+                    j,
+                    usize::from(!matches!(self.entries[j].kind, Kind::Deletion(_))),
+                )
+            }
+        }
+        if let Some(start) = head {
+            self.set_span(start, self.entries.len() - start)
+        }
+        if self.erased.is_empty() {
+            return;
+        }
+        if self
+            .reply
+            .as_ref()
+            .is_some_and(|r| self.erased.contains(&r.id))
+        {
+            self.reply = None
+        }
+        for entry in &mut self.entries {
+            if entry.kind != Kind::Deleted && self.erased.contains(&entry.id) {
+                entry.erase()
+            }
+            if let Some(r) = &mut entry.reply
+                && self.erased.contains(&r.id)
+            {
+                self.quotes.insert(
+                    r.id.clone(),
+                    chat_service::Reply {
+                        id: r.id.clone(),
+                        text: "Message deleted".into(),
+                        ..Default::default()
+                    },
+                );
+                r.text = "Message deleted".into();
+                r.attachment = false;
+                r.sender.clear();
+                entry.invalidate();
+            }
+        }
+    }
+    fn set_span(&mut self, index: usize, n: usize) {
+        let e = &mut self.entries[index];
+        if e.span != n {
+            e.span = n;
+            e.invalidate()
+        }
+    }
+    pub(super) fn toggle_events(&mut self, mid: &str) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == mid && e.span > 1) {
+            e.expanded = !e.expanded;
+            e.invalidate();
+            self.revision += 1
+        }
+    }
+}

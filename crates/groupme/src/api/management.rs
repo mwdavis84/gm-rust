@@ -1,0 +1,365 @@
+//! Read live roles before a mutation. The server still has final authority.
+//! No third-party verification credentials or retries of writes.
+use super::*;
+use chat_service::{GroupChange, GroupInfo, Member, MemberAction, Role, Status};
+use std::collections::HashSet;
+
+fn string(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::to_owned)
+        .or_else(|| v.as_u64().map(|n| n.to_string()))
+}
+fn person(v: &Value) -> Option<User> {
+    let id = string(&v["user_id"]).or_else(|| string(&v["id"]))?;
+    numeric(&id).ok()?;
+    Some(User {
+        id,
+        name: v["nickname"]
+            .as_str()
+            .or_else(|| v["name"].as_str())
+            .unwrap_or("GroupMe user")
+            .into(),
+        photo: v["image_url"]
+            .as_str()
+            .or_else(|| v["avatar_url"].as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| original(s.into())),
+    })
+}
+fn member(v: &Value, owner: Option<&str>, inactive: bool) -> Option<Member> {
+    if v["user_id"].is_null() {
+        return None;
+    }
+    let user = person(v)?;
+    let role = |name: &str| {
+        v["roles"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|r| r == name))
+    };
+    let role = if owner == Some(&user.id) || role("owner") {
+        Role::Owner
+    } else if role("admin") {
+        Role::Admin
+    } else {
+        Role::Member
+    };
+    let status = match v["state"].as_str() {
+        Some("exited") => Status::Left,
+        Some("removed") => Status::Removed,
+        Some("exited_removed" | "banned") => Status::Banned,
+        None | Some("active") if !inactive => Status::Active,
+        _ => return None,
+    };
+    Some(Member {
+        id: string(&v["id"]).unwrap_or_default(),
+        user,
+        role,
+        status,
+    })
+}
+fn details(v: Value) -> Result<GroupInfo, String> {
+    let owner = string(&v["creator_user_id"]);
+    let members = v["members"]
+        .as_array()
+        .ok_or("Group roster unavailable")?
+        .iter()
+        .filter_map(|m| member(m, owner.as_deref(), false))
+        .filter(|m| m.status == Status::Active)
+        .collect();
+    let kind = v["type"].as_str().or_else(|| v["group_type"].as_str());
+    Ok(GroupInfo {
+        name: v["name"].as_str().unwrap_or_default().into(),
+        topic: v["description"].as_str().unwrap_or_default().into(),
+        photo: v["image_url"].as_str().map(|s| original(s.into())),
+        members,
+        open: kind == Some("private"),
+        announcement: kind == Some("announcement"),
+        self_delete: v["message_deletion_mode"]
+            .as_array()
+            .map(|list| list.iter().any(|item| item == "sender")),
+    })
+}
+impl Session {
+    pub(crate) async fn details(&self, id: &str) -> Result<GroupInfo, String> {
+        numeric(id)?;
+        details(
+            self.get(&format!("groups/{id}"))
+                .await?
+                .ok_or("Group unavailable")?,
+        )
+    }
+    fn api_host(&self, version: &str) -> String {
+        #[cfg(test)]
+        if self.base.starts_with("http://127.0.0.1:") {
+            return format!("{}/{version}", self.base);
+        }
+        match version {
+            "v2" => "https://v2.groupme.com",
+            _ => "https://api.groupme.com/v4",
+        }
+        .to_owned()
+    }
+    pub(crate) async fn book(&self) -> Result<Vec<User>, String> {
+        let mut all = vec![];
+        let mut ids = HashSet::new();
+        let mut cursors = HashSet::new();
+        let mut since = None;
+        loop {
+            let mut request = self
+                .http
+                .get(format!("{}/relationships", self.api_host("v4")))
+                .header("X-Access-Token", self.token.clone());
+            if let Some(cursor) = &since {
+                request = request.query(&[("since", cursor)]);
+            }
+            let response = request.send().await.map_err(|_| "Cannot reach contacts")?;
+            if response.status() == 204 {
+                break;
+            }
+            let page = response
+                .error_for_status()
+                .map_err(|_| "GroupMe did not allow access to contacts")?
+                .json::<Value>()
+                .await
+                .map_err(|_| "Could not read contacts")?;
+            let rows = page
+                .as_array()
+                .or_else(|| page["response"].as_array())
+                .ok_or("Unexpected contact list")?;
+            let Some(last) = rows.last() else { break };
+            for v in rows {
+                if v["blocked"] != true
+                    && v["hidden"] != true
+                    && let Some(user) = person(v)
+                    && ids.insert(user.id.clone())
+                {
+                    all.push(user)
+                }
+            }
+            let Some(cursor) = last["created_at_iso8601"].as_str() else {
+                break;
+            };
+            if !cursors.insert(cursor.to_owned()) {
+                break;
+            }
+            since = Some(cursor.to_owned());
+        }
+        all.sort_by_cached_key(|u| u.name.to_lowercase());
+        Ok(all)
+    }
+    pub(crate) async fn inactive(&self, id: &str) -> Result<Vec<Member>, String> {
+        numeric(id)?;
+        let v = self
+            .get::<Value>(&format!("groups/{id}/members?filter=inactive"))
+            .await?;
+        let Some(v) = v else { return Ok(vec![]) };
+        Ok(v["memberships"]
+            .as_array()
+            .ok_or("Former members unavailable")?
+            .iter()
+            .filter_map(|m| member(m, None, true))
+            .collect())
+    }
+    async fn submit(&self, url: String, body: Option<Value>) -> Result<Value, String> {
+        let mut req = self
+            .http
+            .post(url)
+            .header("X-Access-Token", self.token.clone());
+        if let Some(v) = body {
+            req = req.json(&v)
+        }
+        let res = req
+            .send()
+            .await
+            .map_err(|_| "Couldn’t confirm the change. Refresh before retrying.")?;
+        if !res.status().is_success() {
+            return Err(format!(
+                "GroupMe declined this change (HTTP {}). Check permissions or use the official app.",
+                res.status().as_u16()
+            ));
+        }
+        if res.status() == 204 {
+            return Ok(Value::Null);
+        }
+        let bytes = res.bytes().await.map_err(|_| "Could not verify response")?;
+        if bytes.is_empty() {
+            return Ok(Value::Null);
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "Couldn’t verify the change. Refresh the group.")?;
+        if value["meta"]["code"].as_u64().is_some_and(|n| n >= 400) {
+            return Err("GroupMe declined this change.".into());
+        }
+        Ok(value.get("response").cloned().unwrap_or(value))
+    }
+    async fn add_people(&self, id: &str, users: Vec<User>) -> Result<(), String> {
+        let mut members = vec![];
+        for u in &users {
+            numeric(&u.id)?;
+            members.push(json!({"user_id":u.id,"nickname":u.name}))
+        }
+        let v = self
+            .submit(
+                format!("{}/groups/{id}/members/add", self.base),
+                Some(json!({"members":members})),
+            )
+            .await
+            .map_err(|e| format!("{e} GroupMe may require verification for invitations."))?;
+        let job = v["results_id"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
+            .ok_or("No invitation result ID. Check the roster.")?;
+        for delay in [0, 350, 800, 1600, 3000] {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            let result = self
+                .http
+                .get(format!("{}/groups/{id}/members/results/{job}", self.base))
+                .header("X-Access-Token", self.token.clone())
+                .send()
+                .await
+                .map_err(|_| "Check the roster for pending invitations.")?;
+            if matches!(result.status().as_u16(), 202 | 503) {
+                continue;
+            }
+            let data = result
+                .error_for_status()
+                .map_err(|_| "Couldn’t verify additions. Check the roster.")?
+                .json::<Response<Value>>()
+                .await
+                .map_err(|_| "Missing addition results.")?
+                .response;
+            if let Some(list) = data["members"]
+                .as_array()
+                .or_else(|| data["memberships"].as_array())
+                .or_else(|| data.as_array())
+            {
+                let count = users
+                    .iter()
+                    .filter(|u| {
+                        list.iter()
+                            .any(|m| string(&m["user_id"]).as_ref() == Some(&u.id))
+                    })
+                    .count();
+                if count == users.len() {
+                    return Ok(());
+                }
+                return Err(format!(
+                    "GroupMe confirmed {count} of {} additions. Check the refreshed roster.",
+                    users.len()
+                ));
+            }
+        }
+        Err("Invitations are pending. Refresh the roster before retrying.".into())
+    }
+    pub(crate) async fn manage(&self, id: &str, change: GroupChange) -> Result<(), String> {
+        let me = &self.account.profile.get().ok_or("Sign in first")?.id;
+        let group = self.details(id).await?;
+        group.validate(me, &change)?;
+        if let Some(cache) = self.account.cache.get() {
+            cache.invalidate("groups").await;
+        }
+        let root = format!("{}/groups/{id}", self.base);
+        let destroy = |mid: &str| {
+            format!(
+                "{}/groups/{id}/memberships/{mid}/destroy",
+                self.api_host("v2")
+            )
+        };
+        match change {
+            GroupChange::Details {
+                name,
+                topic,
+                avatar,
+            } => {
+                let mut data = json!({});
+                if let Some(v) = name {
+                    data["name"] = json!(v)
+                }
+                if let Some(v) = topic {
+                    data["description"] = json!(v)
+                }
+                if let Some(bytes) = avatar {
+                    data["image_url"] = json!(self.upload(&bytes).await?)
+                }
+                self.submit(format!("{root}/update"), Some(data)).await?;
+            }
+            GroupChange::Personal { nickname, avatar } => {
+                let mut data = json!({});
+                if let Some(v) = nickname {
+                    data["nickname"] = json!(v)
+                }
+                if let Some(bytes) = avatar {
+                    data["avatar_url"] = json!(self.upload(&bytes).await?)
+                }
+                self.submit(
+                    format!("{root}/memberships/update"),
+                    Some(json!({"membership":data})),
+                )
+                .await?;
+            }
+            GroupChange::Add(users) => return self.add_people(id, users).await,
+            GroupChange::Member(action, m) => {
+                numeric(&m.id)?;
+                numeric(&m.user.id)?;
+                match action {
+                    MemberAction::Promote | MemberAction::Demote => {
+                        let role = if action == MemberAction::Promote {
+                            "admin"
+                        } else {
+                            "user"
+                        };
+                        self.submit(
+                            format!("{root}/members/{}/update", m.id),
+                            Some(json!({"role":role})),
+                        )
+                        .await?;
+                    }
+                    MemberAction::Transfer => {
+                        let results = self
+                            .submit(
+                                format!("{}/groups/change_owners", self.base),
+                                Some(json!({"requests":[{"group_id":id,"owner_id":m.user.id}]})),
+                            )
+                            .await?;
+                        if !results["results"].as_array().is_some_and(|rows| {
+                            rows.iter().any(|v| {
+                                string(&v["group_id"]).as_deref() == Some(id)
+                                    && string(&v["owner_id"]).as_ref() == Some(&m.user.id)
+                                    && string(&v["status"]).as_deref() == Some("200")
+                            })
+                        }) {
+                            return Err(
+                                "Ownership transfer was not confirmed. Check the roster.".into()
+                            );
+                        }
+                    }
+                    MemberAction::Ban => {
+                        if !self.inactive(id).await?.contains(&m) {
+                            return Err(
+                                "This membership changed. Reopen the former members list.".into()
+                            );
+                        }
+                        self.submit(destroy(&m.id), None).await?;
+                    }
+                    MemberAction::Remove => {
+                        self.submit(format!("{root}/members/{}/remove", m.id), None)
+                            .await?;
+                    }
+                }
+            }
+            GroupChange::Leave => {
+                let mid = &group.find(me).ok_or("Membership unavailable")?.id;
+                numeric(mid)?;
+                self.submit(destroy(mid), None).await?;
+            }
+            GroupChange::Delete => {
+                self.submit(format!("{root}/destroy"), None).await?;
+            }
+        }
+        Ok(())
+    }
+}
