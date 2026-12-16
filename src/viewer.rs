@@ -1,0 +1,491 @@
+//! Shared lightbox, gallery and native media handoff. All I/O stays off the UI thread.
+use crate::app::{App, Msg};
+use chat_service::{Bytes, GalleryItem, GalleryPage, Media, Service};
+use iced::{
+    Element, Event, Length, Point, Rectangle, Renderer, Size, Task, Theme, Vector,
+    advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, renderer, widget::Tree},
+    window::Id,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+#[derive(Default)]
+pub struct Gallery {
+    pub items: Vec<GalleryItem>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub done: bool,
+    before: Option<String>,
+    seen: HashSet<String>,
+    cursors: HashSet<String>,
+    generation: u64,
+}
+impl Gallery {
+    pub fn refresh(&mut self) {
+        *self = Self {
+            generation: self.generation + 1,
+            ..Self::default()
+        };
+    }
+    fn accept(&mut self, page: GalleryPage) {
+        for item in page.items {
+            if self.seen.insert(item.id.clone()) {
+                self.items.push(item)
+            }
+        }
+        self.done = page
+            .before
+            .as_ref()
+            .is_none_or(|ts| !self.cursors.insert(ts.clone()));
+        self.before = page.before;
+    }
+}
+#[derive(Default)]
+pub struct Layers {
+    pub galleries: HashSet<Id>,
+    pub images: HashMap<Id, Viewer>,
+    videos: HashMap<String, Arc<tempfile::TempPath>>,
+    pub downloading: HashSet<String>,
+    serial: u64,
+}
+impl Layers {
+    pub fn open(&self, id: Id) -> bool {
+        self.galleries.contains(&id) || self.images.contains_key(&id)
+    }
+    pub fn remove(&mut self, id: Id) {
+        self.galleries.remove(&id);
+        self.images.remove(&id);
+    }
+}
+pub struct Viewer {
+    pub image: Media,
+    pub scale: f32,
+    pub status: String,
+    pub busy: bool,
+    pub serial: u64,
+}
+#[derive(Clone)]
+pub enum Action {
+    Paste(Id),
+    Gallery(Id),
+    More(u64, usize),
+    Page(u64, usize, u64, Result<GalleryPage, String>),
+    Show(Id, Media),
+    Close(Id),
+    Zoom(Id, f32),
+    Save(Id),
+    Saved(Id, u64, u64, Result<bool, String>),
+    Play(usize, String),
+    Ready(u64, usize, String, Result<Arc<tempfile::TempPath>, String>),
+    Played(u64, usize, Result<(), String>),
+}
+impl App {
+    pub fn media_action(&mut self, action: Action) -> Task<Msg> {
+        let epoch = self.epoch;
+        match action {
+            Action::Paste(id)
+                if !self.layers.open(id) && self.picker.is_none() && !self.chats.is_empty() =>
+            {
+                return self.update(Msg::Paste(self.index(id)));
+            }
+            Action::Gallery(id) => {
+                let i = self.index(id);
+                self.layers.galleries.insert(id);
+                if self.chats[i].gallery.items.is_empty() {
+                    return self.media_action(Action::More(epoch, i));
+                }
+            }
+            Action::More(e, i) if epoch == e => {
+                let chat = &mut self.chats[i];
+                let gallery = &mut chat.gallery;
+                if gallery.loading || gallery.done {
+                    return Task::none();
+                }
+                gallery.loading = true;
+                gallery.error = None;
+                let generation = gallery.generation;
+                let before = gallery.before.clone();
+                let key = chat.id.clone();
+                let service = self.active.service.clone();
+                return Task::perform(
+                    async move { service.gallery(&key, before.as_deref()).await },
+                    move |r| Msg::View(Action::Page(epoch, i, generation, r)),
+                );
+            }
+            Action::Page(e, i, generation, result) if e == epoch => {
+                let visible = self.layers.galleries.iter().any(|id| self.index(*id) == i);
+                let gallery = &mut self.chats[i].gallery;
+                if gallery.generation != generation {
+                    return Task::none();
+                }
+                gallery.loading = false;
+                match result {
+                    Ok(page) => {
+                        gallery.accept(page);
+                        if visible && gallery.items.is_empty() && !gallery.done {
+                            return self.media_action(Action::More(epoch, i));
+                        }
+                    }
+                    Err(err) => gallery.error = Some(err),
+                }
+            }
+            Action::Show(id, image) => {
+                self.layers.serial += 1;
+                self.layers.images.insert(
+                    id,
+                    Viewer {
+                        image,
+                        scale: 1.,
+                        status: String::new(),
+                        busy: false,
+                        serial: self.layers.serial,
+                    },
+                );
+            }
+            Action::Close(id) => {
+                if self.layers.images.remove(&id).is_none() {
+                    self.layers.galleries.remove(&id);
+                }
+            }
+            Action::Zoom(id, factor) => {
+                if let Some(view) = self.layers.images.get_mut(&id) {
+                    view.scale = if factor == 0. {
+                        1.
+                    } else {
+                        (view.scale * factor).clamp(1., 12.)
+                    };
+                }
+            }
+            Action::Save(id) => {
+                if let Some(v) = self.layers.images.get_mut(&id)
+                    && !v.busy
+                {
+                    v.busy = true;
+                    v.status = "Preparing original…".into();
+                    let serial = v.serial;
+                    let media = v.image.clone();
+                    let service = self.active.service.clone();
+                    return Task::perform(save(service, media), move |r| {
+                        Msg::View(Action::Saved(id, epoch, serial, r))
+                    });
+                }
+            }
+            Action::Saved(id, e, serial, result) if e == epoch => {
+                if let Some(v) = self.layers.images.get_mut(&id)
+                    && v.serial == serial
+                {
+                    v.busy = false;
+                    v.status = match result {
+                        Ok(true) => "Image saved".into(),
+                        Ok(false) => String::new(),
+                        Err(e) => e,
+                    }
+                }
+            }
+            Action::Play(i, url) => {
+                if let Some(file) = self.layers.videos.get(&url) {
+                    return play(epoch, i, file.clone());
+                }
+                if !self.layers.downloading.insert(url.clone()) {
+                    return Task::none();
+                }
+                let service = self.active.service.clone();
+                let key = url.clone();
+                self.chats[i].notice = "Loading video…".into();
+                return Task::perform(
+                    async move {
+                        let data = service.video(&key).await?;
+                        tokio::task::spawn_blocking(move || video_file(data))
+                            .await
+                            .map_err(|_| "Video unavailable")?
+                    },
+                    move |r| Msg::View(Action::Ready(epoch, i, url.clone(), r)),
+                );
+            }
+            Action::Ready(e, i, key, r) if e == epoch => {
+                self.layers.downloading.remove(&key);
+                match r {
+                    Ok(file) => {
+                        if self.layers.videos.len() >= 4 {
+                            self.layers.videos.clear();
+                        }
+                        self.layers.videos.insert(key, file.clone());
+                        self.chats[i].notice.clear();
+                        return play(epoch, i, file);
+                    }
+                    Err(e) => self.chats[i].notice = e,
+                }
+            }
+            Action::Played(e, i, Err(err)) if e == epoch => self.chats[i].notice = err,
+            _ => {}
+        }
+        Task::none()
+    }
+}
+fn video_file(data: Bytes) -> Result<Arc<tempfile::TempPath>, String> {
+    use std::io::Write;
+    if data.get(4..8) != Some(b"ftyp") {
+        return Err("This video format is unsupported.".into());
+    }
+    let mut f = tempfile::Builder::new()
+        .prefix("gm-rust-")
+        .suffix(".mp4")
+        .tempfile()
+        .map_err(|_| "Cannot prepare video")?;
+    f.write_all(&data).map_err(|_| "Cannot write video")?;
+    Ok(Arc::new(f.into_temp_path()))
+}
+fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                open::that(&**path).map_err(|_| String::from("No default video player available."))
+            })
+            .await
+            .unwrap_or_else(|_| Err("Cannot start video player.".into()))
+        },
+        move |r| Msg::View(Action::Played(epoch, i, r)),
+    )
+}
+async fn save(service: Service, image: Media) -> Result<bool, String> {
+    let (data, ext) = match image {
+        Media::Illustration(svg) => (Bytes::from_static(svg), "svg"),
+        Media::Video { .. } => return Err("Use the video player to save this clip".into()),
+        other => {
+            let b = match other {
+                Media::Remote(url) => service.image(&url).await?,
+                Media::Encoded(_, bytes) => bytes,
+                _ => unreachable!(),
+            };
+            let format = image::guess_format(&b).map_err(|_| "Unknown image type")?;
+            let ext = match format {
+                image::ImageFormat::Png => "png",
+                image::ImageFormat::Jpeg => "jpg",
+                image::ImageFormat::Gif => "gif",
+                image::ImageFormat::WebP => "webp",
+                _ => return Err("Unsupported image".into()),
+            };
+            (b, ext)
+        }
+    };
+    let Some(dest) = rfd::AsyncFileDialog::new()
+        .set_file_name(format!("GroupMe.{ext}"))
+        .add_filter("Image", &[ext])
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    dest.write(&data)
+        .await
+        .map_err(|_| "Unable to save image.")?;
+    Ok(true)
+}
+
+pub struct Canvas {
+    pub id: Id,
+    pub serial: u64,
+    pub scale: f32,
+    pub content: Element<'static, Msg>,
+}
+#[derive(Default)]
+struct Gesture {
+    serial: u64,
+    offset: Vector,
+    drag: Option<Point>,
+    fingers: HashMap<iced::touch::Finger, Point>,
+}
+impl Gesture {
+    fn distance(&self) -> Option<f32> {
+        let mut points = self.fingers.values();
+        Some(points.next()?.distance(*points.next()?))
+    }
+    fn clamp(&mut self, size: Size, scale: f32) {
+        let x = size.width * (scale - 1.) * 0.5;
+        let y = size.height * (scale - 1.) * 0.5;
+        self.offset.x = self.offset.x.clamp(-x, x);
+        self.offset.y = self.offset.y.clamp(-y, y);
+    }
+}
+impl Widget<Msg, Theme, Renderer> for Canvas {
+    fn tag(&self) -> iced::advanced::widget::tree::Tag {
+        iced::advanced::widget::tree::Tag::of::<Gesture>()
+    }
+    fn state(&self) -> iced::advanced::widget::tree::State {
+        iced::advanced::widget::tree::State::new(Gesture::default())
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+    fn diff(&self, t: &mut Tree) {
+        t.diff_children(std::slice::from_ref(&self.content))
+    }
+    fn layout(&mut self, t: &mut Tree, r: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let gesture = t.state.downcast_mut::<Gesture>();
+        if gesture.serial != self.serial {
+            *gesture = Gesture {
+                serial: self.serial,
+                ..Gesture::default()
+            };
+        }
+        let size = limits.max();
+        gesture.clamp(size, self.scale);
+        let dest = size * self.scale;
+        let child = self.content.as_widget_mut().layout(
+            &mut t.children[0],
+            r,
+            &layout::Limits::new(dest, dest),
+        );
+        layout::Node::with_children(
+            size,
+            vec![child.move_to(Point::new(
+                (size.width - dest.width) * 0.5,
+                (size.height - dest.height) * 0.5,
+            ))],
+        )
+    }
+    fn update(
+        &mut self,
+        t: &mut Tree,
+        event: &Event,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        r: &Renderer,
+        clip: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Msg>,
+        _: &Rectangle,
+    ) {
+        use iced::touch::Event as Touch;
+        let b = l.bounds();
+        let g = t.state.downcast_mut::<Gesture>();
+        match event {
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(b) => {
+                let step = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y * 0.16,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y * 0.004,
+                };
+                shell.publish(Msg::View(Action::Zoom(self.id, step.clamp(-1., 1.).exp())));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                g.drag = cursor.position_over(b)
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => g.drag = None,
+            Event::Mouse(mouse::Event::CursorMoved { position })
+                if g.drag.is_some() && g.fingers.is_empty() =>
+            {
+                let old = g.drag.replace(*position).unwrap();
+                g.offset += *position - old;
+                shell.request_redraw();
+            }
+            Event::Touch(Touch::FingerPressed { id, position }) if b.contains(*position) => {
+                g.fingers.insert(*id, *position);
+            }
+            Event::Touch(Touch::FingerMoved { id, position }) if g.fingers.contains_key(id) => {
+                let old = g.distance();
+                let prev = g.fingers.insert(*id, *position).unwrap();
+                if let (Some(before), Some(now)) = (old, g.distance()) {
+                    if before > 1. && now > 1. {
+                        shell.publish(Msg::View(Action::Zoom(self.id, now / before)))
+                    }
+                } else {
+                    g.offset += *position - prev;
+                    shell.request_redraw();
+                }
+                shell.capture_event();
+            }
+            Event::Touch(Touch::FingerLifted { id, .. } | Touch::FingerLost { id, .. }) => {
+                g.fingers.remove(id);
+            }
+            _ => {}
+        }
+        g.clamp(b.size(), self.scale);
+        self.content.as_widget_mut().update(
+            &mut t.children[0],
+            event,
+            l.children().next().unwrap(),
+            cursor,
+            r,
+            clip,
+            shell,
+            &b,
+        )
+    }
+    fn draw(
+        &self,
+        t: &Tree,
+        r: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+    ) {
+        use iced::advanced::Renderer as _;
+        let g = t.state.downcast_ref::<Gesture>();
+        let b = l.bounds();
+        r.with_layer(b, |r| {
+            r.with_translation(g.offset, |r| {
+                self.content.as_widget().draw(
+                    &t.children[0],
+                    r,
+                    theme,
+                    style,
+                    l.children().next().unwrap(),
+                    cursor,
+                    &b,
+                )
+            })
+        });
+    }
+    fn mouse_interaction(
+        &self,
+        t: &Tree,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        _: &Rectangle,
+        _: &Renderer,
+    ) -> mouse::Interaction {
+        if self.scale > 1. && cursor.is_over(l.bounds()) {
+            if t.state.downcast_ref::<Gesture>().drag.is_some() {
+                mouse::Interaction::Grabbing
+            } else {
+                mouse::Interaction::Grab
+            }
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pinch_distance_and_pan_respect_bounds() {
+        let mut g = Gesture::default();
+        g.fingers.insert(iced::touch::Finger(0), Point::new(0., 0.));
+        g.fingers
+            .insert(iced::touch::Finger(1), Point::new(30., 40.));
+        assert_eq!(g.distance(), Some(50.));
+        g.offset = Vector::new(-500., 300.);
+        g.clamp(Size::new(640., 480.), 2.);
+        assert_eq!(g.offset, Vector::new(-320., 240.));
+        g.clamp(Size::new(640., 480.), 1.);
+        assert_eq!(g.offset, Vector::ZERO);
+    }
+    #[test]
+    fn only_mp4_files_are_handed_to_the_player_and_paths_are_temporary() {
+        assert!(video_file(Bytes::from_static(b"<html>error")).is_err());
+        let data = Bytes::from_static(b"\0\0\0\x18ftypmp42");
+        let temp = video_file(data.clone()).unwrap();
+        let path = temp.to_path_buf();
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        drop(temp);
+        assert!(!path.exists());
+    }
+}

@@ -1,8 +1,10 @@
 #[cfg(test)]
 mod tests;
 use crate::media::{Frames, Pool};
+use crate::{compose, viewer};
 use chat_service::{Bytes, Icon, PAGE, Pack, Reaction, replace_reaction};
 use chat_service::{Capabilities, Conversation, Draft, Kind, Media, Message, Service, User};
+use chat_service::{MAX_IMAGES, Mention, track_edit};
 use chrono::{DateTime, Local};
 use iced::{
     Event, Subscription, Task,
@@ -41,6 +43,7 @@ pub struct Entry {
     pub media: Option<Media>,
     pub photo: Option<String>,
     pub extra_images: Vec<Media>,
+    pub mentions: Vec<Mention>,
     pub reactions: Vec<Reaction>,
     pub height: crate::virtual_list::Measure,
     pub version: u64,
@@ -70,6 +73,7 @@ impl Entry {
             photo: m.author.photo,
             extra_images: m.extra_images,
             reactions: m.reactions,
+            mentions: m.mentions,
             height: Default::default(),
             version: 0,
         }
@@ -94,7 +98,15 @@ pub struct Chat {
     known: std::collections::HashSet<String>,
     pub unread: u32,
     pub draft: String,
-    pub attachment: Option<Media>,
+    pub attachments: Vec<Media>,
+    pub preparing: usize,
+    pub mentions: Vec<Mention>,
+    pub query: Option<std::ops::Range<usize>>,
+    pub members: Option<Vec<User>>,
+    pub loading_members: bool,
+    pub suggestion: usize,
+    pub caret: compose::Caret,
+    pub gallery: viewer::Gallery,
     pub loading: bool,
     pub notice: String,
     pub writing: bool,
@@ -161,7 +173,15 @@ pub enum Msg {
     Cached(u64, usize, Vec<Message>),
     Browse(usize),
     Drop(Id, PathBuf),
-    Attach(u64, usize, Result<Option<Media>, String>),
+    Files(u64, usize, Vec<PathBuf>),
+    Paste(usize),
+    Pasted(u64, usize, Result<compose::Paste, String>),
+    Attach(u64, usize, Vec<Result<Media, String>>),
+    Remove(usize, usize),
+    Mention(Id, usize, User),
+    Members(u64, usize, Result<Vec<User>, String>),
+    Suggest(Id, bool),
+    View(viewer::Action),
     Login,
     Auth(Result<Account, String>),
     LoadGroups,
@@ -175,6 +195,7 @@ pub enum Msg {
 }
 
 pub struct App {
+    pub layers: viewer::Layers,
     pub pool: Pool,
     pub scales: HashMap<Id, f32>,
     pub picker: Option<(Id, Option<String>)>,
@@ -245,59 +266,105 @@ fn settings(main: bool) -> window::Settings {
     }
 }
 
-fn prepare_image(path: PathBuf) -> Result<Option<Media>, String> {
-    let file = std::fs::File::open(&path).map_err(|_| "Cannot open that file")?;
-    if !file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 20 * 1024 * 1024)
-    {
-        return Err("Choose an image under 20 MB".into());
+impl Chat {
+    pub fn sending_images(&self) -> Option<usize> {
+        self.sending
+            .as_ref()
+            .map(|d| d.images.len())
+            .filter(|&n| n > 0)
     }
-    let mut reader = ::image::ImageReader::new(std::io::BufReader::new(file))
-        .with_guessed_format()
-        .map_err(|_| "Cannot read this file")?;
-    if reader.format() == Some(::image::ImageFormat::Gif) {
-        use std::{
-            hash::{Hash, Hasher},
-            io::Read,
+    pub fn candidates(&self) -> Vec<&User> {
+        let Some(r) = &self.query else { return vec![] };
+        let Some(term) = self.draft.get(r.start + 1..r.end) else {
+            return vec![];
         };
-        let mut data = Vec::new();
-        reader
-            .into_inner()
-            .take(20 * 1024 * 1024)
-            .read_to_end(&mut data)
-            .map_err(|_| "Cannot read GIF")?;
-        let mut hash = std::hash::DefaultHasher::new();
-        data.hash(&mut hash);
-        return Ok(Some(Media::Encoded(
-            format!("local:{}", hash.finish()),
-            data.into(),
-        )));
+        let term = term.to_lowercase();
+        self.members
+            .iter()
+            .flatten()
+            .filter(|m| m.name.to_lowercase().contains(&term))
+            .take(4)
+            .collect()
     }
-    let mut limits = ::image::Limits::default();
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    limits.max_image_width = Some(10000);
-    limits.max_image_height = Some(10000);
-    reader.limits(limits);
-    let input = reader
-        .decode()
-        .map_err(|_| "Choose a valid JPEG, PNG, WebP or GIF")?;
-    let img = input.thumbnail(1200, 900).to_rgba8();
-    Ok(Some(Media::Rgba {
-        width: img.width(),
-        height: img.height(),
-        pixels: img.into_raw().into(),
-    }))
+    fn edit(&mut self, value: String) {
+        let same = self
+            .draft
+            .chars()
+            .rev()
+            .zip(value.chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(c, _)| c.len_utf8())
+            .sum::<usize>();
+        let end = value.len() - same;
+        track_edit(&self.draft, &value, &mut self.mentions);
+        self.query = value[..end]
+            .rfind('@')
+            .filter(|&at| {
+                let term = &value[at + 1..end];
+                (at == 0 || value[..at].ends_with(char::is_whitespace))
+                    && term.len() <= 80
+                    && !term.starts_with(char::is_whitespace)
+                    && !term.contains(':')
+                    && !self.mentions.iter().any(|m| m.range.contains(&at))
+            })
+            .map(|start| start..end);
+        self.suggestion = 0;
+        self.draft = value;
+    }
+    fn replace(&mut self, range: std::ops::Range<usize>, text: &str) -> usize {
+        let end = range.start + text.len();
+        let mut next = self.draft.clone();
+        next.replace_range(range, text);
+        self.edit(next);
+        self.query = None;
+        let pos = compose::Display::new(&self.draft[..end]).len();
+        self.caret.set(Some((pos, pos)));
+        pos
+    }
+    fn insert(&mut self, text: &str) -> usize {
+        let range = compose::Display::new(&self.draft).range(&self.caret);
+        self.replace(range, text)
+    }
+    fn slots(&self) -> usize {
+        // Reserve space to restore the previous draft if an upload fails.
+        MAX_IMAGES
+            .saturating_sub(self.attachments.len() + self.sending_images().unwrap_or_default())
+    }
+    fn add_images(&mut self, images: Vec<Result<Media, String>>) {
+        for image in images {
+            if self.slots() == 0 {
+                self.notice = "Up to 10 images per message.".into();
+                break;
+            }
+            match image {
+                Ok(img) => self.attachments.push(img),
+                Err(e) => self.notice = e,
+            }
+        }
+    }
 }
-
-fn attach(epoch: u64, i: usize, path: PathBuf) -> Task<Msg> {
+fn focus_at(i: usize, pop: bool, pos: usize) -> Task<Msg> {
+    let field = if pop {
+        format!("compose-{i}")
+    } else {
+        "compose".into()
+    };
+    operation::focus(field.clone()).chain(operation::move_cursor_to(field, pos))
+}
+fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || prepare_image(path))
-                .await
-                .unwrap_or_else(|_| Err("Cannot load image".into()))
+            tokio::task::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .take(MAX_IMAGES)
+                    .map(compose::file)
+                    .collect()
+            })
+            .await
+            .unwrap_or_else(|_| vec![Err("Image processing failed.".into())])
         },
-        move |result| Msg::Attach(epoch, i, result),
+        move |v| Msg::Attach(epoch, i, v),
     )
 }
 
@@ -314,6 +381,7 @@ impl App {
         let (main, open) = window::open(initial);
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
         let mut app = Self {
+            layers: Default::default(),
             pool: Pool::default(),
             scales: HashMap::new(),
             picker: None,
@@ -362,7 +430,22 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([task, load, preview]))
+        let extra = if capture && std::env::args().any(|s| s == "--emoji") {
+            app.update(Msg::Draft(0, ":gm_0_0:".into()))
+        } else if capture && std::env::args().any(|s| s == "--gallery") {
+            app.update(Msg::View(viewer::Action::Gallery(main)))
+        } else if capture && std::env::args().any(|s| s == "--cards") {
+            if let Some(art) = app.chats[0].avatar {
+                app.chats[0].attachments = vec![Media::Illustration(art); 3]
+            }
+            app.update(Msg::Draft(
+                0,
+                "Sunrise :gm_0_0: on the ridge :gm_0_1: @ma".into(),
+            ))
+        } else {
+            Task::none()
+        };
+        (app, Task::batch([task, load, preview, extra]))
     }
 
     pub fn index(&self, id: Id) -> usize {
@@ -394,11 +477,18 @@ impl App {
         }
         Subscription::batch([
             window::close_events().map(Msg::Closed),
-            iced::event::listen_with(|event, _, id| match event {
+            iced::event::listen_with(|event, status, id| match event {
                 Event::Window(window::Event::Rescaled(s)) => Some(Msg::Scale(id, s)),
                 Event::Window(window::Event::FileDropped(path)) => Some(Msg::Drop(id, path)),
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     match key.as_ref() {
+                        Key::Named(Named::ArrowUp) => Some(Msg::Suggest(id, true)),
+                        Key::Named(Named::ArrowDown) => Some(Msg::Suggest(id, false)),
+                        Key::Character("v")
+                            if modifiers.command() && status == iced::event::Status::Ignored =>
+                        {
+                            Some(Msg::View(viewer::Action::Paste(id)))
+                        }
                         Key::Character("k") if modifiers.command() => Some(Msg::Find(id)),
                         Key::Character("o") if modifiers.command() => Some(Msg::Pop),
                         Key::Named(Named::Tab) if modifiers.command() => {
@@ -452,7 +542,8 @@ impl App {
         let epoch = self.epoch;
         let draft = Draft {
             body: c.draft.clone(),
-            media: c.attachment.clone(),
+            images: c.attachments.clone(),
+            mentions: c.mentions.clone(),
         };
         c.notice.clear();
         if let Some((message, icon)) = like {
@@ -468,13 +559,16 @@ impl App {
                 move |res| Msg::Reacted(epoch, i, message.clone(), next.clone(), res),
             );
         }
-        if draft.body.trim().is_empty() && draft.media.is_none() {
+        if draft.body.trim().is_empty() && draft.images.is_empty() {
             return Task::none();
         }
         c.writing = true;
         c.sending = Some(draft.clone());
         c.draft.clear();
-        c.attachment = None;
+        c.attachments.clear();
+        c.mentions.clear();
+        c.query = None;
+        c.caret.set(None);
         Task::perform(async move { service.send(&id, draft).await }, move |r| {
             Msg::Written(epoch, i, r)
         })
@@ -513,6 +607,20 @@ impl App {
             }
             Msg::Dismiss => self.picker = None,
             Msg::Pack(n) => self.pack = n,
+            Msg::View(action) => return self.media_action(action),
+            Msg::Escape(id) if self.layers.open(id) => {
+                return self.media_action(viewer::Action::Close(id));
+            }
+            Msg::Escape(id)
+                if self.picker.is_none()
+                    && self
+                        .chats
+                        .get(self.index(id))
+                        .is_some_and(|c| c.query.is_some()) =>
+            {
+                let i = self.index(id);
+                self.chats[i].query = None;
+            }
             Msg::Escape(_) if self.picker.is_some() => self.picker = None,
             Msg::Picker(id, target) => {
                 self.picker = Some((id, target));
@@ -534,21 +642,14 @@ impl App {
             }
             Msg::Insert(i, icon) => {
                 let pop = self.picker.take().is_some_and(|(w, _)| w != self.main);
-                let field = if pop {
-                    format!("compose-{i}")
-                } else {
-                    "compose".into()
-                };
-                self.chats[i].draft.push_str(&icon.token());
-                return Task::batch([
-                    operation::focus(field.clone()),
-                    operation::move_cursor_to_end(field),
-                ]);
+                let pos = self.chats[i].insert(&icon.token());
+                return focus_at(i, pop, pos);
             }
             Msg::Closed(id) => {
                 if id == self.main {
                     return iced::exit();
                 }
+                self.layers.remove(id);
                 self.scales.remove(&id);
                 self.picker = None;
                 self.windows.remove(&id);
@@ -562,6 +663,7 @@ impl App {
                 ]);
             }
             Msg::Select(i) => {
+                self.layers.remove(self.main);
                 self.picker = None;
                 self.current = i;
                 self.chats[i].unread = 0;
@@ -632,8 +734,56 @@ impl App {
                 return open
                     .then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
             }
-            Msg::Draft(i, value) if self.active.caps.send => self.chats[i].draft = value,
-            Msg::Send(i) if self.active.caps.send && self.picker.is_none() => {
+            Msg::Draft(i, value) if self.active.caps.send => {
+                let c = &mut self.chats[i];
+                c.edit(value);
+                if c.query.is_some() && c.members.is_none() && !c.loading_members && c.group {
+                    c.loading_members = true;
+                    let key = c.id.clone();
+                    let epoch = self.epoch;
+                    let service = self.active.service.clone();
+                    return Task::perform(async move { service.members(&key).await }, move |r| {
+                        Msg::Members(epoch, i, r)
+                    });
+                }
+            }
+            Msg::Members(epoch, i, r) if epoch == self.epoch => {
+                let c = &mut self.chats[i];
+                c.loading_members = false;
+                match r {
+                    Ok(m) => c.members = Some(m),
+                    Err(e) => {
+                        c.query = None;
+                        c.notice = e
+                    }
+                }
+            }
+            Msg::Suggest(id, back) => {
+                let idx = self.index(id);
+                let c = &mut self.chats[idx];
+                let n = c.candidates().len();
+                if n > 0 {
+                    c.suggestion = (c.suggestion + if back { n - 1 } else { 1 }) % n;
+                }
+            }
+            Msg::Mention(id, i, user) => {
+                let c = &mut self.chats[i];
+                if let Some(range) = c.query.clone() {
+                    let name = format!("@{}", user.name);
+                    let start = range.start;
+                    let pos = c.replace(range, &format!("{name} "));
+                    c.mentions.push(Mention {
+                        user_id: user.id,
+                        range: start..start + name.len(),
+                    });
+                    return focus_at(i, id != self.main, pos);
+                }
+            }
+            Msg::Send(i)
+                if self.active.caps.send
+                    && self.picker.is_none()
+                    && self.chats[i].preparing == 0 =>
+            {
                 return self.write(i, None);
             }
             Msg::React(i, message, icon) if self.active.caps.like => {
@@ -661,6 +811,9 @@ impl App {
                 let sent = c.sending.take();
                 match result {
                     Ok(m) => {
+                        if m.media.is_some() {
+                            c.gallery.refresh();
+                        }
                         c.revision += 1;
                         if c.known.insert(m.id.clone()) {
                             c.entries
@@ -684,16 +837,29 @@ impl App {
                             if c.draft.is_empty() {
                                 c.draft = draft.body;
                             } else {
+                                let prefix = draft.body.len() + 1;
+                                for m in &mut c.mentions {
+                                    m.range = m.range.start + prefix..m.range.end + prefix;
+                                }
                                 c.draft = format!("{} {}", draft.body, c.draft);
                             }
-                            c.attachment = draft.media;
+                            let mut restored = draft.mentions;
+                            restored.append(&mut c.mentions);
+                            c.mentions = restored;
+                            c.caret.set(None);
+                            c.query = None;
+                            let mut merged = draft.images;
+                            merged.append(&mut c.attachments);
+                            debug_assert!(merged.len() <= MAX_IMAGES);
+                            c.attachments = merged;
                         }
                         c.notice = e;
                     }
                 }
             }
             Msg::Drop(id, path) if self.active.caps.images => {
-                return attach(self.epoch, self.index(id), path);
+                let i = self.index(id);
+                return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
             Msg::Browse(i) if self.active.caps.images => {
                 let epoch = self.epoch;
@@ -701,26 +867,68 @@ impl App {
                     async {
                         rfd::AsyncFileDialog::new()
                             .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp"])
-                            .pick_file()
+                            .pick_files()
                             .await
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|f| f.path().to_owned())
+                            .collect()
                     },
-                    |f| f,
-                )
-                .then(move |file| match file {
-                    Some(f) => attach(epoch, i, f.path().to_owned()),
-                    None => Task::none(),
-                });
+                    move |paths| Msg::Files(epoch, i, paths),
+                );
             }
-            Msg::Attach(epoch, i, result)
-                if epoch == self.epoch && self.active.caps.images && !self.chats[i].writing =>
-            {
+            Msg::Files(epoch, i, mut paths) if epoch == self.epoch && !paths.is_empty() => {
                 let c = &mut self.chats[i];
+                c.notice.clear();
+                let slots = c.slots();
+                if paths.len() > slots {
+                    c.notice = "Up to 10 images per message.".into();
+                    paths.truncate(slots)
+                }
+                if !paths.is_empty() {
+                    c.preparing += 1;
+                    return prepare_files(epoch, i, paths);
+                }
+            }
+            Msg::Paste(i) if self.active.caps.images => {
+                let epoch = self.epoch;
+                self.chats[i].preparing += 1;
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(compose::clipboard)
+                            .await
+                            .unwrap_or_else(|_| Err("Clipboard unavailable".into()))
+                    },
+                    move |data| Msg::Pasted(epoch, i, data),
+                );
+            }
+            Msg::Pasted(epoch, i, result) if epoch == self.epoch => {
+                let pop = self.current != i;
+                let c = &mut self.chats[i];
+                c.preparing = c.preparing.saturating_sub(1);
                 match result {
-                    Ok(media) => {
-                        c.attachment = media;
+                    Ok(compose::Paste::Image(img)) => {
                         c.notice.clear();
+                        c.add_images(vec![Ok(img)])
                     }
-                    Err(error) => c.notice = error,
+                    Ok(compose::Paste::Text(s)) if !s.is_empty() => {
+                        let pos = c.insert(&s.replace(['\n', '\r'], " "));
+                        return focus_at(i, pop, pos);
+                    }
+                    Ok(compose::Paste::Text(_)) => {}
+                    Err(e) => c.notice = e,
+                }
+            }
+            Msg::Attach(epoch, i, images) if epoch == self.epoch && self.active.caps.images => {
+                let c = &mut self.chats[i];
+                c.preparing = c.preparing.saturating_sub(1);
+                c.add_images(images)
+            }
+            Msg::Remove(i, j) => {
+                let c = &mut self.chats[i];
+                if j < c.attachments.len() {
+                    c.attachments.remove(j);
+                    c.notice.clear();
                 }
             }
             Msg::Login if !self.busy && self.previous.is_none() => {
@@ -769,6 +977,7 @@ impl App {
                             std::mem::replace(&mut self.chats, chats),
                         ));
                         self.epoch += 1;
+                        self.layers = Default::default();
                         self.pool = Pool::default();
                         self.picker = None;
                         self.pack = 0;
@@ -873,6 +1082,7 @@ impl App {
                 self.status.clear();
                 if let Some((account, chats)) = self.previous.take() {
                     self.epoch += 1;
+                    self.layers = Default::default();
                     self.pool = Pool::default();
                     self.picker = None;
                     self.pack = 0;
@@ -886,6 +1096,9 @@ impl App {
                         c.loading = false;
                         c.writing = false;
                         c.sending = None;
+                        c.gallery.refresh();
+                        c.preparing = 0;
+                        c.loading_members = false;
                         c.paging = false;
                         c.loaded = false;
                     }

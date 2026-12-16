@@ -32,6 +32,7 @@ impl Default for LocalService {
             body: body.into(),
             media: None,
             reactions: vec![],
+            mentions: vec![],
             extra_images: vec![],
         };
         let mut photo = line(
@@ -168,6 +169,15 @@ impl Default for LocalService {
                 };
                 line(name,start+n*11,body)
             }).collect();
+            if i == 0 {
+                for (n, m) in past.iter_mut().enumerate().step_by(18) {
+                    m.media = Some(Media::Illustration(if n % 36 == 0 {
+                        include_bytes!("../assets/ridge.svg")
+                    } else {
+                        include_bytes!("../assets/trail.svg")
+                    }));
+                }
+            }
             past.append(&mut t.messages);
             t.messages = past;
         }
@@ -246,19 +256,65 @@ impl ChatService for LocalService {
             Ok(t.messages[end.saturating_sub(PAGE)..end].to_vec())
         })
     }
+    async fn members(&self, id: &str) -> Result<Vec<User>> {
+        self.with_thread(id, |t| {
+            let mut users = vec![self.me.clone()];
+            for m in t.messages.iter().rev() {
+                if !users.iter().any(|u| u.id == m.author.id) {
+                    users.push(m.author.clone());
+                }
+            }
+            Ok(users)
+        })
+    }
+    async fn gallery(&self, id: &str, before: Option<&str>) -> Result<GalleryPage> {
+        self.with_thread(id, |t| {
+            let end = match before {
+                Some(s) => t
+                    .messages
+                    .iter()
+                    .position(|m| m.id == s)
+                    .ok_or("Invalid gallery cursor")?,
+                None => t.messages.len(),
+            };
+            let mut items = vec![];
+            let mut cursor = None;
+            for m in t.messages[..end].iter().rev() {
+                for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
+                    items.push(GalleryItem {
+                        id: format!("{}/{j}", m.id),
+                        image: image.clone(),
+                    });
+                }
+                if items.len() >= GALLERY_PAGE {
+                    cursor = Some(m.id.clone());
+                    break;
+                }
+            }
+            Ok(GalleryPage {
+                items,
+                before: cursor,
+            })
+        })
+    }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
-        if draft.body.trim().is_empty() && draft.media.is_none() {
+        if draft.images.len() > MAX_IMAGES {
+            return Err("Choose up to 10 images".into());
+        }
+        if draft.body.trim().is_empty() && draft.images.is_empty() {
             return Err("Empty message".into());
         }
         self.with_thread(id, |t| {
+            let mut images = draft.images.into_iter();
             let message = Message {
                 id: format!("{id}-{}", t.messages.len()),
                 author: self.me.clone(),
                 timestamp: Utc::now().timestamp(),
-                body: draft.body.trim().into(),
-                media: draft.media,
+                body: draft.body,
+                media: images.next(),
+                mentions: draft.mentions,
                 reactions: vec![],
-                extra_images: vec![],
+                extra_images: images.collect(),
             };
             t.messages.push(message.clone());
             Ok(message)
@@ -293,7 +349,7 @@ mod tests {
                 id,
                 Draft {
                     body: "Hello".into(),
-                    media: None,
+                    ..Draft::default()
                 },
             )
             .await
@@ -344,7 +400,8 @@ mod tests {
                 id,
                 Draft {
                     body: String::new(),
-                    media: Some(image),
+                    images: vec![image],
+                    ..Draft::default()
                 },
             )
             .await

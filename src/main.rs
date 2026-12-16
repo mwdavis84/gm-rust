@@ -2,8 +2,10 @@
 
 mod app;
 mod benchmark;
+mod compose;
 mod media;
 mod ui;
+mod viewer;
 mod virtual_list;
 
 use app::*;

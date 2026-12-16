@@ -25,6 +25,7 @@ pub struct List<'a> {
     pub key: Box<dyn Fn(usize) -> u64 + 'a>,
     pub build: Box<dyn Fn(usize) -> Row + 'a>,
     pub prefetch: Option<Msg>,
+    pub from_bottom: bool,
 }
 struct Item {
     key: u64,
@@ -142,7 +143,11 @@ impl Widget<Msg, Theme, Renderer> for List<'_> {
     ) {
         let b = layout.bounds();
         if let Some(msg) = &self.prefetch
-            && viewport.y - b.y <= viewport.height * 2.0
+            && (if self.from_bottom {
+                b.y + b.height - viewport.y - viewport.height
+            } else {
+                viewport.y - b.y
+            }) <= viewport.height * 2.0
             && matches!(
                 event,
                 Event::Window(iced::window::Event::RedrawRequested(_))

@@ -27,14 +27,24 @@ This builds the desktop app without the GroupMe adapter. The local account, conv
 | Ctrl+K | Focus chat search |
 | Enter | Open the first search result or send a message |
 | Ctrl+Tab / Ctrl+Shift+Tab | Cycle through matching chats |
+| Ctrl+V / Cmd+V | Paste a bitmap or text into the composer |
+| Up / Down, Enter | Select and insert a suggested mention |
 | Ctrl+O | Open or focus the selected conversation in its own window |
-| Esc | Dismiss the picker, clear search or close the pop-out |
+| Esc | Close the image, gallery, picker, or mention suggestions, then clear search or close a pop-out |
 
 ## Windows OAuth development
 
 The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. Verify the account shown before choosing **Load groups**. This loads the newest 40 messages of the selected group. Scroll up to read older pages. Refresh from the header for new messages. Reopening a conversation after two minutes also refreshes it. **Sending or reacting in a connected group changes the real conversation.** Sign out to return to the local account.
 
-Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). The composer previews custom emoji and shows editable `:gm_pack_index:` codes that become emoji attachments on send.
+Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). The composer renders PowerUps at the insertion point. Backspace removes one at a time. The editor keeps the wire conversion separate from the on-screen graphemes.
+
+## Attachments, mentions and gallery
+
+- Choose multiple files with the image button, drop images on a chat, or paste a bitmap. The composer accepts ten images per draft, up to 20 MiB each. Scroll the card strip to see more. Click a card to inspect it or use its circled X to remove it. Pasted bitmaps become PNGs. The picker preserves JPEG, PNG, WebP and GIF bytes, including any embedded metadata. Only Send starts a [GroupMe image upload](https://dev.groupme.com/docs/image_service). The client uploads each file and submits one message with the returned URLs. An interrupted send can leave uploaded files on the image service.
+- Type `@` to load the group roster. Select a name by click or keyboard. Sent and received [mention attachments](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/attachments/) use IDs and text ranges. Mentions appear in bold in history. Edits inside a name unlink it.
+- Open the gallery from the chat header. The [gallery service](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/gallery/) pages independently from message history using the oldest gallery timestamp. The local Blue Ridge Crew fixture has more than 100 gallery entries to exercise scrolling.
+- Click an image, GIF or photo avatar to open the same [viewer](src/viewer.rs). Use the wheel, zoom buttons or two-finger pinch on supported touchscreens. Drag to pan and click the percentage to reset. The download button saves the original file. Escape returns to the gallery or conversation.
+- Video posters show a play button. Playback opens the default system player, which supplies audio, seeking and full-screen controls. The app downloads clips on demand into temporary MP4 files. It keeps up to four paths per session for replay and attempts cleanup when they are released. The video download limit is 128 MiB.
 
 ## Rendering and local data
 
@@ -88,4 +98,4 @@ The optional Windows certificate test binds both loopback addresses on port 4783
 cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
 ```
 
-macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Live direct messages, GroupMe image uploads, push updates, notifications and persistent sessions are future work. Local mode includes direct conversations and image attachments.
+macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Live direct messages, push updates, notifications and persistent sessions are future work. Local mode includes direct conversations and image attachments.

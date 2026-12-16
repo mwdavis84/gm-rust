@@ -85,6 +85,7 @@ impl chat_service::ChatService for AnotherService {
             body: "Sent by Test user".into(),
             media: None,
             reactions: vec![],
+            mentions: vec![],
             extra_images: vec![],
             timestamp: 1,
         }])
@@ -121,7 +122,7 @@ async fn image_and_like_are_persisted_by_the_active_service() {
         .iter()
         .find_map(|e| e.media.clone())
         .unwrap();
-    let _ = app.update(Msg::Attach(app.epoch, 0, Ok(Some(photo))));
+    let _ = app.update(Msg::Attach(app.epoch, 0, vec![Ok(photo)]));
     let older = app.update(Msg::Older(app.epoch, 0));
     run(&mut app, older).await;
     let n = app.chats[0].entries.len();
@@ -135,7 +136,7 @@ async fn image_and_like_are_persisted_by_the_active_service() {
         run(&mut app, task).await;
     }
     assert!(app.chats[0].entries[0].reactions[0].mine);
-    assert!(app.chats[0].attachment.is_none());
+    assert!(app.chats[0].attachments.is_empty());
     assert!(app.chats[0].entries.back().unwrap().media.is_some());
     assert_eq!(app.chats[0].entries.len(), n + 1);
 }
@@ -227,4 +228,52 @@ async fn draft_entered_while_sending_is_kept() {
     run(&mut app, task).await;
     assert_eq!(app.chats[0].draft, "next");
     assert_eq!(app.chats[0].entries.back().unwrap().body, ":gm_0_1:");
+}
+#[tokio::test]
+async fn attachment_limit_remove_send_and_view_from_gallery() {
+    let mut app = local().await;
+    let id = app.main;
+    let image = Media::Illustration(app.chats[0].avatar.unwrap());
+    let _ = app.update(Msg::Attach(app.epoch, 0, vec![Ok(image); 11]));
+    assert_eq!(app.chats[0].attachments.len(), 10);
+    let _ = app.update(Msg::Remove(0, 4));
+    let task = app.update(Msg::Send(0));
+    run(&mut app, task).await;
+    assert!(app.chats[0].attachments.is_empty());
+    assert_eq!(app.chats[0].entries.back().unwrap().extra_images.len(), 8);
+    let task = app.update(Msg::View(viewer::Action::Gallery(id)));
+    run(&mut app, task).await;
+    assert!(app.layers.galleries.contains(&id));
+    assert_eq!(app.chats[0].gallery.items.len(), 40);
+    for _ in 0..5 {
+        let task = app.update(Msg::View(viewer::Action::More(app.epoch, 0)));
+        run(&mut app, task).await;
+    }
+    let g = &app.chats[0].gallery;
+    assert!(g.done);
+    assert_eq!(g.items.len(), 122);
+    let media = g.items[0].image.clone();
+    let _ = app.update(Msg::View(viewer::Action::Show(id, media)));
+    let _ = app.update(Msg::View(viewer::Action::Zoom(id, 1.25)));
+    assert_eq!(app.layers.images[&id].scale, 1.25);
+    let _ = app.update(Msg::Escape(id));
+    assert!(app.layers.galleries.contains(&id));
+    let _ = app.update(Msg::Escape(id));
+    assert!(!app.layers.open(id));
+}
+#[tokio::test]
+async fn selecting_a_real_member_tracks_edits_and_protects_against_stale_mentions() {
+    let mut app = local().await;
+    let t = app.update(Msg::Draft(0, "Hi @ma".into()));
+    run(&mut app, t).await;
+    let maya = app.chats[0].candidates()[0].clone();
+    assert_eq!(maya.name, "Maya Chen");
+    let _ = app.update(Msg::Mention(app.main, 0, maya));
+    assert_eq!(app.chats[0].draft, "Hi @Maya Chen ");
+    app.chats[0].caret.set(Some((0, 0)));
+    let _ = app.update(Msg::Insert(0, Icon::Power(0, 0)));
+    let c = &app.chats[0];
+    assert_eq!(&c.draft[c.mentions[0].range.clone()], "@Maya Chen");
+    let _ = app.update(Msg::Draft(0, ":gm_0_0:Hi @Max Chen ".into()));
+    assert!(app.chats[0].mentions.is_empty());
 }

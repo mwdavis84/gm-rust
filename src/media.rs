@@ -165,6 +165,14 @@ impl Pool {
             }
         }
     }
+    pub fn status(&self, key: &str) -> Option<&'static str> {
+        let map = self.0.borrow();
+        match map.get(key) {
+            Some(slot) if slot.frames.is_some() => None,
+            Some(slot) if !slot.pending => Some("Unable to load this image."),
+            _ => Some("Loading original…"),
+        }
+    }
     pub fn view(
         &self,
         key: String,

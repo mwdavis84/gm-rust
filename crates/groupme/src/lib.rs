@@ -17,7 +17,7 @@ impl ChatService for api::Session {
         Capabilities {
             send: true,
             like: true,
-            images: false,
+            images: true,
         }
     }
     async fn profile(&self) -> Result<User> {
@@ -25,7 +25,7 @@ impl ChatService for api::Session {
         Ok(User {
             id: p.id,
             name: p.name,
-            photo: p.image_url,
+            photo: p.image_url.map(api::original),
         })
     }
     async fn conversations(&self) -> Result<Vec<Conversation>> {
@@ -40,7 +40,7 @@ impl ChatService for api::Session {
                     members: g.members_count,
                 },
                 avatar: None,
-                photo: g.image_url,
+                photo: g.image_url.map(api::original),
                 default_reaction: g.like_icon.map(|i| i.icon()).unwrap_or_default(),
                 unread: g.unread_count.unwrap_or_default(),
                 latest: g.messages.and_then(|s| {
@@ -57,6 +57,7 @@ impl ChatService for api::Session {
                         media: None,
                         extra_images: vec![],
                         reactions: vec![],
+                        mentions: vec![],
                     })
                 }),
             })
@@ -75,10 +76,16 @@ impl ChatService for api::Session {
         self.change(id, message, choice).await
     }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
-        if draft.media.is_some() {
-            return Err("Attachments unsupported".into());
-        }
-        self.publish(id, &draft.body).await
+        self.publish(id, &draft).await
+    }
+    async fn gallery(&self, id: &str, before: Option<&str>) -> Result<GalleryPage> {
+        self.gallery_page(id, before).await
+    }
+    async fn members(&self, id: &str) -> Result<Vec<User>> {
+        self.roster(id).await
+    }
+    async fn video(&self, key: &str) -> Result<Bytes> {
+        self.download(key, true).await
     }
     async fn packs(&self) -> Result<Vec<Pack>> {
         self.catalog().await
@@ -92,6 +99,6 @@ impl ChatService for api::Session {
         )))
     }
     async fn image(&self, key: &str) -> Result<Bytes> {
-        self.download(key).await
+        self.download(key, false).await
     }
 }

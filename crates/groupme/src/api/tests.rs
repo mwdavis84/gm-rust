@@ -17,6 +17,7 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
             .build()
             .unwrap(),
         base: format!("http://{}/v3", socket.local_addr().unwrap()),
+        pictures: format!("http://{}/v3/pictures", socket.local_addr().unwrap()),
         ..Session::new("fixture").unwrap()
     };
     let worker = thread::spawn(move || {
@@ -47,7 +48,14 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
                     .unwrap_or(0);
                 let mut input = vec![0; len];
                 reader.read_exact(&mut input).unwrap();
-                if expected.is_empty() {
+                if path == "pictures" {
+                    assert_eq!(input, b"GIF89a");
+                    assert!(
+                        lines
+                            .iter()
+                            .any(|l| l.eq_ignore_ascii_case("Content-Type: image/gif"))
+                    );
+                } else if expected.is_empty() {
                     assert!(input.is_empty())
                 } else {
                     let mut actual: Value = serde_json::from_slice(&input).unwrap();
@@ -188,7 +196,7 @@ async fn paging_reactions_and_powerup_writes_are_wire_compatible() {
             "8",
             Draft {
                 body: m.body.clone(),
-                media: None,
+                ..Draft::default()
             },
         )
         .await
@@ -214,6 +222,101 @@ async fn reject_untrusted_image_hosts() {
         "https://other.example.com/",
         "file:///cache",
     ] {
-        assert!(session.download(url).await.is_err());
+        assert!(session.download(url, false).await.is_err());
     }
+}
+#[tokio::test]
+async fn attachments_are_uploaded_in_order_before_one_post() {
+    let (s, worker) = fixture(vec![
+        (
+            "POST pictures",
+            200,
+            r#"{"payload":{"picture_url":"https://i.groupme.com/1"}}"#,
+        ),
+        (
+            "POST pictures",
+            200,
+            r#"{"payload":{"url":"https://i.groupme.com/2"}}"#,
+        ),
+        (
+            r#"POST groups/1/messages|{"message":{"text":"","attachments":[{"type":"image","url":"https://i.groupme.com/1"},{"type":"image","url":"https://i.groupme.com/2"}]}}"#,
+            201,
+            r#"{"response":{"message":{"id":"99","created_at":32,"text":null,"attachments":[{"type":"image","url":"https://i.groupme.com/1"},{"type":"image","url":"https://i.groupme.com/2"}]}}}"#,
+        ),
+    ]);
+    let file = Media::Encoded("demo".into(), Bytes::from_static(b"GIF89a"));
+    let draft = |count| Draft {
+        images: vec![file.clone(); count],
+        ..Draft::default()
+    };
+    assert!(s.send("1", draft(11)).await.is_err());
+    let message = s.send("1", draft(2)).await.unwrap();
+    assert_eq!(message.extra_images.len(), 1);
+    worker.join().unwrap();
+}
+#[tokio::test]
+async fn gallery_cursor_video_and_roster() {
+    let (s, worker) = fixture(vec![
+        (
+            "groups/77",
+            200,
+            r#"{"response":{"members":[{"user_id":"3","nickname":"Kay"}]}}"#,
+        ),
+        (
+            "conversations/77/gallery?acceptFiles=1&limit=40",
+            200,
+            r#"{"response":{"messages":[{"id":"5","created_at":111,"gallery_ts":"2025-01-12T01:02:03.0001Z","attachments":[{"type":"video","url":"https://v.groupme.com/v.mp4","preview_url":"https://v.groupme.com/v.png"},{"type":"image","url":"https://i.groupme.com/pic"}]}]}}"#,
+        ),
+        (
+            "conversations/77/gallery?acceptFiles=1&limit=40&before=2025-01-12T01%3A02%3A03.0001Z",
+            304,
+            "",
+        ),
+    ]);
+    assert_eq!(s.members("77").await.unwrap()[0].name, "Kay");
+    let page = s.gallery("77", None).await.unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert!(matches!(
+        page.items[0].image,
+        Media::Video {
+            preview: Some(_),
+            ..
+        }
+    ));
+    assert!(
+        s.gallery("77", page.before.as_deref())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    worker.join().unwrap()
+}
+#[test]
+fn mention_offsets_follow_encoded_powerups_and_astral_unicode() {
+    let body = "🥾 :gm_1_2: @Kay and @Sam".to_owned();
+    let mentions = ["@Kay", "@Sam"]
+        .iter()
+        .map(|name| {
+            let start = body.find(name).unwrap();
+            Mention {
+                user_id: "45".into(),
+                range: start..start + name.len(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let m = outgoing(&Draft {
+        body: body.clone(),
+        mentions: mentions.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut msg = m["message"].clone();
+    assert_eq!(msg["attachments"][1]["loci"], json!([[5, 4], [14, 4]]));
+    msg["id"] = json!("9");
+    msg["created_at"] = json!(20);
+    let post: Post = serde_json::from_value(msg).unwrap();
+    let decoded = post.message("1", &Icon::default());
+    assert_eq!(decoded.body, body);
+    assert_eq!(decoded.mentions, mentions);
 }

@@ -1,5 +1,8 @@
 use crate::cache::{Cache, DAY};
-use chat_service::{Bytes, Icon, Media, Message, Pack, Reaction, User};
+use chat_service::{
+    Bytes, Draft, GALLERY_PAGE, GalleryItem, GalleryPage, Icon, MAX_IMAGES, Media, Mention,
+    Message, Pack, Reaction, User,
+};
 use reqwest::{Client, header::HeaderValue};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -85,6 +88,7 @@ pub struct Post {
     pub avatar_url: Option<String>,
     pub text: Option<String>,
     pub created_at: i64,
+    pub gallery_ts: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default)]
@@ -98,34 +102,61 @@ pub struct Attachment {
     url: Option<String>,
     preview_url: Option<String>,
     placeholder: Option<String>,
+    loci: Option<Vec<[usize; 2]>>,
+    user_ids: Option<Vec<String>>,
     charmap: Option<Vec<[u32; 2]>>,
 }
 impl Post {
     pub fn message(self, me: &str, default: &Icon) -> Message {
         let mut body = self.text.unwrap_or_default();
         let mut images = vec![];
+        let mut mentions = vec![];
+        for item in self.attachments.iter().filter(|a| a.kind == "mentions") {
+            if let (Some(users), Some(loci)) = (&item.user_ids, &item.loci) {
+                for (id, &[start, len]) in users.iter().zip(loci) {
+                    if let Some(range) = unpack_locus(&body, start, len) {
+                        mentions.push(Mention {
+                            user_id: id.clone(),
+                            range,
+                        });
+                    }
+                }
+            }
+        }
         for item in self.attachments {
             match item.kind.as_str() {
-                "image" if item.url.is_some() || item.preview_url.is_some() => {
-                    images.push(Media::Remote(item.url.or(item.preview_url).unwrap()))
-                }
+                "image" if item.url.is_some() || item.preview_url.is_some() => images.push(
+                    Media::Remote(original(item.url.or(item.preview_url).unwrap())),
+                ),
+                "video" if item.url.is_some() => images.push(Media::Video {
+                    url: item.url.unwrap(),
+                    preview: item.preview_url,
+                }),
                 "emoji" => {
                     let marker = item
                         .placeholder
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| "�".into());
                     let mut codes = item.charmap.unwrap_or_default().into_iter();
-                    let mut parts = body.split(&marker);
-                    let mut out = parts.next().unwrap_or_default().to_string();
-                    for part in parts {
-                        if let Some([p, i]) = codes.next() {
-                            out.push_str(&Icon::Power(p, i).token());
-                        } else {
-                            out.push_str(&marker);
-                        }
-                        out.push_str(part);
+                    let mut start = 0;
+                    while let Some(pos) = body[start..].find(&marker) {
+                        let Some([p, i]) = codes.next() else { break };
+                        let at = start + pos;
+                        let end = at + marker.len();
+                        let token = Icon::Power(p, i).token();
+                        let change = token.len() as isize - marker.len() as isize;
+                        mentions.retain_mut(|m| {
+                            if m.range.start >= end {
+                                m.range = m.range.start.saturating_add_signed(change)
+                                    ..m.range.end.saturating_add_signed(change);
+                            } else if m.range.end > at {
+                                return false;
+                            }
+                            true
+                        });
+                        body.replace_range(at..end, &token);
+                        start = at + token.len();
                     }
-                    body = out;
                 }
                 "mentions" | "reply" => {}
                 _ => body.push_str(&format!(" [{}]", item.kind)),
@@ -160,13 +191,14 @@ impl Post {
             author: User {
                 id: self.user_id.or(self.sender_id).unwrap_or_default(),
                 name: self.name.unwrap_or_else(|| "GroupMe".into()),
-                photo: self.avatar_url,
+                photo: self.avatar_url.map(original),
             },
             timestamp: self.created_at,
             body,
             media: images.next(),
             extra_images: images.collect(),
             reactions,
+            mentions,
         }
     }
 }
@@ -181,10 +213,42 @@ fn numeric(id: &str) -> Result<(), String> {
     }
     Ok(())
 }
-fn outgoing(body: &str) -> Result<Value, String> {
+fn offset_in(text: &str, units: usize) -> Option<usize> {
+    let mut used = 0;
+    for (i, c) in text.char_indices() {
+        if used == units {
+            return Some(i);
+        }
+        used += c.len_utf16();
+    }
+    (used == units).then_some(text.len())
+}
+fn unpack_locus(text: &str, start: usize, len: usize) -> Option<std::ops::Range<usize>> {
+    let end = start.checked_add(len)?;
+    let utf16 = offset_in(text, start)
+        .zip(offset_in(text, end))
+        .map(|(a, b)| a..b);
+    // Some clients count Unicode scalars instead of UTF-16 units.
+    let scalar = |n| {
+        text.char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .nth(n)
+    };
+    if !utf16
+        .as_ref()
+        .is_some_and(|r| text[r.clone()].starts_with('@'))
+        && let Some((a, b)) = scalar(start).zip(scalar(end))
+        && text[a..b].starts_with('@')
+    {
+        return Some(a..b);
+    }
+    utf16
+}
+fn encode_body(body: &str) -> (String, Vec<[u32; 2]>) {
     let mut text = String::new();
     let mut codes = vec![];
-    let mut tail = body.trim();
+    let mut tail = body;
     while let Some((head, rest)) = tail.split_once(":gm_") {
         text.push_str(head);
         if let Some((code, left)) = rest.split_once(':')
@@ -199,16 +263,38 @@ fn outgoing(body: &str) -> Result<Value, String> {
         }
     }
     text.push_str(tail);
-    if text.is_empty() || text.chars().count() > 1000 {
-        return Err("Send between 1 and 1,000 characters.".into());
+    (text, codes)
+}
+fn outgoing(draft: &Draft) -> Result<Value, String> {
+    let body = &draft.body;
+    let (text, codes) = encode_body(body);
+    if draft.images.len() > MAX_IMAGES {
+        return Err("Choose up to 10 images.".into());
+    }
+    if (text.trim().is_empty() && draft.images.is_empty()) || text.chars().count() > 1000 {
+        return Err("Add text or images, up to 1,000 characters.".into());
     }
     let mut guid = [0u8; 16];
     getrandom::fill(&mut guid).map_err(|_| "Could not create a message ID")?;
-    let attachments = if codes.is_empty() {
-        vec![]
-    } else {
-        vec![json!({"type":"emoji","placeholder":"�","charmap":codes})]
-    };
+    let mut attachments = vec![];
+    if !codes.is_empty() {
+        attachments.push(json!({"type":"emoji","placeholder":"�","charmap":codes}));
+    }
+    if !draft.mentions.is_empty() {
+        let mut users = vec![];
+        let mut loci = vec![];
+        for m in &draft.mentions {
+            numeric(&m.user_id)?;
+            let label = body
+                .get(m.range.clone())
+                .filter(|s| s.starts_with('@'))
+                .ok_or("Invalid mention")?;
+            let offset = encode_body(&body[..m.range.start]).0.encode_utf16().count();
+            users.push(&m.user_id);
+            loci.push([offset, label.encode_utf16().count()]);
+        }
+        attachments.push(json!({"type":"mentions","user_ids":users,"loci":loci}));
+    }
     Ok(
         json!({"message":{"text":text,"source_guid":format!("{:032x}",u128::from_le_bytes(guid)),"attachments":attachments}}),
     )
@@ -227,6 +313,7 @@ pub struct Session {
     http: Client,
     token: HeaderValue,
     base: String,
+    pictures: String,
 }
 
 impl Session {
@@ -244,6 +331,7 @@ impl Session {
             http,
             token,
             base: "https://api.groupme.com/v3".into(),
+            pictures: "https://image.groupme.com/pictures".into(),
         })
     }
 
@@ -432,13 +520,142 @@ impl Session {
             .await?;
         Ok(())
     }
-    pub async fn publish(&self, id: &str, text: &str) -> Result<Message, String> {
+    pub async fn roster(&self, id: &str) -> Result<Vec<User>, String> {
+        numeric(id)?;
+        #[derive(Deserialize)]
+        struct Info {
+            members: Vec<Member>,
+        }
+        #[derive(Deserialize)]
+        struct Member {
+            user_id: String,
+            nickname: String,
+            image_url: Option<String>,
+        }
+        let info = self
+            .get::<Info>(&format!("groups/{id}"))
+            .await?
+            .ok_or("Group unavailable")?;
+        Ok(info
+            .members
+            .into_iter()
+            .map(|m| User {
+                id: m.user_id,
+                name: m.nickname,
+                photo: m.image_url.map(original),
+            })
+            .collect())
+    }
+
+    pub async fn gallery_page(
+        &self,
+        id: &str,
+        before: Option<&str>,
+    ) -> Result<GalleryPage, String> {
+        numeric(id)?;
+        let mut path = format!("conversations/{id}/gallery?acceptFiles=1&limit={GALLERY_PAGE}");
+        if let Some(ts) = before {
+            path.push_str("&before=");
+            path.extend(url::form_urlencoded::byte_serialize(ts.as_bytes()));
+        }
+        let Some(page) = self.get::<History>(&path).await? else {
+            return Ok(GalleryPage::default());
+        };
+        let next = page
+            .messages
+            .last()
+            .and_then(|p| p.gallery_ts.clone())
+            .filter(|s| Some(s.as_str()) != before);
+        let mut items = Vec::new();
+        for m in page.messages {
+            for (j, a) in m.attachments.into_iter().enumerate() {
+                let image = match (a.kind.as_str(), a.url) {
+                    ("image", Some(u)) => Media::Remote(original(u)),
+                    ("video", Some(url)) => Media::Video {
+                        url,
+                        preview: a.preview_url,
+                    },
+                    _ => continue,
+                };
+                items.push(GalleryItem {
+                    id: format!("{}/{j}", m.id),
+                    image,
+                });
+            }
+        }
+        Ok(GalleryPage {
+            items,
+            before: next,
+        })
+    }
+    async fn upload(&self, bytes: &Bytes) -> Result<String, String> {
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err("Image exceeds 20 MiB".into());
+        }
+        let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if bytes.starts_with(b"GIF8") {
+            "image/gif"
+        } else if bytes.starts_with(&[255, 216, 255]) {
+            "image/jpeg"
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            "image/webp"
+        } else {
+            return Err("Unsupported picture format".into());
+        };
+        let send = |kind: &'static str| {
+            self.http
+                .post(&self.pictures)
+                .header("X-Access-Token", self.token.clone())
+                .header("Content-Type", kind)
+                .body(bytes.clone())
+                .send()
+        };
+        let mut r = send(mime).await.map_err(|_| "Image upload failed")?;
+        // Legacy pictures service sometimes accepts only the JPEG header,
+        // even for a GIF or PNG. Keep the original image payload intact.
+        if matches!(r.status().as_u16(), 400 | 415) && mime != "image/jpeg" {
+            r = send("image/jpeg")
+                .await
+                .map_err(|_| "Image upload failed")?;
+        }
+        if !r.status().is_success() {
+            return Err(format!(
+                "Image upload returned HTTP {}",
+                r.status().as_u16()
+            ));
+        }
+        let data = r
+            .json::<Value>()
+            .await
+            .map_err(|_| "Invalid picture response")?;
+        let v = &data["payload"];
+        v["picture_url"]
+            .as_str()
+            .or_else(|| v["url"].as_str())
+            .filter(|s| s.starts_with("https://"))
+            .map(str::to_owned)
+            .ok_or_else(|| "Picture URL missing".into())
+    }
+    pub async fn publish(&self, id: &str, draft: &Draft) -> Result<Message, String> {
         #[derive(Deserialize)]
         struct Sent {
             message: Post,
         }
+        numeric(id)?;
+        let mut payload = outgoing(draft)?;
+        for m in &draft.images {
+            let Media::Encoded(_, data) = m else {
+                return Err("Use an attached file or clipboard image.".into());
+            };
+            let url = self.upload(data).await?;
+            payload["message"]["attachments"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type":"image","url":url}));
+        }
         let r = self
-            .post(id, format!("groups/{id}/messages"), Some(outgoing(text)?))
+            .post(id, format!("groups/{id}/messages"), Some(payload))
             .await?;
         let sent = r
             .json::<Response<Sent>>()
@@ -490,13 +707,31 @@ impl Session {
             .collect();
         Ok(packs)
     }
-    pub async fn download(&self, key: &str) -> Result<Bytes, String> {
+    pub async fn download(&self, key: &str, video: bool) -> Result<Bytes, String> {
         let url = url::Url::parse(key).map_err(|_| "Invalid image URL")?;
+        if video
+            && !matches!(
+                url.host_str(),
+                Some(
+                    "v.groupme.com"
+                        | "m.groupme.com"
+                        | "cdn2.groupme.com"
+                        | "cdn.groupme.com"
+                        | "video.groupme.com"
+                )
+            )
+        {
+            return Err("Unsupported video source".into());
+        }
         if url.scheme() != "https"
             || !matches!(
                 url.host_str(),
                 Some(
                     "m.groupme.com"
+                        | "v.groupme.com"
+                        | "cdn2.groupme.com"
+                        | "cdn.groupme.com"
+                        | "video.groupme.com"
                         | "image.groupme.com"
                         | "i.groupme.com"
                         | "powerups.s3.amazonaws.com"
@@ -508,7 +743,7 @@ impl Session {
         {
             return Err("Unsupported image source".into());
         }
-        let cache = self.account.cache.get();
+        let cache = self.account.cache.get().filter(|_| !video);
         if let Some(c) = cache
             && let Some(b) = c.get(key, DAY * 3).await
         {
@@ -550,8 +785,14 @@ impl Session {
         }
         let mut data = Vec::new();
         while let Some(part) = res.chunk().await.map_err(|_| "Incomplete image")? {
-            if data.len() + part.len() > 20 * 1024 * 1024 {
-                return Err("Image too large".into());
+            if data.len() + part.len()
+                > if video {
+                    128 * 1024 * 1024
+                } else {
+                    20 * 1024 * 1024
+                }
+            {
+                return Err("Media file too large".into());
             }
             data.extend_from_slice(&part);
         }
@@ -560,6 +801,16 @@ impl Session {
         }
         Ok(data.into())
     }
+}
+pub fn original(source: String) -> String {
+    if source.starts_with("https://i.groupme.com/") {
+        for suffix in [".avatar", ".preview", ".large"] {
+            if let Some(base) = source.strip_suffix(suffix) {
+                return base.to_owned();
+            }
+        }
+    }
+    source
 }
 pub fn variant(source: &str, avatar: Option<u32>) -> String {
     let Some(filename) = source.strip_prefix("https://i.groupme.com/") else {

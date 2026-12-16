@@ -37,17 +37,67 @@ pub enum Media {
     Remote(String),
     Encoded(String, Bytes),
     Illustration(&'static [u8]),
-    Rgba {
-        width: u32,
-        height: u32,
-        pixels: Bytes,
+    Video {
+        url: String,
+        preview: Option<String>,
     },
+}
+
+pub const MAX_IMAGES: usize = 10;
+pub const GALLERY_PAGE: usize = 40;
+
+/// UTF-8 byte range in the display string. Adapters translate wire offsets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mention {
+    pub user_id: String,
+    pub range: std::ops::Range<usize>,
+}
+
+/// Keep unchanged mentions on either side of an edit. Edited names lose
+/// their link, so manually changing a name cannot ping the original user.
+pub fn track_edit(old: &str, new: &str, mentions: &mut Vec<Mention>) {
+    if mentions.is_empty() || old == new {
+        return;
+    }
+    let prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(old.len().min(new.len()) - prefix);
+    mentions.retain_mut(|m| {
+        if m.range.start >= old.len() - suffix {
+            let delta = new.len() as isize - old.len() as isize;
+            m.range = m.range.start.saturating_add_signed(delta)
+                ..m.range.end.saturating_add_signed(delta);
+        } else if m.range.end > prefix {
+            return false;
+        }
+        new.get(m.range.clone()).is_some()
+    });
 }
 
 #[derive(Clone, Default)]
 pub struct Draft {
     pub body: String,
-    pub media: Option<Media>,
+    pub images: Vec<Media>,
+    pub mentions: Vec<Mention>,
+}
+#[derive(Clone)]
+pub struct GalleryItem {
+    pub id: String,
+    pub image: Media,
+}
+#[derive(Clone, Default)]
+pub struct GalleryPage {
+    pub items: Vec<GalleryItem>,
+    pub before: Option<String>,
 }
 
 #[derive(Clone)]
@@ -58,6 +108,7 @@ pub struct Message {
     pub body: String,
     pub media: Option<Media>,
     pub reactions: Vec<Reaction>,
+    pub mentions: Vec<Mention>,
     pub extra_images: Vec<Media>,
 }
 
@@ -135,6 +186,15 @@ pub trait ChatService: Send + Sync {
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
+    }
+    async fn members(&self, _conversation: &str) -> Result<Vec<User>> {
+        Ok(vec![])
+    }
+    async fn gallery(&self, _conversation: &str, _before: Option<&str>) -> Result<GalleryPage> {
+        Ok(GalleryPage::default())
+    }
+    async fn video(&self, _url: &str) -> Result<Bytes> {
+        Err("Video unavailable".into())
     }
     async fn older(&self, _conversation: &str, _before: &str) -> Result<Vec<Message>> {
         Ok(vec![])
