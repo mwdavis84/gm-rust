@@ -13,6 +13,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 webbrowser = "1"
 url = "2"
 getrandom = "0.3"
+sha2 = "0.10"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 schannel = "0.1.31"

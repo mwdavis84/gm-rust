@@ -37,6 +37,8 @@ cargo run --locked -p groupme-service --bin oauth-check
 
 The check opens the default browser, receives the callback on IPv4 or IPv6 loopback and verifies the token with `GET /v3/users/me`. It never prints account details or tokens. The Windows listener uses Schannel and the current user's certificate store. No private key export is needed.
 
+Returning users can receive an authorization code with matching state. The app sends a PKCE S256 challenge and exchanges the code and verifier at GroupMe's HTTPS token endpoint. Both the initial direct-token path and the returning-user code path have been observed in Windows testing. Provider enforcement of PKCE has not been established.
+
 [GroupMe's documented flow](https://dev.groupme.com/tutorials/oauth) passes a bearer token in the HTTPS redirect query. Keep the address bar private. The listener checks a one-time browser cookie, validates state when returned, suppresses caching and replaces the browser history entry. API requests use the token header. This is a development callback, pending a production auth and [API terms](https://dev.groupme.com/terms) review. No login or message cache is written by the app. Local sign-out drops the session without revoking the authorization at GroupMe.
 
 ## Service boundary

@@ -1,4 +1,4 @@
-use super::{Session, parse_callback};
+use super::{Grant, challenge, parse_callback};
 use schannel::{
     cert_store::CertStore,
     schannel_cred::{Direction, Protocol, SchannelCred},
@@ -25,26 +25,31 @@ struct Login {
     state: String,
     destination: String,
     started: bool,
+    verifier: String,
 }
 
 impl Login {
     fn new(id: &str) -> Result<Self, String> {
         let state = nonce()?;
+        let verifier = nonce()?;
         let mut destination = url::Url::parse("https://oauth.groupme.com/oauth/authorize").unwrap();
         destination
             .query_pairs_mut()
             .append_pair("client_id", id)
-            .append_pair("state", &state);
+            .append_pair("state", &state)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("code_challenge", &challenge(&verifier));
         Ok(Self {
             start: format!("/start/{}", nonce()?),
             cookie: nonce()?,
             state,
             destination: destination.into(),
             started: false,
+            verifier,
         })
     }
 
-    fn handle(&mut self, stream: &mut (impl Read + Write)) -> Option<Result<String, String>> {
+    fn handle(&mut self, stream: &mut (impl Read + Write)) -> Option<Result<Grant, String>> {
         let mut buf = [0; 16384];
         let mut len = 0;
         while !buf[..len].windows(4).any(|s| s == b"\r\n\r\n") {
@@ -87,6 +92,7 @@ impl Login {
             && path.starts_with("/oauth/callback?")
             && header("Cookie").is_some_and(|c| c.split(';').any(|s| s.trim() == cookie))
         {
+            self.started = false;
             result = Some(parse_callback(path, &self.state));
             (
                 "200 OK",
@@ -156,7 +162,7 @@ fn tls(
         .ok()
 }
 
-pub(super) fn login() -> Result<Session, String> {
+pub(super) fn login() -> Result<(String, String, Grant), String> {
     let id = std::env::var("GROUPME_CLIENT_ID")
         .or_else(|_| {
             let exe = std::env::current_exe()?;
@@ -185,7 +191,7 @@ pub(super) fn login() -> Result<Session, String> {
                         let started = login.started;
                         if let Some(result) = login.handle(&mut stream) {
                             eprintln!("Received browser callback.");
-                            return Session::new(&result?);
+                            return Ok((id.trim().to_owned(), login.verifier, result?));
                         }
                         if !started && login.started {
                             eprintln!("Redirected browser to GroupMe.");
@@ -216,13 +222,10 @@ mod tests {
         };
         assert!(login.handle(&mut request(HOST, "wrong")).is_none());
         assert!(login.handle(&mut request("other", &login.cookie)).is_none());
-        assert_eq!(
-            login
-                .handle(&mut request(HOST, &login.cookie))
-                .unwrap()
-                .unwrap(),
-            "example"
+        assert!(
+            matches!(login.handle(&mut request(HOST,&login.cookie)),Some(Ok(Grant::Token(s))) if s=="example")
         );
+        assert!(login.handle(&mut request(HOST, &login.cookie)).is_none());
     }
 
     #[test]

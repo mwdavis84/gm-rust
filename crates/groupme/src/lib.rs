@@ -6,9 +6,7 @@ use chat_service::{ChatService, Conversation, Kind, Message, Result, Service, Us
 use std::sync::Arc;
 
 pub async fn connect() -> Result<Service> {
-    let session = tokio::task::spawn_blocking(oauth::login)
-        .await
-        .map_err(|_| "Login failed")??;
+    let session = oauth::login().await?;
     Ok(Arc::new(session))
 }
 
