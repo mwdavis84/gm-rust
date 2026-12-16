@@ -17,7 +17,7 @@ groupme = ["dep:groupme-service"]
 chat-service = { path = "crates/chat" }
 local-service = { path = "crates/local" }
 groupme-service = { path = "crates/groupme", optional = true }
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "lazy", "crisp", "tokio", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 rfd = "0.17"

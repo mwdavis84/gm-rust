@@ -2,6 +2,35 @@ use super::*;
 use iced::futures::StreamExt;
 use std::sync::Arc;
 
+#[test]
+fn sidebar_bounds_work_independently_of_conversation_count() {
+    let mut sidebar = Sidebar {
+        offset: 0.,
+        height: 8. * ROW_HEIGHT,
+    };
+    assert_eq!(sidebar.range(0), 0..0);
+    assert_eq!(sidebar.range(8), 0..8);
+    assert_eq!(sidebar.range(10_000), 0..13);
+    let _ = sidebar.reveal(9999);
+    assert_eq!(sidebar.range(10_000), 9987..10_000);
+    let _ = sidebar.reveal(0);
+    assert_eq!(sidebar.offset, 0.);
+}
+
+#[tokio::test]
+async fn filtering_keeps_message_cache_and_resets_the_scroll_position() {
+    let mut app = local().await;
+    let before = app.chats[0].revision;
+    let _ = app.update(Msg::SidebarScrolled(200., 300.));
+    let _ = app.update(Msg::Search("MaYa".into()));
+    assert_eq!(app.filtered(), vec![4]);
+    assert_eq!(app.sidebar.offset, 0.);
+    assert_eq!(app.chats[0].revision, before);
+    let task = app.update(Msg::Like(0, 0));
+    run(&mut app, task).await;
+    assert!(app.chats[0].revision > before);
+}
+
 async fn run(app: &mut App, task: Task<Msg>) {
     let mut tasks = vec![task];
     while let Some(task) = tasks.pop() {

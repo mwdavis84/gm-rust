@@ -5,7 +5,7 @@ use chrono::{DateTime, Local};
 use iced::{
     Event, Subscription, Task,
     keyboard::{self, Key, key::Named},
-    widget::operation,
+    widget::{operation, scrollable::AbsoluteOffset},
     window::{self, Id},
 };
 use std::{collections::HashMap, path::PathBuf, pin::Pin};
@@ -69,6 +69,8 @@ impl Entry {
 pub struct Chat {
     pub id: String,
     pub name: String,
+    search_key: String,
+    pub revision: u64,
     pub subtitle: String,
     pub group: bool,
     pub avatar: Option<&'static [u8]>,
@@ -90,6 +92,7 @@ impl Chat {
         };
         Self {
             id: c.id,
+            search_key: c.name.to_lowercase(),
             name: c.name,
             group: c.kind != Kind::Direct,
             avatar: c.avatar,
@@ -107,11 +110,14 @@ impl Chat {
 
 #[derive(Clone)]
 pub enum Msg {
+    SidebarScrolled(f32, f32),
+    BenchmarkFrame,
+    FocusComposer,
     Idle,
     Closed(Id),
     Select(usize),
     Search(String),
-    Find,
+    Find(Id),
     Next(bool),
     First,
     Escape(Id),
@@ -136,6 +142,8 @@ pub enum Msg {
 }
 
 pub struct App {
+    pub sidebar: Sidebar,
+    benchmark: Option<crate::benchmark::Benchmark>,
     pub main: Id,
     pub windows: HashMap<Id, usize>,
     pub current: usize,
@@ -149,6 +157,42 @@ pub struct App {
     pub status: String,
     pub epoch: u64,
     pub previous: Option<(Account, Vec<Chat>)>,
+}
+
+// Keep the full scrollbar extent while laying out only visible conversations
+// plus a few extra rows on each side for wheel and touchpad scrolling.
+pub const ROW_HEIGHT: f32 = 69.0;
+
+pub struct Sidebar {
+    offset: f32,
+    height: f32,
+}
+
+impl Sidebar {
+    pub fn range(&self, count: usize) -> std::ops::Range<usize> {
+        let first = (self.offset / ROW_HEIGHT).floor() as usize;
+        let last = ((self.offset + self.height) / ROW_HEIGHT).ceil() as usize;
+        first.saturating_sub(5).min(count)..(last + 5).min(count)
+    }
+
+    fn jump(&mut self, y: f32) -> Task<Msg> {
+        if self.offset == y {
+            return Task::none();
+        }
+        self.offset = y;
+        operation::scroll_to("chats", AbsoluteOffset { x: 0., y })
+    }
+
+    fn reveal(&mut self, position: usize) -> Task<Msg> {
+        let y = position as f32 * ROW_HEIGHT;
+        if y < self.offset {
+            self.jump(y)
+        } else if y + ROW_HEIGHT > self.offset + self.height {
+            self.jump((y + ROW_HEIGHT - self.height).max(0.))
+        } else {
+            Task::none()
+        }
+    }
 }
 
 fn settings(main: bool) -> window::Settings {
@@ -207,12 +251,17 @@ fn attach(epoch: u64, i: usize, path: PathBuf) -> Task<Msg> {
 impl App {
     pub fn boot(
         active: Account,
-        list: Vec<Conversation>,
+        mut list: Vec<Conversation>,
         connect: Option<Connect>,
     ) -> (Self, Task<Msg>) {
         let (main, open) = window::open(settings(true));
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
         let mut app = Self {
+            sidebar: Sidebar {
+                offset: 0.,
+                height: 760.,
+            },
+            benchmark: crate::benchmark::Benchmark::configure(&mut list),
             main,
             windows: HashMap::new(),
             current: 0,
@@ -264,18 +313,24 @@ impl App {
         self.chats
             .iter()
             .enumerate()
-            .filter_map(|(i, c)| c.name.to_lowercase().contains(&term).then_some(i))
+            .filter_map(|(i, c)| (term.is_empty() || c.search_key.contains(&term)).then_some(i))
             .collect()
     }
 
     pub fn subscription(&self) -> Subscription<Msg> {
+        if self.benchmark.is_some() {
+            return Subscription::batch([
+                window::close_events().map(Msg::Closed),
+                window::frames().map(|_| Msg::BenchmarkFrame),
+            ]);
+        }
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             iced::event::listen_with(|event, _, id| match event {
                 Event::Window(window::Event::FileDropped(path)) => Some(Msg::Drop(id, path)),
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
                     match key.as_ref() {
-                        Key::Character("k") if modifiers.command() => Some(Msg::Find),
+                        Key::Character("k") if modifiers.command() => Some(Msg::Find(id)),
                         Key::Character("o") if modifiers.command() => Some(Msg::Pop),
                         Key::Named(Named::Tab) if modifiers.command() => {
                             Some(Msg::Next(modifiers.shift()))
@@ -340,6 +395,14 @@ impl App {
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
+            Msg::SidebarScrolled(offset, height) => self.sidebar = Sidebar { offset, height },
+            Msg::BenchmarkFrame => {
+                return match self.benchmark.as_mut().and_then(|b| b.next(self.main)) {
+                    Some(action) => self.update(action),
+                    None => iced::exit(),
+                };
+            }
+            Msg::FocusComposer => return operation::focus("compose"),
             Msg::Idle => {}
             Msg::Closed(id) => {
                 if id == self.main {
@@ -350,23 +413,37 @@ impl App {
             Msg::Escape(id) if id != self.main => return window::close(id),
             Msg::Escape(_) => {
                 self.search.clear();
-                return operation::focus("compose");
+                return Task::batch([
+                    self.sidebar.reveal(self.current),
+                    operation::focus("compose"),
+                ]);
             }
             Msg::Select(i) => {
                 self.current = i;
                 self.chats[i].unread = 0;
-                if !self.chats[i].loaded {
-                    return self.refresh(i);
-                }
+                let load = if !self.chats[i].loaded {
+                    self.refresh(i)
+                } else {
+                    Task::none()
+                };
                 return Task::batch([
+                    load,
                     operation::focus("compose"),
                     operation::snap_to_end("thread"),
                 ]);
             }
-            Msg::Search(s) => self.search = s,
-            Msg::Find => {
+            Msg::Search(s) => {
+                self.search = s;
+                return self.sidebar.jump(0.);
+            }
+            Msg::Find(source) => {
+                let focus = if source == self.main {
+                    Task::none()
+                } else {
+                    window::gain_focus(self.main)
+                };
                 return Task::batch([
-                    window::gain_focus(self.main),
+                    focus,
                     operation::focus("search"),
                     operation::select_all("search"),
                 ]);
@@ -374,7 +451,7 @@ impl App {
             Msg::First => {
                 if let Some(&i) = self.filtered().first() {
                     self.search.clear();
-                    return self.update(Msg::Select(i));
+                    return Task::batch([self.sidebar.reveal(i), self.update(Msg::Select(i))]);
                 }
             }
             Msg::Next(backward) => {
@@ -391,7 +468,10 @@ impl App {
                             }
                         })
                         .unwrap_or(0);
-                    return self.update(Msg::Select(list[index]));
+                    return Task::batch([
+                        self.sidebar.reveal(index),
+                        self.update(Msg::Select(list[index])),
+                    ]);
                 }
             }
             Msg::ToggleTheme => self.dark = !self.dark,
@@ -413,6 +493,7 @@ impl App {
                 c.writing = false;
                 match result {
                     Ok(message) => {
+                        c.revision += 1;
                         let entry = Entry::from_message(message, &self.active.me.id);
                         if let Some(old) = c.entries.iter_mut().find(|m| m.id == entry.id) {
                             *old = entry;
@@ -508,7 +589,11 @@ impl App {
                         self.current = 0;
                         self.search.clear();
                         self.status.clear();
-                        return Task::batch([self.close_popouts(), self.refresh(0)]);
+                        return Task::batch([
+                            self.sidebar.jump(0.),
+                            self.close_popouts(),
+                            self.refresh(0),
+                        ]);
                     }
                     Ok(_) => self.status = "No active conversations found.".into(),
                     Err(e) => self.status = e,
@@ -520,6 +605,7 @@ impl App {
                 c.loading = false;
                 match result {
                     Ok(rows) => {
+                        c.revision += 1;
                         c.loaded = true;
                         c.entries = rows
                             .into_iter()
@@ -543,7 +629,11 @@ impl App {
                         c.writing = false;
                         c.loaded = false;
                     }
-                    return Task::batch([self.close_popouts(), self.refresh(0)]);
+                    return Task::batch([
+                        self.sidebar.jump(0.),
+                        self.close_popouts(),
+                        self.refresh(0),
+                    ]);
                 }
             }
             Msg::Capture if self.previous.is_none() && self.pending.is_none() => {

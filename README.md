@@ -2,6 +2,14 @@
 
 An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by GroupMe for Windows 10. Windows is the first test platform.
 
+## Responsiveness
+
+Keep local interaction within one display refresh whenever possible. Chat selection, search, typing and shortcuts should respond immediately, including when a service is slow. Run network calls and image decoding off the UI thread. Cache unchanged rows and message views, invalidate them on data changes, and limit list layout to the viewport plus a small overscan region. The desktop uses GPU rendering with a software fallback.
+
+Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds the release binary, runs the standard fixture and a 500-preview sidebar, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
+
+The benchmark drives chat switches, alternating search and composer focus, and incremental queries through the normal update loop. It discards 24 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --release -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
+
 ## Run locally
 
 Use stable Rust with the 2024 edition. On Windows the MSVC toolchain needs the C++ build tools and Windows SDK.

@@ -3,7 +3,8 @@ use chat_service::Media;
 use iced::{
     Border, Center, Color, Element, Fill, Font, Left, Right, Theme, font,
     widget::{
-        button, column, container, image, row, scrollable, space, svg, text, text_input, tooltip,
+        button, column, container, image, lazy, row, scrollable, space, svg, text, text_input,
+        tooltip,
     },
     window::Id,
 };
@@ -193,6 +194,89 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 }
 
 impl App {
+    fn chat_row(i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
+        let latest = c.entries.last();
+        let preview = latest
+            .map(|m| {
+                let prefix = if m.mine {
+                    "You: ".to_owned()
+                } else if c.group {
+                    format!("{}: ", m.name.split_whitespace().next().unwrap_or_default())
+                } else {
+                    String::new()
+                };
+                clip(
+                    &format!(
+                        "{}{}",
+                        prefix,
+                        if m.body.is_empty() { "Photo" } else { &m.body }
+                    ),
+                    26,
+                )
+            })
+            .unwrap_or_else(|| "Open conversation".into());
+        let stamp = latest.map_or("", |m| {
+            if m.day == "Today" {
+                m.time.as_str()
+            } else {
+                m.day.as_str()
+            }
+        });
+        let mut bottom = row![
+            text(preview)
+                .size(13)
+                .color(if c.unread > 0 { p.ink } else { p.muted })
+                .width(Fill)
+        ]
+        .align_y(Center);
+        if c.unread > 0 {
+            bottom = bottom.push(
+                container(text(c.unread).size(12).font(font(true)).color(Color::WHITE))
+                    .center(19)
+                    .style(panel(rgb(0x007db8), 10.)),
+            );
+        }
+        let labels = column![
+            row![
+                text(clip(&c.name, if stamp.is_empty() { 22 } else { 17 }))
+                    .font(font(true))
+                    .size(15)
+                    .color(p.ink)
+                    .width(Fill),
+                text(stamp.to_owned())
+                    .size(12)
+                    .color(if c.unread > 0 { p.blue } else { p.muted })
+            ]
+            .align_y(Center),
+            bottom
+        ]
+        .spacing(4);
+        let content = row![
+            container(space()).width(3).height(32).style(panel(
+                if selected { p.blue } else { Color::TRANSPARENT },
+                2.
+            )),
+            avatar(&c.name, 44., c.avatar),
+            labels
+        ]
+        .spacing(11)
+        .align_y(Center);
+        button(
+            container(content)
+                .padding(iced::Padding::default().right(12))
+                .center_y(ROW_HEIGHT - 3.),
+        )
+        .padding(0)
+        .width(Fill)
+        .on_press(Msg::Select(i))
+        .style(flat(
+            if selected { p.active } else { p.side },
+            if selected { p.active } else { p.field },
+            8.,
+        ))
+        .into()
+    }
+
     fn rail(&self, p: Colors) -> View<'_> {
         let header = row![
             text("Chats").size(27).font(font(true)).color(p.ink),
@@ -234,97 +318,25 @@ impl App {
             .spacing(13),
         )
         .padding([16, 18]);
-        let mut list = column![].spacing(3);
+        let mut list = column![];
         let filtered = self.filtered();
         if filtered.is_empty() {
             list =
                 list.push(container(text("No matching chats").size(14).color(p.muted)).padding(16));
         }
-        for i in filtered {
+        let visible = self.sidebar.range(filtered.len());
+        list = list.push(space().height(visible.start as f32 * ROW_HEIGHT));
+        for &i in &filtered[visible.clone()] {
             let c = &self.chats[i];
             let selected = self.current == i;
-            let latest = c.entries.last();
-            let preview = latest
-                .map(|m| {
-                    let prefix = if m.mine {
-                        "You: ".to_owned()
-                    } else if c.group {
-                        format!("{}: ", m.name.split_whitespace().next().unwrap_or_default())
-                    } else {
-                        String::new()
-                    };
-                    clip(
-                        &format!(
-                            "{}{}",
-                            prefix,
-                            if m.body.is_empty() { "Photo" } else { &m.body }
-                        ),
-                        26,
-                    )
-                })
-                .unwrap_or_else(|| "Open conversation".into());
-            let stamp = latest.map_or("", |m| {
-                if m.day == "Today" {
-                    m.time.as_str()
-                } else {
-                    m.day.as_str()
-                }
-            });
-            let mut bottom = row![
-                text(preview)
-                    .size(13)
-                    .color(if c.unread > 0 { p.ink } else { p.muted })
-                    .width(Fill)
-            ]
-            .align_y(Center);
-            if c.unread > 0 {
-                bottom = bottom.push(
-                    container(text(c.unread).size(12).font(font(true)).color(Color::WHITE))
-                        .center(19)
-                        .style(panel(rgb(0x007db8), 10.)),
-                );
-            }
-            let labels = column![
-                row![
-                    text(clip(&c.name, if stamp.is_empty() { 22 } else { 17 }))
-                        .font(font(true))
-                        .size(15)
-                        .color(p.ink)
-                        .width(Fill),
-                    text(stamp)
-                        .size(12)
-                        .color(if c.unread > 0 { p.blue } else { p.muted })
-                ]
-                .align_y(Center),
-                bottom
-            ]
-            .spacing(4);
-            let content = row![
-                container(space()).width(3).height(32).style(panel(
-                    if selected { p.blue } else { Color::TRANSPARENT },
-                    2.
-                )),
-                avatar(&c.name, 44., c.avatar),
-                labels
-            ]
-            .spacing(11)
-            .align_y(Center);
+            let key = (self.epoch, i, self.dark, c.revision, c.unread, selected);
             list = list.push(
-                button(
-                    container(content)
-                        .padding(iced::Padding::default().right(12))
-                        .center_y(66),
-                )
-                .padding(0)
-                .width(Fill)
-                .on_press(Msg::Select(i))
-                .style(flat(
-                    if selected { p.active } else { p.side },
-                    if selected { p.active } else { p.field },
-                    8.,
-                )),
+                container(lazy(key, move |_| Self::chat_row(i, c, selected, p)))
+                    .height(ROW_HEIGHT)
+                    .width(Fill),
             );
         }
+        list = list.push(space().height((filtered.len() - visible.end) as f32 * ROW_HEIGHT));
         let mut footer = column![].spacing(5);
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
@@ -362,7 +374,10 @@ impl App {
         }
         container(column![
             top,
-            scrollable(container(list).padding([0, 9])).height(Fill),
+            scrollable(container(list).padding([0, 9]).width(Fill))
+                .height(Fill)
+                .id("chats")
+                .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height)),
             line(p),
             container(footer).padding([12, 20])
         ])
@@ -372,14 +387,14 @@ impl App {
         .into()
     }
 
-    fn entry<'a>(&self, i: usize, j: usize, e: &'a Entry, p: Colors) -> View<'a> {
+    fn entry(&self, i: usize, j: usize, e: &Entry, p: Colors) -> View<'static> {
         let mine = e.mine;
         let heading = row![
-            text(&e.name)
+            text(e.name.clone())
                 .size(13)
                 .font(font(true))
                 .color(if mine { p.blue } else { p.muted }),
-            text(&e.time).size(12).color(p.muted)
+            text(e.time.clone()).size(12).color(p.muted)
         ]
         .spacing(9)
         .align_y(Center);
@@ -388,7 +403,7 @@ impl App {
             .align_x(if mine { Right } else { Left });
         let mut bubble = column![].spacing(9);
         if !e.body.is_empty() {
-            bubble = bubble.push(text(&e.body).size(15).color(p.ink));
+            bubble = bubble.push(text(e.body.clone()).size(15).color(p.ink));
         }
         if let Some(m) = &e.media {
             bubble = bubble.push(picture(m, 286.));
@@ -422,6 +437,24 @@ impl App {
         }
     }
 
+    fn history_rows(&self, c: &Chat, i: usize, p: Colors) -> View<'static> {
+        let mut rows = column![].spacing(16);
+        for (j, e) in c.entries.iter().enumerate() {
+            if j == 0 || c.entries[j - 1].day != e.day {
+                rows = rows
+                    .push(container(text(e.day.clone()).size(12).color(p.muted)).center_x(Fill));
+            }
+            rows = rows.push(self.entry(i, j, e, p));
+        }
+        if c.loading {
+            rows = rows.push(text("Loading messages…").size(14).color(p.muted));
+        } else if c.entries.is_empty() && c.notice.is_empty() {
+            rows = rows.push(text("No messages").size(14).color(p.muted));
+        }
+
+        rows.into()
+    }
+
     fn conversation(&self, id: Id, p: Colors) -> View<'_> {
         let i = self.index(id);
         let c = &self.chats[i];
@@ -442,18 +475,17 @@ impl App {
         if id == self.main {
             header = header.push(tool(POP, "Open in new window  ·  Ctrl O", Msg::Pop, p));
         }
-        let mut rows = column![].spacing(16);
-        for (j, e) in c.entries.iter().enumerate() {
-            if j == 0 || c.entries[j - 1].day != e.day {
-                rows = rows.push(container(text(&e.day).size(12).color(p.muted)).center_x(Fill));
-            }
-            rows = rows.push(self.entry(i, j, e, p));
-        }
-        if c.loading {
-            rows = rows.push(text("Loading messages…").size(14).color(p.muted));
-        } else if c.entries.is_empty() && c.notice.is_empty() {
-            rows = rows.push(text("No messages").size(14).color(p.muted));
-        }
+        // A keystroke in another widget must not rebuild message widgets or
+        // allocate fresh GPU texture handles for unchanged attachments.
+        let key = (
+            self.epoch,
+            i,
+            self.dark,
+            c.revision,
+            c.loading,
+            c.notice.is_empty(),
+        );
+        let rows = lazy(key, move |_| self.history_rows(c, i, p));
         let mut history = scrollable(container(rows).width(Fill).padding([16, 24]))
             .height(Fill)
             .anchor_bottom();

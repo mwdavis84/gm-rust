@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod benchmark;
 mod ui;
 
 use app::*;
@@ -22,7 +23,8 @@ fn main() -> iced::Result {
             (account, list)
         });
     #[cfg(feature = "groupme")]
-    let connect: Option<Connect> = if std::env::args().any(|s| s == "--local") {
+    let connect: Option<Connect> = if std::env::args().any(|s| s == "--local" || s == "--bench-ui")
+    {
         None
     } else {
         Some(|| Box::pin(groupme_service::connect()))
