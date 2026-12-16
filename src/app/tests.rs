@@ -80,6 +80,7 @@ impl chat_service::ChatService for AnotherService {
     async fn history(&self, id: &str) -> Result<Vec<Message>, String> {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
+            links: vec![],
             id: "a".into(),
             author: self.profile().await?,
             body: "Sent by Test user".into(),
@@ -99,8 +100,7 @@ async fn swap_services_and_drop_late_responses() {
     app.connect = Some(|| Box::pin(async { Ok(Arc::new(AnotherService) as Service) }));
     let login = app.update(Msg::Login);
     run(&mut app, login).await;
-    let switch = app.update(Msg::LoadGroups);
-    run(&mut app, switch).await;
+
     assert_eq!(app.active.me.id, "abc");
     assert_eq!(app.chats[0].entries[0].body, "Sent by Test user");
     assert!(app.chats[0].entries[0].mine);
@@ -276,4 +276,152 @@ async fn selecting_a_real_member_tracks_edits_and_protects_against_stale_mention
     assert_eq!(&c.draft[c.mentions[0].range.clone()], "@Maya Chen");
     let _ = app.update(Msg::Draft(0, ":gm_0_0:Hi @Max Chen ".into()));
     assert!(app.chats[0].mentions.is_empty());
+}
+fn event(app: &App, i: usize, id: &str) -> Msg {
+    let message = Message {
+        id: id.into(),
+        author: User {
+            id: "other".into(),
+            name: "Kai".into(),
+            photo: None,
+        },
+        timestamp: Local::now().timestamp(),
+        body: "A live message".into(),
+        mentions: vec![],
+        links: vec![],
+        reactions: vec![],
+        media: None,
+        extra_images: vec![],
+    };
+    Msg::Live(
+        app.epoch,
+        chat_service::Live::Message(app.chats[i].id.clone(), Box::new(message)),
+    )
+}
+
+#[tokio::test]
+async fn live_event_echo_and_unread_state_follow_the_viewport() {
+    let mut app = local().await;
+    let id = app.main;
+    let n = app.chats[0].entries.len();
+    let _ = app.update(Msg::Scrolled(id, 0, true, false));
+    let m = event(&app, 0, "first");
+    let _ = app.update(m.clone());
+    let _ = app.update(m);
+    assert_eq!(app.chats[0].entries.len(), n + 1);
+    assert_eq!(app.chats[0].unread, 1);
+    assert!(app.fx.away.contains(&id));
+    assert_eq!(app.chats[0].tail, 1);
+    let t = app.update(Msg::Scrolled(id, 0, false, false));
+    run(&mut app, t).await;
+    assert_eq!(app.chats[0].last_read.as_deref(), Some("first"));
+    assert_eq!(app.chats[0].unread, 0);
+    let _ = app.update(Msg::Focused(id, false));
+    let _ = app.update(event(&app, 0, "second"));
+    assert_eq!(app.chats[0].unread, 1);
+    let _ = app.update(Msg::Focused(id, true));
+    assert_eq!(app.chats[0].unread, 0);
+    let before = app.chats[3].unread;
+    let _ = app.update(event(&app, 3, "other"));
+    assert_eq!(app.chats[3].unread, before + 1);
+    assert_eq!(app.filtered()[0], 3);
+    assert_eq!(app.chats[3].entries.back().unwrap().name, "Kai");
+    assert_eq!(app.current, 0);
+}
+
+#[tokio::test]
+async fn late_history_cannot_discard_push_or_restore_old_account() {
+    let mut app = local().await;
+    let refresh = app.update(Msg::Refresh(0));
+    let _ = app.update(event(&app, 0, "live"));
+    run(&mut app, refresh).await;
+    let c = &app.chats[0];
+    assert_eq!(c.entries.back().unwrap().id, "live");
+    assert_eq!(c.entries.iter().filter(|e| e.id == "live").count(), 1);
+    let stale = event(&app, 0, "old");
+    app.epoch += 1;
+    let _ = app.update(stale);
+    assert_eq!(app.chats[0].entries.back().unwrap().id, "live");
+}
+
+#[tokio::test]
+async fn repeated_powerups_insert_at_caret_without_closing_search() {
+    let mut app = local().await;
+    let id = app.main;
+    let _ = app.update(Msg::Draft(0, "ab".into()));
+    app.chats[0].caret.set(Some((1, 1)));
+    let open = app.update(Msg::Picker(id, None));
+    run(&mut app, open).await;
+    let _ = app.update(Msg::EmojiSearch("ridge".into()));
+    for i in 0..2 {
+        let _ = app.update(Msg::Insert(0, Icon::Power(0, i)));
+    }
+    assert_eq!(app.chats[0].draft, "a:gm_0_0::gm_0_1:b");
+    assert_eq!(app.fx.picker_search, "ridge");
+    assert!(app.picker.is_some());
+    let _ = app.update(Msg::Dismiss);
+    assert!(app.picker.is_none());
+}
+
+#[tokio::test]
+async fn gallery_jump_only_for_loaded_messages() {
+    let mut app = local().await;
+    let id = app.main;
+    let open = app.update(Msg::View(viewer::Action::Gallery(id)));
+    run(&mut app, open).await;
+    let item = &app.chats[0].gallery.items[0];
+    let entry = Entry::from_message(
+        (**item.message.as_ref().unwrap()).clone(),
+        &app.active.me.id,
+    );
+    let mid = entry.id.clone();
+    let _ = app.update(Msg::View(viewer::Action::Post(
+        id,
+        item.image.clone(),
+        Box::new(entry),
+    )));
+    let _ = app.update(Msg::View(viewer::Action::Toggle(id)));
+    assert!(!app.layers.images[&id].caption);
+    let _ = app.update(Msg::View(viewer::Action::Jump(id, "missing".into())));
+    assert!(app.layers.open(id));
+    let _ = app.update(Msg::View(viewer::Action::Jump(id, mid.clone())));
+    assert!(!app.layers.open(id));
+    assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
+}
+
+#[tokio::test]
+async fn manual_refresh_keeps_drafts_and_selection() {
+    let mut app = local().await;
+    let _ = app.update(Msg::Draft(0, "in progress".into()));
+    let _ = app.update(Msg::Pull(true));
+    let task = app.update(Msg::Sync);
+    assert!(app.fx.refreshing && !app.fx.pulling);
+    run(&mut app, task).await;
+    assert!(!app.fx.refreshing);
+    assert_eq!(app.chats[app.current].draft, "in progress");
+}
+#[tokio::test]
+async fn live_photo_updates_open_gallery_without_reloading_older_pages() {
+    let mut app = local().await;
+    let task = app.update(Msg::View(viewer::Action::Gallery(app.main)));
+    run(&mut app, task).await;
+    let before = app.chats[0].gallery.items.len();
+    let mut incoming = event(&app, 0, "new-photo");
+    if let Msg::Live(_, chat_service::Live::Message(_, m)) = &mut incoming {
+        m.media = Some(Media::Illustration(app.chats[0].avatar.unwrap()));
+    }
+    let _ = app.update(incoming.clone());
+    let _ = app.update(incoming);
+    let g = &app.chats[0].gallery;
+    assert_eq!(g.items.len(), before + 1);
+    assert_eq!(g.items[0].message.as_ref().unwrap().id, "new-photo");
+}
+#[tokio::test]
+async fn local_links_resolve_once_without_network() {
+    let mut app = local().await;
+    let key = "https://example.com/";
+    let task = app.update(Msg::Preview(key.into()));
+    run(&mut app, task).await;
+    assert!(app.fx.previews[key].as_ref().unwrap().image.is_some());
+    assert!(iced_runtime::task::into_stream(app.update(Msg::Preview(key.into()))).is_none());
 }

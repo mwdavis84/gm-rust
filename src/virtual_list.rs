@@ -19,6 +19,7 @@ pub type Measure = Cell<[Option<(u32, bool, f32)>; 2]>;
 type Measurement<'a> = Box<dyn Fn(usize) -> (&'a Measure, bool) + 'a>;
 pub struct List<'a> {
     pub len: usize,
+    pub seek: Option<(usize, std::rc::Rc<Cell<f32>>)>,
     pub fixed: Option<f32>,
     pub measure: Option<Measurement<'a>>,
     pub revision: u64,
@@ -127,6 +128,11 @@ impl Widget<Msg, Theme, Renderer> for List<'_> {
                 });
                 state.ends.push(total);
             }
+        }
+        if let Some((j, distance)) = &self.seek
+            && *j < self.len
+        {
+            distance.set(state.offset(self.len) - state.offset(*j));
         }
         layout::Node::new(Size::new(w, state.ends.last().copied().unwrap_or_default()))
     }

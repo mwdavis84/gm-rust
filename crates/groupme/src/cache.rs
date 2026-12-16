@@ -50,6 +50,9 @@ fn prune(root: &Path) {
     for (modified, path, bytes) in files {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
         // Keep messages and previews only for the most recent 24h.
+        if ext == "read" {
+            continue;
+        }
         let ttl = if ext == "page" { DAY } else { 3 * DAY };
         if modified.elapsed().unwrap_or_default() >= Duration::from_secs(ttl)
             || ext == "tmp"
@@ -92,7 +95,9 @@ impl Cache {
     }
     fn path(&self, key: &str) -> PathBuf {
         let p = self.root.join(hash(key));
-        if key.starts_with("history/") || key == "groups" {
+        if key == "read-markers" {
+            p.with_extension("read")
+        } else if key.starts_with("history/") || key == "groups" {
             p.with_extension("page")
         } else {
             p
@@ -100,7 +105,9 @@ impl Cache {
     }
     pub async fn get(&self, key: &str, age: u64) -> Option<Vec<u8>> {
         let path = self.path(key);
-        let age = age.min(if path.extension().is_some() {
+        let age = age.min(if key == "read-markers" {
+            u64::MAX
+        } else if path.extension().is_some() {
             DAY
         } else {
             DAY * 3

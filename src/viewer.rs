@@ -29,6 +29,29 @@ impl Gallery {
             ..Self::default()
         };
     }
+    pub fn incoming(&mut self, message: &chat_service::Message) {
+        if self.items.is_empty() && !self.loading && !self.done {
+            return;
+        }
+        let message = Arc::new(message.clone());
+        let mut items = Vec::new();
+        for (j, image) in message
+            .media
+            .iter()
+            .chain(&message.extra_images)
+            .enumerate()
+        {
+            let id = format!("{}/{j}", message.id);
+            if self.seen.insert(id.clone()) {
+                items.push(GalleryItem {
+                    id,
+                    image: image.clone(),
+                    message: Some(message.clone()),
+                });
+            }
+        }
+        self.items.splice(..0, items);
+    }
     fn accept(&mut self, page: GalleryPage) {
         for item in page.items {
             if self.seen.insert(item.id.clone()) {
@@ -60,6 +83,8 @@ impl Layers {
     }
 }
 pub struct Viewer {
+    pub message: Option<Box<crate::app::Entry>>,
+    pub caption: bool,
     pub image: Media,
     pub scale: f32,
     pub status: String,
@@ -73,6 +98,9 @@ pub enum Action {
     More(u64, usize),
     Page(u64, usize, u64, Result<GalleryPage, String>),
     Show(Id, Media),
+    Post(Id, Media, Box<crate::app::Entry>),
+    Toggle(Id),
+    Jump(Id, String),
     Close(Id),
     Zoom(Id, f32),
     Save(Id),
@@ -131,11 +159,30 @@ impl App {
                     Err(err) => gallery.error = Some(err),
                 }
             }
+            Action::Post(id, image, message) => {
+                let task = self.media_action(Action::Show(id, image));
+                self.layers.images.get_mut(&id).unwrap().message = Some(message);
+                return task;
+            }
+            Action::Toggle(id) => {
+                if let Some(v) = self.layers.images.get_mut(&id) {
+                    v.caption = !v.caption;
+                }
+            }
+            Action::Jump(id, mid) => {
+                let i = self.index(id);
+                if self.chats[i].loaded && self.chats[i].entries.iter().any(|e| e.id == mid) {
+                    self.layers.remove(id);
+                    self.fx.jump(id, Some(mid));
+                }
+            }
             Action::Show(id, image) => {
                 self.layers.serial += 1;
                 self.layers.images.insert(
                     id,
                     Viewer {
+                        message: None,
+                        caption: true,
                         image,
                         scale: 1.,
                         status: String::new(),
@@ -148,6 +195,7 @@ impl App {
                 if self.layers.images.remove(&id).is_none() {
                     self.layers.galleries.remove(&id);
                 }
+                return self.read(self.index(id));
             }
             Action::Zoom(id, factor) => {
                 if let Some(view) = self.layers.images.get_mut(&id) {
@@ -294,6 +342,7 @@ pub struct Canvas {
 struct Gesture {
     serial: u64,
     offset: Vector,
+    tap: Option<Point>,
     drag: Option<Point>,
     fingers: HashMap<iced::touch::Finger, Point>,
 }
@@ -373,20 +422,37 @@ impl Widget<Msg, Theme, Renderer> for Canvas {
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                g.drag = cursor.position_over(b)
+                g.drag = cursor.position_over(b);
+                g.tap = g.drag;
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => g.drag = None,
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if let Some(start) = g.tap.take()
+                    && cursor
+                        .position_over(b)
+                        .is_some_and(|pt| pt.distance(start) < 5.)
+                {
+                    shell.publish(Msg::View(Action::Toggle(self.id)));
+                }
+                g.drag = None;
+            }
             Event::Mouse(mouse::Event::CursorMoved { position })
                 if g.drag.is_some() && g.fingers.is_empty() =>
             {
+                if g.tap.is_some_and(|pt| pt.distance(*position) > 5.) {
+                    g.tap = None;
+                }
                 let old = g.drag.replace(*position).unwrap();
                 g.offset += *position - old;
                 shell.request_redraw();
             }
             Event::Touch(Touch::FingerPressed { id, position }) if b.contains(*position) => {
+                g.tap = g.fingers.is_empty().then_some(*position);
                 g.fingers.insert(*id, *position);
             }
             Event::Touch(Touch::FingerMoved { id, position }) if g.fingers.contains_key(id) => {
+                if g.tap.is_some_and(|pt| pt.distance(*position) > 5.) {
+                    g.tap = None;
+                }
                 let old = g.distance();
                 let prev = g.fingers.insert(*id, *position).unwrap();
                 if let (Some(before), Some(now)) = (old, g.distance()) {
@@ -400,6 +466,11 @@ impl Widget<Msg, Theme, Renderer> for Canvas {
                 shell.capture_event();
             }
             Event::Touch(Touch::FingerLifted { id, .. } | Touch::FingerLost { id, .. }) => {
+                if g.tap.take().is_some()
+                    && matches!(event, Event::Touch(Touch::FingerLifted { .. }))
+                {
+                    shell.publish(Msg::View(Action::Toggle(self.id)))
+                }
                 g.fingers.remove(id);
             }
             _ => {}

@@ -1,3 +1,5 @@
+mod previews;
+mod push;
 use crate::cache::{Cache, DAY};
 use chat_service::{
     Bytes, Draft, GALLERY_PAGE, GalleryItem, GalleryPage, Icon, MAX_IMAGES, Media, Mention,
@@ -27,12 +29,14 @@ pub struct Group {
     pub name: String,
     pub image_url: Option<String>,
     pub members_count: Option<usize>,
+    pub last_read_message_id: Option<String>,
     pub unread_count: Option<u32>,
     pub like_icon: Option<WireIcon>,
     pub messages: Option<Summary>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Summary {
+    pub count: Option<u64>,
     pub last_message_id: Option<String>,
     pub last_message_created_at: Option<i64>,
     pub preview: Option<Preview>,
@@ -101,15 +105,23 @@ pub struct Attachment {
     pub kind: String,
     url: Option<String>,
     preview_url: Option<String>,
+    #[serde(default, deserialize_with = "string_value")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "string_value")]
+    description: Option<String>,
     placeholder: Option<String>,
     loci: Option<Vec<[usize; 2]>>,
     user_ids: Option<Vec<String>>,
     charmap: Option<Vec<[u32; 2]>>,
 }
+fn string_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().map(str::to_owned))
+}
 impl Post {
     pub fn message(self, me: &str, default: &Icon) -> Message {
         let mut body = self.text.unwrap_or_default();
         let mut images = vec![];
+        let mut links = vec![];
         let mut mentions = vec![];
         for item in self.attachments.iter().filter(|a| a.kind == "mentions") {
             if let (Some(users), Some(loci)) = (&item.user_ids, &item.loci) {
@@ -158,6 +170,17 @@ impl Post {
                         start = at + token.len();
                     }
                 }
+                "inline_downloader" | "link_preview" | "url" | "link" => {
+                    if let Some(url) = item.url {
+                        links.push(chat_service::LinkPreview {
+                            external_thumbnail: None,
+                            url,
+                            title: item.title.unwrap_or_default(),
+                            description: item.description.unwrap_or_default(),
+                            image: item.preview_url.map(Media::Remote),
+                        })
+                    }
+                }
                 "mentions" | "reply" => {}
                 _ => body.push_str(&format!(" [{}]", item.kind)),
             }
@@ -172,11 +195,13 @@ impl Post {
                 if let Some(r) = reactions.iter_mut().find(|r| r.icon == icon) {
                     r.count += 1;
                     r.mine |= id == me;
+                    r.users.push(id);
                 } else {
                     reactions.push(Reaction {
                         icon: icon.clone(),
                         count: 1,
                         mine: id == me,
+                        users: vec![id],
                     });
                 }
             }
@@ -187,6 +212,7 @@ impl Post {
         add(default.clone(), self.favorited_by);
         let mut images = images.into_iter();
         Message {
+            links,
             id: self.id,
             author: User {
                 id: self.user_id.or(self.sender_id).unwrap_or_default(),
@@ -207,6 +233,9 @@ struct History {
     messages: Vec<Post>,
 }
 
+fn newer(a: &str, b: &str) -> bool {
+    matches!((a.parse::<u128>(),b.parse::<u128>()),(Ok(x),Ok(y)) if x>y)
+}
 fn numeric(id: &str) -> Result<(), String> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return Err("Invalid GroupMe identifier".into());
@@ -304,6 +333,8 @@ fn outgoing(draft: &Draft) -> Result<Value, String> {
 struct Account {
     profile: OnceLock<Profile>,
     cache: OnceLock<Cache>,
+    counts: std::sync::RwLock<std::collections::HashMap<String, (String, u64)>>,
+    reads: tokio::sync::Mutex<std::collections::HashMap<String, (String, Option<u64>)>>,
     defaults: std::sync::RwLock<std::collections::HashMap<String, Icon>>,
 }
 // The token stays in memory. Never derive Debug for credential-bearing objects.
@@ -363,7 +394,9 @@ impl Session {
         let mut all = Vec::new();
         for page in 1..=100 {
             let batch: Vec<Group> = self
-                .get::<Vec<Group>>(&format!("groups?omit=memberships&page={page}&per_page=50"))
+                .get::<Vec<Group>>(&format!(
+                    "groups?omit=memberships&page={page}&per_page=50&include=unread_count"
+                ))
                 .await?
                 .unwrap_or_default();
             let count = all.len();
@@ -388,15 +421,49 @@ impl Session {
             && let Some(cache) = Cache::open(&me.id).await
         {
             cache.save("profile", &me).await;
+            *self.account.reads.lock().await = cache
+                .json("read-markers", u64::MAX)
+                .await
+                .unwrap_or_default();
             let _ = self.account.cache.set(cache);
         }
         let _ = self.account.profile.set(me.clone());
         Ok(me)
     }
 
-    pub async fn groups(&self) -> Result<Vec<Group>, String> {
+    fn advance_count(&self, id: &str, message: &str) {
+        let mut counts = self.account.counts.write().unwrap();
+        if let Some((head, n)) = counts.get_mut(id)
+            && newer(message, head)
+        {
+            *head = message.to_owned();
+            *n = n.saturating_add(1);
+        }
+    }
+    pub async fn remember(&self, id: &str, last: &str) {
+        let mut reads = self.account.reads.lock().await;
+        let count = self
+            .account
+            .counts
+            .read()
+            .unwrap()
+            .get(id)
+            .filter(|(head, _)| head == last)
+            .map(|(_, n)| *n);
+        if let Some((old, old_count)) = reads.get(id)
+            && (old == last && (old_count.is_some() || count.is_none()) || newer(old, last))
+        {
+            return;
+        }
+        reads.insert(id.to_owned(), (last.to_owned(), count));
+        if let Some(cache) = self.account.cache.get() {
+            cache.save("read-markers", &*reads).await
+        }
+    }
+    pub async fn groups(&self, force: bool) -> Result<Vec<Group>, String> {
         let cache = self.account.cache.get();
-        let groups = if let Some(cache) = cache
+        let mut groups = if !force
+            && let Some(cache) = cache
             && let Some(groups) = cache.json::<Vec<Group>>("groups", 120).await
         {
             groups
@@ -407,6 +474,30 @@ impl Session {
             }
             groups
         };
+        let reads = self.account.reads.lock().await;
+        let mut counts = self.account.counts.write().unwrap();
+        for g in &mut groups {
+            if let Some(summary) = &g.messages
+                && let Some(head) = &summary.last_message_id
+            {
+                if let Some(count) = summary.count {
+                    counts.insert(g.id.clone(), (head.clone(), count));
+                }
+                if let Some((last, baseline)) = reads.get(&g.id) {
+                    if head == last || newer(last, head) {
+                        g.unread_count = Some(0);
+                    } else if g
+                        .last_read_message_id
+                        .as_ref()
+                        .is_none_or(|remote| newer(last, remote))
+                        && let (Some(n), Some(b)) = (summary.count, baseline)
+                    {
+                        let delta = n.saturating_sub(*b).min(u32::MAX as u64) as u32;
+                        g.unread_count = Some(delta.min(g.unread_count.unwrap_or(delta)));
+                    }
+                }
+            }
+        }
         let mut defs = self.account.defaults.write().unwrap();
         for g in &groups {
             defs.insert(
@@ -567,19 +658,13 @@ impl Session {
             .and_then(|p| p.gallery_ts.clone())
             .filter(|s| Some(s.as_str()) != before);
         let mut items = Vec::new();
-        for m in page.messages {
-            for (j, a) in m.attachments.into_iter().enumerate() {
-                let image = match (a.kind.as_str(), a.url) {
-                    ("image", Some(u)) => Media::Remote(original(u)),
-                    ("video", Some(url)) => Media::Video {
-                        url,
-                        preview: a.preview_url,
-                    },
-                    _ => continue,
-                };
+        for m in self.convert(id, page.messages) {
+            let m = Arc::new(m);
+            for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
                 items.push(GalleryItem {
                     id: format!("{}/{j}", m.id),
-                    image,
+                    image: image.clone(),
+                    message: Some(m.clone()),
                 });
             }
         }
@@ -661,6 +746,7 @@ impl Session {
             .json::<Response<Sent>>()
             .await
             .map_err(|_| "Sent. Refresh to see your message.")?;
+        self.advance_count(id, &sent.response.message.id);
         Ok(self.convert(id, vec![sent.response.message]).remove(0))
     }
     pub async fn catalog(&self) -> Result<Vec<Pack>, String> {
@@ -699,6 +785,10 @@ impl Session {
                     .map(|v| v.as_str().unwrap_or("Emoji").to_owned())
                     .collect();
                 (!labels.is_empty()).then_some(Pack {
+                    cover: meta["icon"]
+                        .as_array()
+                        .and_then(|a| a.iter().find_map(|v| v["image_url"].as_str()))
+                        .map(str::to_owned),
                     id: meta["pack_id"].as_u64()? as u32,
                     name: p["name"].as_str()?.to_owned(),
                     labels,

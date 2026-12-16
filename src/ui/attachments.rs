@@ -4,7 +4,7 @@ use crate::{
     viewer::{Canvas, Viewer},
 };
 use iced::widget::column;
-use iced::widget::{responsive, rich_text, span};
+use iced::widget::responsive;
 pub(super) const GALLERY: &str = "M2 7v13q0 2 2 2h14M6 3h16v15H6ZM6 14l5-5 4 4 2-2 5 5M17 7h.01";
 const PLAY: &str = "M7 4v16l13-8Z";
 const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
@@ -12,47 +12,6 @@ const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";
 
 impl App {
-    pub(super) fn mention_text(
-        &self,
-        e: &Entry,
-        s: &str,
-        offset: usize,
-        color: Color,
-        p: Colors,
-    ) -> View<'static> {
-        let mut spans = vec![];
-        let mut pos = 0;
-        let mut mentions: Vec<_> = e
-            .mentions
-            .iter()
-            .filter(|m| m.range.start >= offset && m.range.end <= offset + s.len())
-            .collect();
-        if mentions.is_empty() {
-            return text(s.to_owned())
-                .size(15)
-                .color(color)
-                .wrapping(text::Wrapping::WordOrGlyph)
-                .shaping(text::Shaping::Advanced)
-                .into();
-        }
-        mentions.sort_by_key(|m| m.range.start);
-        for m in mentions {
-            let range = m.range.start - offset..m.range.end - offset;
-            if pos > range.start {
-                continue;
-            }
-            if let Some(name) = s.get(range.clone()) {
-                spans.push(span::<(), Font>(s[pos..range.start].to_owned()).color(color));
-                spans.push(span(name.to_owned()).font(font(true)).color(p.blue));
-                pos = range.end;
-            }
-        }
-        spans.push(span(s[pos..].to_owned()).color(color));
-        rich_text(spans)
-            .size(15)
-            .wrapping(text::Wrapping::WordOrGlyph)
-            .into()
-    }
     fn editor(&self, id: Id, i: usize, c: &Chat, p: Colors) -> View<'static> {
         let display = Display::new(&c.draft);
         let images = display
@@ -79,6 +38,8 @@ impl App {
             .on_input(move |s| Msg::Draft(i, s))
             .on_submit(submit);
         Element::new(Inline {
+            ink: p.ink,
+            suggesting: c.query.is_some(),
             chat: i,
             can_paste: self.active.caps.images,
             blocked: self.layers.open(id)
@@ -198,7 +159,7 @@ impl App {
         ]
         .into()
     }
-    fn thumb(&self, m: &Media, w: f32) -> View<'static> {
+    pub(super) fn thumb(&self, m: &Media, w: f32) -> View<'static> {
         match m {
             Media::Remote(u) => self.pool.view(
                 self.active.service.image_key(u, Some(200)),
@@ -241,13 +202,20 @@ impl App {
         ];
         clickable(tile.into(), Msg::View(Action::Play(i, url.clone())))
     }
-    pub(super) fn message_media(&self, id: Id, i: usize, m: &Media, p: Colors) -> View<'static> {
+    pub(super) fn message_media(
+        &self,
+        id: Id,
+        i: usize,
+        m: &Media,
+        e: &Entry,
+        p: Colors,
+    ) -> View<'static> {
         if matches!(m, Media::Video { .. }) {
             self.video_tile(i, m, p, 302., 170.)
         } else {
             clickable(
                 self.picture(m, 302.),
-                Msg::View(Action::Show(id, m.clone())),
+                Msg::View(Action::Post(id, m.clone(), Box::new(e.clone()))),
             )
         }
     }
@@ -258,6 +226,7 @@ impl App {
         let pitch = ((width - 10.) / cols as f32).floor();
         let d = (pitch - 6.).max(16.);
         Element::new(List {
+            seek: None,
             len: g.items.len().div_ceil(cols),
             fixed: Some(pitch),
             revision: 0,
@@ -275,7 +244,18 @@ impl App {
                                 .center(d)
                                 .style(panel(p.field, 6.))
                                 .into(),
-                            Msg::View(Action::Show(id, m.clone())),
+                            Msg::View(if let Some(message) = &item.message {
+                                Action::Post(
+                                    id,
+                                    m.clone(),
+                                    Box::new(Entry::from_message(
+                                        (**message).clone(),
+                                        &self.active.me.id,
+                                    )),
+                                )
+                            } else {
+                                Action::Show(id, m.clone())
+                            }),
                         )
                     };
                     tiles = tiles.push(tile);
@@ -362,8 +342,13 @@ impl App {
     }
     pub(super) fn lightbox(&self, id: Id, v: &Viewer, p: Colors) -> View<'static> {
         let content = match &v.image {
-            Media::Remote(url) => self.pool.view(url.clone(), None, 1., 1., false),
-            Media::Encoded(k, b) => self.pool.view(k.clone(), Some(b.clone()), 1., 1., false),
+            Media::Remote(url) => self
+                .pool
+                .view(self.pool.viewer_key(url), None, 1., 1., false),
+            Media::Encoded(k, b) => {
+                self.pool
+                    .view(self.pool.viewer_key(k), Some(b.clone()), 1., 1., false)
+            }
             Media::Illustration(data) => svg(svg::Handle::from_memory(*data))
                 .width(Fill)
                 .height(Fill)
@@ -396,12 +381,61 @@ impl App {
         let bar = container(controls)
             .padding([9, 15])
             .style(panel(p.side, 0.));
-        let mut view = column![bar, canvas];
+        let mut image = stack![canvas];
+        if v.caption
+            && let Some(e) = &v.message
+        {
+            let chat = &self.chats[self.index(id)];
+            let mut top = row![
+                text(e.name.clone())
+                    .font(font(true))
+                    .size(17)
+                    .color(Color::WHITE),
+                text(format!("{}  ·  {}", e.day, e.time))
+                    .size(13)
+                    .color(rgb(0xd0d7df)),
+                space().width(Fill)
+            ]
+            .align_y(Center)
+            .spacing(12);
+            if chat.loaded && chat.entries.iter().any(|m| m.id == e.id) {
+                top = top.push(action(
+                    "Jump to message",
+                    Msg::View(Action::Jump(id, e.id.clone())),
+                    Colors::new(true),
+                ));
+            }
+            let mut details = column![top].spacing(5);
+            if !e.body.is_empty() {
+                let mut dark = Colors::new(true);
+                dark.ink = Color::WHITE;
+                dark.mine = Color::WHITE;
+                details = details.push(
+                    scrollable(self.rich_body(e, dark))
+                        .style(rail_style)
+                        .height(iced::Length::Shrink),
+                );
+            }
+            let fade = iced::gradient::Linear::new(std::f32::consts::PI)
+                .add_stop(0., Color::TRANSPARENT)
+                .add_stop(0.5, Color::from_rgba(0., 0., 0., 0.6))
+                .add_stop(1., Color::from_rgba(0., 0., 0., 0.92));
+            let strip = container(details)
+                .width(Fill)
+                .max_height(190)
+                .padding(iced::Padding::new(22.).top(42.))
+                .style(move |_| container::Style {
+                    background: Some(iced::Background::Gradient(fade.into())),
+                    ..Default::default()
+                });
+            image = image.push(container(strip).align_bottom(Fill).width(Fill));
+        }
+        let mut view = column![bar, image];
         let key = match &v.image {
             Media::Remote(key) | Media::Encoded(key, _) => Some(key),
             _ => None,
         };
-        if let Some(message) = key.and_then(|k| self.pool.status(k)) {
+        if let Some(message) = key.and_then(|k| self.pool.status(&self.pool.viewer_key(k))) {
             view = view.push(container(text(message).color(Color::WHITE).size(14)).padding(10));
         }
         if !v.status.is_empty() {

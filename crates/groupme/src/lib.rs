@@ -29,39 +29,22 @@ impl ChatService for api::Session {
         })
     }
     async fn conversations(&self) -> Result<Vec<Conversation>> {
-        Ok(self
-            .groups()
-            .await?
-            .into_iter()
-            .map(|g| Conversation {
-                id: g.id,
-                name: g.name,
-                kind: Kind::Group {
-                    members: g.members_count,
-                },
-                avatar: None,
-                photo: g.image_url.map(api::original),
-                default_reaction: g.like_icon.map(|i| i.icon()).unwrap_or_default(),
-                unread: g.unread_count.unwrap_or_default(),
-                latest: g.messages.and_then(|s| {
-                    let preview = s.preview?;
-                    Some(Message {
-                        id: s.last_message_id?,
-                        timestamp: s.last_message_created_at?,
-                        author: User {
-                            id: String::new(),
-                            name: preview.nickname.unwrap_or_default(),
-                            photo: None,
-                        },
-                        body: preview.text?,
-                        media: None,
-                        extra_images: vec![],
-                        reactions: vec![],
-                        mentions: vec![],
-                    })
-                }),
-            })
-            .collect())
+        self.list(false).await
+    }
+    async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
+        self.list(true).await
+    }
+    async fn mark_read(&self, id: &str, last: &str) {
+        self.remember(id, last).await
+    }
+    async fn listen(&self, tx: tokio::sync::mpsc::Sender<Live>) {
+        self.push_loop(tx).await
+    }
+    async fn external_thumbnail(&self, url: &str) -> Option<Media> {
+        self.thumbnail(url).await
+    }
+    async fn preview(&self, url: &str) -> Option<LinkPreview> {
+        self.fetch_preview(url).await
     }
     async fn history(&self, id: &str) -> Result<Vec<Message>> {
         self.fetch_history(id, None).await
@@ -100,5 +83,43 @@ impl ChatService for api::Session {
     }
     async fn image(&self, key: &str) -> Result<Bytes> {
         self.download(key, false).await
+    }
+}
+impl api::Session {
+    async fn list(&self, force: bool) -> Result<Vec<Conversation>> {
+        Ok(self
+            .groups(force)
+            .await?
+            .into_iter()
+            .map(|g| Conversation {
+                id: g.id,
+                name: g.name,
+                kind: Kind::Group {
+                    members: g.members_count,
+                },
+                avatar: None,
+                photo: g.image_url.map(api::original),
+                default_reaction: g.like_icon.map(|i| i.icon()).unwrap_or_default(),
+                unread: g.unread_count.unwrap_or_default(),
+                latest: g.messages.and_then(|s| {
+                    let preview = s.preview?;
+                    Some(Message {
+                        links: vec![],
+                        id: s.last_message_id?,
+                        timestamp: s.last_message_created_at?,
+                        author: User {
+                            id: String::new(),
+                            name: preview.nickname.unwrap_or_default(),
+                            photo: None,
+                        },
+                        body: preview.text.unwrap_or_else(|| "Attachment".into()),
+                        media: None,
+                        extra_images: vec![],
+                        reactions: vec![],
+                        mentions: vec![],
+                    })
+                }),
+            })
+            .collect())
     }
 }

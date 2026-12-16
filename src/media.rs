@@ -20,6 +20,7 @@ use std::{
 const MIB: usize = 1024 * 1024;
 const MAX_MEMORY: usize = 192 * MIB;
 pub struct Frames {
+    reduced_still: bool,
     frames: Vec<(u64, image::Handle)>,
     bytes: usize,
 }
@@ -30,7 +31,14 @@ impl Frames {
         (index, self.frames[index].0 - t)
     }
 }
-fn decode(data: Bytes) -> Option<Arc<Frames>> {
+pub fn original_key(key: &str) -> String {
+    if key.to_ascii_lowercase().contains(".gif") {
+        key.to_string()
+    } else {
+        format!("original:{key}")
+    }
+}
+fn decode(data: Bytes, original: bool) -> Option<Arc<Frames>> {
     let mut limits = ::image::Limits::default();
     limits.max_alloc = Some(128 * 1024 * 1024);
     limits.max_image_width = Some(10000);
@@ -38,6 +46,7 @@ fn decode(data: Bytes) -> Option<Arc<Frames>> {
     let mut input = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .ok()?;
+    let mut reduced_still = false;
     let mut frames = vec![];
     let mut bytes = 0;
     if input.format() == Some(ImageFormat::Gif) {
@@ -91,7 +100,8 @@ fn decode(data: Bytes) -> Option<Arc<Frames>> {
     } else {
         input.limits(limits);
         let img = input.decode().ok()?;
-        let pixels = if img.width().max(img.height()) > 1200 {
+        let pixels = if !original && img.width().max(img.height()) > 1200 {
+            reduced_still = true;
             img.thumbnail(1200, 1200)
         } else {
             img
@@ -106,7 +116,11 @@ fn decode(data: Bytes) -> Option<Arc<Frames>> {
     if frames.is_empty() {
         return None;
     }
-    Some(Arc::new(Frames { frames, bytes }))
+    Some(Arc::new(Frames {
+        frames,
+        bytes,
+        reduced_still,
+    }))
 }
 
 struct Slot {
@@ -120,8 +134,20 @@ struct Slot {
 #[derive(Default, Clone)]
 pub struct Pool(Rc<RefCell<HashMap<String, Slot>>>);
 impl Pool {
+    // If the exact URL is already in the pool, reuse its frame clock and
+    // GPU handles. Only a downscaled still needs another decode.
+    pub fn viewer_key(&self, key: &str) -> String {
+        if self.0.borrow().get(key).is_some_and(|slot| {
+            slot.pending || slot.frames.as_ref().is_some_and(|f| !f.reduced_still)
+        }) {
+            key.to_owned()
+        } else {
+            original_key(key)
+        }
+    }
     pub fn load(epoch: u64, service: Service, key: String, data: Option<Bytes>) -> Task<Msg> {
-        let url = key.clone();
+        let original = key.starts_with("original:");
+        let url = key.strip_prefix("original:").unwrap_or(&key).to_owned();
         Task::perform(
             async move {
                 let bytes = match data {
@@ -130,7 +156,7 @@ impl Pool {
                 };
                 static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
                 let _permit = DECODERS.acquire().await.ok()?;
-                tokio::task::spawn_blocking(move || decode(bytes))
+                tokio::task::spawn_blocking(move || decode(bytes, original))
                     .await
                     .ok()?
             },
@@ -173,6 +199,16 @@ impl Pool {
             _ => Some("Loading original…"),
         }
     }
+    pub fn faded(&self, key: String, size: f32, alpha: f32) -> Element<'static, Msg> {
+        Element::new(Surface {
+            pool: self.clone(),
+            key,
+            encoded: None,
+            size: Size::new(size, size),
+            round: false,
+            alpha,
+        })
+    }
     pub fn view(
         &self,
         key: String,
@@ -182,6 +218,7 @@ impl Pool {
         round: bool,
     ) -> Element<'static, Msg> {
         Element::new(Surface {
+            alpha: 1.,
             pool: self.clone(),
             key,
             encoded,
@@ -191,6 +228,7 @@ impl Pool {
     }
 }
 struct Surface {
+    alpha: f32,
     pool: Pool,
     key: String,
     encoded: Option<Bytes>,
@@ -289,7 +327,7 @@ impl Widget<Msg, Theme, Renderer> for Surface {
                 },
                 Default::default(),
                 Default::default(),
-                1.,
+                self.alpha,
                 1.,
             );
         }
@@ -299,6 +337,19 @@ impl Widget<Msg, Theme, Renderer> for Surface {
 mod tests {
     use super::*;
     use ::image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+    #[test]
+    fn original_decodes_independently_of_thumbnail_limit() {
+        let mut bytes = Cursor::new(Vec::new());
+        RgbaImage::new(1600, 16)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        let raw = Bytes::from(bytes.into_inner());
+        let small = decode(raw.clone(), false).unwrap();
+        let full = decode(raw, true).unwrap();
+        assert!(small.reduced_still && !full.reduced_still);
+        assert_eq!(full.bytes, 1600 * 16 * 4);
+        assert!(small.bytes < full.bytes);
+    }
     #[test]
     fn duplicated_avatar_views_share_one_job_and_frame_clock() {
         let mut gif = vec![];
@@ -315,12 +366,13 @@ mod tests {
                     .unwrap();
             }
         }
-        let frames = decode(gif.into()).unwrap();
+        let frames = decode(gif.into(), false).unwrap();
         assert_eq!(frames.at(20), (0, 40));
         assert_eq!(frames.at(60), (1, 140));
         assert_eq!(frames.at(223), (0, 37));
         let pool = Pool::default();
         let display = |size| Surface {
+            alpha: 1.,
             key: "a".into(),
             pool: pool.clone(),
             encoded: None,
@@ -334,6 +386,7 @@ mod tests {
         }
         assert_eq!(events.len(), 1);
         pool.finish("a", Some(frames.clone()));
+        assert_eq!(pool.viewer_key("a"), "a");
         let start = pool.0.borrow()["a"].started;
         for _ in 0..50 {
             display(32.).request(

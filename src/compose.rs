@@ -1,11 +1,10 @@
-//! One shaped space per inline PowerUp. Keep the text input responsible
-//! for selection, cursor movement, horizontal scrolling, IME and editing.
+//! The native input handles keyboard and IME events. Flow lays out up to four visible lines.
 use crate::app::Msg;
 use chat_service::{Icon, Media};
 use iced::{
     Element, Event, Length, Point, Rectangle, Renderer, Size, Theme,
     advanced::{
-        Clipboard, Layout, Shell, Text, Widget, layout, mouse, renderer,
+        Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
         text::{self, Paragraph},
         widget::{Operation, Tree},
     },
@@ -55,7 +54,7 @@ impl Display {
     pub fn len(&self) -> usize {
         self.offsets.len() - 1
     }
-    fn byte(&self, i: usize) -> usize {
+    pub fn byte(&self, i: usize) -> usize {
         self.offsets[i.min(self.len())]
     }
     pub fn range(&self, caret: &Caret) -> Range<usize> {
@@ -91,6 +90,8 @@ impl Display {
 }
 
 pub struct Inline {
+    pub ink: iced::Color,
+    pub suggesting: bool,
     pub input: View,
     pub display: Display,
     pub images: Vec<View>,
@@ -108,37 +109,42 @@ fn range(t: &Tree, v: &Value) -> (usize, usize) {
         cursor::State::Selection { start, end } => (start, end),
     }
 }
-impl Inline {
-    fn shift(&self, t: &Tree, l: Layout<'_>) -> f32 {
-        if self.images.is_empty() || !state(t).is_focused() {
-            return 0.;
+const LINE: f32 = 24.;
+const PAD: f32 = 4.;
+#[derive(Default)]
+struct Editor {
+    width: f32,
+    shown: String,
+    flow: crate::flow::Flow,
+    offset: f32,
+    cursor: Option<(usize, u32)>,
+    drag: Option<usize>,
+}
+impl Editor {
+    fn follow(&mut self, pos: usize, h: f32) {
+        let y = self.flow.caret(pos).y;
+        let key = (pos, y.to_bits());
+        if self.cursor != Some(key) {
+            self.cursor = Some(key);
+            self.offset = self.offset.min(y).max(y + LINE - h);
         }
-        let index = range(t, &Value::new(&self.display.shown)).1;
-        let para = t.state.downcast_ref::<Para>();
-        (para
-            .grapheme_position(0, index)
-            .map_or(para.min_width(), |p| p.x)
-            + 5.
-            - l.children()
-                .next()
-                .unwrap()
-                .children()
-                .next()
-                .unwrap()
-                .bounds()
-                .width)
-            .max(0.)
+        self.offset = self
+            .offset
+            .clamp(0., (self.flow.para.min_height() - h).max(0.));
     }
+}
+fn edit(t: &mut Tree) -> &mut text_input::State<Para> {
+    t.children[0].state.downcast_mut()
 }
 impl Widget<Msg, Theme, Renderer> for Inline {
     fn size(&self) -> Size<Length> {
-        self.input.as_widget().size()
+        Size::new(Length::Fill, Length::Shrink)
     }
     fn tag(&self) -> iced::advanced::widget::tree::Tag {
         iced::advanced::widget::tree::Tag::of::<Self>()
     }
     fn state(&self) -> iced::advanced::widget::tree::State {
-        iced::advanced::widget::tree::State::new(Para::default())
+        iced::advanced::widget::tree::State::new(Editor::default())
     }
     fn children(&self) -> Vec<Tree> {
         std::iter::once(&self.input)
@@ -158,48 +164,39 @@ impl Widget<Msg, Theme, Renderer> for Inline {
             .input
             .as_widget_mut()
             .layout(&mut t.children[0], r, limits);
-        let size = node.size();
-        let bounds = node.children()[0].bounds();
+        let width = node.size().width;
         let mut children = vec![node];
-        if !self.images.is_empty() {
-            let para = Para::with_text(Text {
-                content: &self.display.shown,
-                bounds: Size::new(f32::INFINITY, bounds.height),
-                size: SIZE.into(),
-                line_height: Default::default(),
-                font: crate::ui::font(false),
-                align_x: text::Alignment::Default,
-                align_y: iced::alignment::Vertical::Center,
-                shaping: text::Shaping::Advanced,
-                wrapping: Default::default(),
-            });
-            let x = |index| {
-                para.grapheme_position(0, index)
-                    .map_or(para.min_width(), |p| p.x)
-            };
-            for (j, ((i, _), image)) in self.display.icons.iter().zip(&mut self.images).enumerate()
-            {
-                let (left, right) = (x(*i), x(*i + 1));
-                let width = (left - right).abs().max(14.);
-                let d = width.min(SIZE);
-                let node = image.as_widget_mut().layout(
-                    &mut t.children[j + 1],
-                    r,
-                    &layout::Limits::new(Size::ZERO, Size::new(d, d)),
-                );
-                children.push(node.move_to(Point::new(
-                    bounds.x + left.min(right),
-                    bounds.center_y() - d / 2.,
-                )));
-            }
-            *t.state.downcast_mut::<Para>() = para;
+        let pos = range(t, &Value::new(&self.display.shown)).1;
+        let s = t.state.downcast_mut::<Editor>();
+        if s.width != width || s.shown != self.display.shown {
+            s.width = width;
+            s.shown.clone_from(&self.display.shown);
+            s.cursor = None;
+            s.flow = crate::flow::Flow::shape(
+                &self.display.shown,
+                width - 2. * PAD - 5.,
+                SIZE,
+                LINE,
+                &[],
+            );
         }
-        layout::Node::with_children(size, children)
+        let h = s.flow.para.min_height().clamp(LINE, 4. * LINE);
+        s.follow(pos, h);
+        for (j, ((i, _), image)) in self.display.icons.iter().zip(&mut self.images).enumerate() {
+            let at = s.flow.caret(*i);
+            let child = image.as_widget_mut().layout(
+                &mut t.children[j + 1],
+                r,
+                &layout::Limits::new(Size::ZERO, Size::new(SIZE, SIZE)),
+            );
+            children.push(child.move_to(Point::new(at.x + PAD, at.y + PAD + (LINE - SIZE) * 0.5)));
+        }
+        layout::Node::with_children(Size::new(width, h + PAD * 2.), children)
     }
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, r: &Renderer, op: &mut dyn Operation) {
         self.input
             .as_widget_mut()
-            .operate(&mut t.children[0], l.children().next().unwrap(), r, op);
+            .operate(&mut t.children[0], l.children().next().unwrap(), r, op)
     }
     fn update(
         &mut self,
@@ -212,18 +209,92 @@ impl Widget<Msg, Theme, Renderer> for Inline {
         shell: &mut Shell<'_, Msg>,
         vp: &Rectangle,
     ) {
+        use keyboard::{Event::KeyPressed, Key, key::Named};
         if self.blocked && matches!(event, Event::Keyboard(_) | Event::InputMethod(_)) {
             return;
         }
-        if state(t).is_focused()
-            && self.can_paste
-            && let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
-            && modifiers.command()
-            && key.as_ref() == keyboard::Key::Character("v")
-        {
-            shell.capture_event();
-            shell.publish(Msg::Paste(self.chat));
-            return;
+        let b = l.bounds();
+        let h = b.height - 2. * PAD;
+        let value = Value::new(&self.display.shown);
+        let focused = state(t).is_focused();
+        let (anchor, end) = range(t, &value);
+        let s = t.state.downcast_mut::<Editor>();
+        let hit = |pt: Point| {
+            s.flow
+                .hit(Point::new(pt.x - b.x - PAD, pt.y - b.y - PAD + s.offset))
+        };
+        match event {
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if mouse.is_over(b) && s.flow.para.min_height() > h =>
+            {
+                let dy = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y * LINE,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y,
+                };
+                s.offset = (s.offset - dy).clamp(0., s.flow.para.min_height() - h);
+                shell.request_redraw();
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if mouse.is_over(b) && h > LINE =>
+            {
+                let pos = hit(mouse.position().unwrap());
+                s.drag = Some(pos);
+                edit(t).focus();
+                edit(t).move_cursor_to(pos);
+                shell.capture_event();
+                shell.request_redraw();
+                return;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if s.drag.is_some() => {
+                let pos = hit(*position);
+                let from = s.drag.unwrap();
+                edit(t).select_range(from, pos);
+                shell.request_redraw();
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => s.drag = None,
+            Event::Keyboard(KeyPressed { key, modifiers, .. }) if focused => match key.as_ref() {
+                Key::Character("v") if self.can_paste && modifiers.command() => {
+                    shell.capture_event();
+                    shell.publish(Msg::Paste(self.chat));
+                    return;
+                }
+                Key::Named(Named::Enter) if modifiers.shift() => {
+                    let mut shown = self.display.shown.clone();
+                    let at = anchor.min(end);
+                    shown.replace_range(s.flow.byte(at)..s.flow.byte(anchor.max(end)), "\n");
+                    self.caret.set(Some((at + 1, at + 1)));
+                    edit(t).move_cursor_to(at + 1);
+                    shell.capture_event();
+                    shell.publish(Msg::Draft(self.chat, self.display.expand(shown, at + 1)));
+                    return;
+                }
+                Key::Named(k @ (Named::ArrowUp | Named::ArrowDown | Named::Home | Named::End))
+                    if h > LINE && !self.suggesting && !modifiers.command() =>
+                {
+                    let mut p = s.flow.caret(end);
+                    p.y += LINE * 0.5;
+                    match k {
+                        Named::ArrowUp => p.y -= LINE,
+                        Named::ArrowDown => p.y += LINE,
+                        Named::Home => p.x = 0.,
+                        _ => p.x = b.width,
+                    }
+                    let next = s.flow.hit(p);
+                    if modifiers.shift() {
+                        edit(t).select_range(anchor, next)
+                    } else {
+                        edit(t).move_cursor_to(next)
+                    }
+                    shell.capture_event();
+                    shell.request_redraw();
+                    return;
+                }
+                _ => {}
+            },
+            _ => {}
         }
         let mut msgs = vec![];
         let mut child = Shell::new(&mut msgs);
@@ -247,15 +318,17 @@ impl Widget<Msg, Theme, Renderer> for Inline {
             m => m,
         });
         if state(t).is_focused()
+            && !self.blocked
             && matches!(
                 event,
                 Event::Window(iced::window::Event::RedrawRequested(_))
             )
         {
-            let (a, b) = range(t, &Value::new(&self.display.shown));
+            let (a, b) = range(t, &value);
             self.caret.set(Some((a.min(b), a.max(b))));
+            t.state.downcast_mut::<Editor>().follow(b, h);
         }
-        let shift = self.shift(t, l);
+        let offset = t.state.downcast_ref::<Editor>().offset;
         for ((image, tree), layout) in self
             .images
             .iter_mut()
@@ -271,8 +344,8 @@ impl Widget<Msg, Theme, Renderer> for Inline {
                 clip,
                 shell,
                 &Rectangle {
-                    x: l.bounds().x + shift,
-                    ..l.bounds()
+                    y: b.y + offset,
+                    ..b
                 },
             );
         }
@@ -290,16 +363,47 @@ impl Widget<Msg, Theme, Renderer> for Inline {
         use iced::advanced::Renderer as _;
         let mut layouts = l.children();
         let field = layouts.next().unwrap();
-        self.input
-            .as_widget()
-            .draw(&t.children[0], r, theme, style, field, mouse, vp);
-        if self.images.is_empty() {
+        if self.display.shown.is_empty() {
+            self.input
+                .as_widget()
+                .draw(&t.children[0], r, theme, style, field, mouse, vp);
             return;
         }
-        let shift = self.shift(t, l);
-        let bounds = field.children().next().unwrap().bounds();
+        let s = t.state.downcast_ref::<Editor>();
+        let b = l.bounds();
+        let h = b.height - 2. * PAD;
+        let bounds = Rectangle {
+            y: b.y + PAD,
+            height: h,
+            ..b
+        };
+        let origin = Point::new(b.x + PAD, b.y + PAD - s.offset);
+        let (a, z) = range(t, &Value::new(&self.display.shown));
+        let focused = state(t).is_focused() && !self.blocked;
         r.with_layer(bounds, |r| {
-            r.with_translation(iced::Vector::new(-shift, 0.), |r| {
+            s.flow.draw(
+                r,
+                origin,
+                bounds,
+                self.ink,
+                if focused { a.min(z)..a.max(z) } else { 0..0 },
+            );
+            if focused && a == z {
+                let c = s.flow.caret(z);
+                r.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: origin.x + c.x,
+                            y: origin.y + c.y + 2.,
+                            width: 1.5,
+                            height: LINE - 4.,
+                        },
+                        ..Default::default()
+                    },
+                    self.ink,
+                );
+            }
+            r.with_translation(iced::Vector::new(0., -s.offset), |r| {
                 for ((image, tree), layout) in self
                     .images
                     .iter()
@@ -314,29 +418,42 @@ impl Widget<Msg, Theme, Renderer> for Inline {
                         layout,
                         mouse,
                         &Rectangle {
-                            x: bounds.x + shift,
-                            ..bounds
+                            y: b.y + s.offset,
+                            ..b
                         },
                     );
                 }
-            })
-        });
+            });
+            let total = s.flow.para.min_height();
+            if total > h {
+                r.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: b.x + b.width - 4.,
+                            y: bounds.y + h * s.offset / total,
+                            width: 3.,
+                            height: h * h / total,
+                        },
+                        ..Default::default()
+                    },
+                    self.ink.scale_alpha(0.45),
+                );
+            }
+        })
     }
     fn mouse_interaction(
         &self,
-        t: &Tree,
+        _: &Tree,
         l: Layout<'_>,
         c: mouse::Cursor,
-        vp: &Rectangle,
-        r: &Renderer,
+        _: &Rectangle,
+        _: &Renderer,
     ) -> mouse::Interaction {
-        self.input.as_widget().mouse_interaction(
-            &t.children[0],
-            l.children().next().unwrap(),
-            c,
-            vp,
-            r,
-        )
+        if c.is_over(l.bounds()) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::None
+        }
     }
 }
 
@@ -453,5 +570,33 @@ mod tests {
         };
         assert_eq!(data, std::fs::read(file.path()).unwrap());
         assert!(encoded(b"not an image".to_vec()).is_err());
+    }
+}
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn wraps_and_follows_the_caret_in_both_directions() {
+        let body = "Short line :gm_0_0: and some text. ".repeat(10);
+        let d = Display::new(&body);
+        let flow = crate::flow::Flow::shape(&d.shown, 140., SIZE, LINE, &[]);
+        assert!(flow.para.min_height() > 4. * LINE);
+        let mut state = Editor {
+            flow,
+            ..Default::default()
+        };
+        state.follow(d.len(), 4. * LINE);
+        assert!(state.offset > 0.);
+        let y = state.flow.caret(d.len()).y;
+        assert!((0.0..4. * LINE).contains(&(y - state.offset)));
+        state.follow(0, 4. * LINE);
+        assert_eq!(state.offset, 0.);
+    }
+    #[test]
+    fn explicit_breaks_and_multibyte_graphemes_preserve_offsets() {
+        let flow = crate::flow::Flow::shape("😀a\nthird", 400., SIZE, LINE, &[]);
+        assert_eq!(flow.byte(3), 6);
+        assert_eq!(flow.caret(3).y, LINE);
+        assert_eq!(flow.hit(Point::new(0., LINE + 2.)), 3);
     }
 }

@@ -1,3 +1,5 @@
+mod body;
+pub use body::{urls, web_url};
 mod attachments;
 use crate::app::*;
 use crate::viewer::Action;
@@ -276,11 +278,18 @@ impl App {
                 } else {
                     String::new()
                 };
+                let body = if m.body.contains(":gm_") {
+                    crate::compose::Display::new(&m.body)
+                        .shown
+                        .replace('\u{2003}', "◈")
+                } else {
+                    m.body.replace(['\n', '\r'], " ")
+                };
                 clip(
                     &format!(
                         "{}{}",
                         prefix,
-                        if m.body.is_empty() { "Photo" } else { &m.body }
+                        if body.is_empty() { "Photo" } else { &body }
                     ),
                     26,
                 )
@@ -295,6 +304,7 @@ impl App {
         });
         let mut bottom = row![
             text(preview)
+                .font(font(c.unread > 0))
                 .wrapping(text::Wrapping::None)
                 .height(19)
                 .size(13)
@@ -305,7 +315,10 @@ impl App {
         if c.unread > 0 {
             bottom = bottom.push(
                 container(text(c.unread).size(12).font(font(true)).color(Color::WHITE))
-                    .center(19)
+                    .padding([0, 5])
+                    .width((c.unread.to_string().len() as f32 * 7.5 + 11.).max(20.))
+                    .center_y(20)
+                    .align_x(Center)
                     .style(panel(rgb(0x007db8), 10.)),
             );
         }
@@ -314,7 +327,7 @@ impl App {
                 text(clip(&c.name, if stamp.is_empty() { 22 } else { 17 }))
                     .wrapping(text::Wrapping::None)
                     .height(21)
-                    .font(font(true))
+                    .font(font(selected || c.unread > 0))
                     .size(15)
                     .color(p.ink)
                     .width(Fill),
@@ -355,8 +368,18 @@ impl App {
 
     fn rail(&self, p: Colors) -> View<'_> {
         let header = row![
-            text("Chats").size(27).font(font(true)).color(p.ink),
+            text(if self.fx.pulling {
+                "Release to refresh"
+            } else if self.fx.refreshing {
+                "Refreshing…"
+            } else {
+                "Chats"
+            })
+            .size(if self.fx.pulling { 17 } else { 27 })
+            .font(font(true))
+            .color(p.ink),
             space().width(Fill),
+            tool(REFRESH, "Refresh chats", Msg::Sync, p),
             tool(
                 if self.dark { SUN } else { MOON },
                 "Switch theme",
@@ -402,6 +425,7 @@ impl App {
         } else {
             let keys = filtered.clone();
             Element::new(List {
+                seek: None,
                 len: filtered.len(),
                 fixed: Some(ROW_HEIGHT),
                 measure: None,
@@ -428,6 +452,9 @@ impl App {
             })
         };
         let mut footer = column![].spacing(5);
+        if self.fx.reconnecting {
+            footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
+        }
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
         }
@@ -440,11 +467,7 @@ impl App {
                     .size(14),
             );
             if !self.busy {
-                let mut actions = row![];
-                if self.pending.is_some() {
-                    actions = actions.push(action("Load groups", Msg::LoadGroups, p));
-                }
-                footer = footer.push(actions.push(action("Sign out", Msg::Logout, p)));
+                footer = footer.push(action("Sign out", Msg::Logout, p));
             }
         } else if !self.busy {
             let mut actions = row![
@@ -464,12 +487,16 @@ impl App {
         }
         container(column![
             top,
-            scrollable(container(list).padding([0, 9]).width(Fill))
-                .height(Fill)
-                .direction(rail_direction())
-                .style(rail_style)
-                .id("chats")
-                .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height)),
+            Element::new(crate::motion::Pull {
+                at_top: self.sidebar.offset <= 1.,
+                child: scrollable(container(list).padding([0, 9]).width(Fill))
+                    .height(Fill)
+                    .direction(rail_direction())
+                    .style(rail_style)
+                    .id("chats")
+                    .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height))
+                    .into()
+            }),
             line(p),
             container(footer).padding([12, 20])
         ])
@@ -480,17 +507,21 @@ impl App {
     }
 
     fn glyph(&self, which: &Icon, size: f32, p: Colors) -> View<'static> {
+        self.fading_glyph(which, size, p, 1.)
+    }
+    fn fading_glyph(&self, which: &Icon, size: f32, p: Colors, alpha: f32) -> View<'static> {
         match which {
             Icon::Power(pack, n) => match self.active.service.power_image(*pack, *n) {
-                Some(Media::Remote(key)) => self.pool.view(key, None, size, size, false),
+                Some(Media::Remote(key)) => self.pool.faded(key, size, alpha),
                 Some(Media::Illustration(bytes)) => svg(svg::Handle::from_memory(bytes))
+                    .opacity(alpha)
                     .width(size)
                     .height(size)
                     .into(),
                 _ => text("◇").size(size).color(p.blue).into(),
             },
             Icon::Unicode(s) if s == "❤️" || s == "❤" => {
-                icon(HEART, rgb(0xeb5871), size * 0.85, true)
+                icon(HEART, rgb(0xeb5871).scale_alpha(alpha), size * 0.85, true)
             }
             Icon::Unicode(s) => container(
                 text(s.clone())
@@ -501,38 +532,11 @@ impl App {
                     })
                     .shaping(text::Shaping::Advanced)
                     .size(size * 0.8)
-                    .color(p.ink),
+                    .color(p.ink.scale_alpha(alpha)),
             )
             .center(size)
             .into(),
         }
-    }
-    fn rich_body(&self, e: &Entry, p: Colors) -> View<'static> {
-        let color = if e.mine { p.mine } else { p.ink };
-        let part = |s: &str, offset: usize| self.mention_text(e, s, offset, color, p);
-        if !e.body.contains(":gm_") {
-            return part(&e.body, 0);
-        }
-        let mut out = row![].align_y(Center);
-        let mut tail = e.body.as_str();
-        while let Some((prefix, rest)) = tail.split_once(":gm_") {
-            if !prefix.is_empty() {
-                out = out.push(part(prefix, e.body.len() - tail.len()));
-            }
-            if let Some((code, left)) = rest.split_once(':')
-                && let Some(i) = Icon::parse_token(&format!(":gm_{code}:"))
-            {
-                out = out.push(self.glyph(&i, 27., p));
-                tail = left;
-            } else {
-                out = out.push(part(":gm_", e.body.len() - rest.len() - 4));
-                tail = rest;
-            }
-        }
-        if !tail.is_empty() {
-            out = out.push(part(tail, e.body.len() - tail.len()));
-        }
-        out.wrap().into()
     }
     fn entry(&self, id: Id, i: usize, j: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
@@ -565,30 +569,128 @@ impl App {
             content = content.push(self.rich_body(e, p));
         }
         for m in e.media.iter().chain(&e.extra_images) {
-            content = content.push(self.message_media(id, i, m, p));
+            content = content.push(self.message_media(id, i, m, e, p));
+        }
+        for url in e
+            .urls
+            .iter()
+            .filter(|u| !e.links.iter().any(|l| l.url == **u))
+            .chain(e.links.iter().map(|l| &l.url))
+        {
+            let info = e
+                .links
+                .iter()
+                .find(|l| l.url == *url)
+                .or_else(|| self.fx.previews.get(url).and_then(Option::as_ref));
+            let Some(target) = web_url(url) else { continue };
+            let domain = url::Url::parse(&target)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default();
+            let title = info
+                .map(|l| l.title.as_str())
+                .filter(|x| !x.is_empty())
+                .unwrap_or(url);
+            let mut labels = column![
+                text(clip(&domain, 44)).size(12).color(p.blue).height(16),
+                text(clip(title, 66))
+                    .size(14)
+                    .color(p.ink)
+                    .font(font(true))
+                    .height(19)
+                    .wrapping(text::Wrapping::None)
+            ]
+            .width(Fill)
+            .spacing(3);
+            if let Some(link) = info
+                && !link.description.is_empty()
+            {
+                labels = labels.push(
+                    text(clip(&link.description, 128))
+                        .color(p.muted)
+                        .size(13)
+                        .height(34),
+                )
+            }
+            let mut inner = row![
+                container(space())
+                    .width(3)
+                    .height(74)
+                    .style(panel(p.blue, 2.))
+            ]
+            .align_y(Center)
+            .spacing(10);
+            if let Some(m) = info.and_then(|l| l.image.as_ref()) {
+                inner = inner.push(self.thumb(m, 72.));
+            }
+            if let Some(external) = info.and_then(|l| l.external_thumbnail.as_ref()) {
+                let host = url::Url::parse(external)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_owned))
+                    .unwrap_or_default();
+                inner = inner.push(
+                    button(
+                        column![
+                            icon(PHOTO, p.blue, 22., false),
+                            text("Load image").size(11).color(p.blue),
+                            text(clip(&host, 13)).size(10).color(p.muted)
+                        ]
+                        .align_x(Center)
+                        .spacing(3),
+                    )
+                    .padding(5)
+                    .style(flat(p.base, p.rule, 6.))
+                    .on_press(Msg::LoadThumbnail(url.clone())),
+                );
+            }
+            let card = button(
+                container(inner.push(container(labels).width(Fill).clip(true)))
+                    .max_width(420)
+                    .height(76)
+                    .clip(true),
+            )
+            .padding(8)
+            .style(flat(p.field, p.active, 9.))
+            .on_press(Msg::Url(target));
+            let key = url.clone();
+            content = if info.is_some() {
+                content.push(card)
+            } else {
+                content.push(iced::widget::sensor(card).on_show(move |_| Msg::Preview(key.clone())))
+            };
         }
         if !e.reactions.is_empty() {
             let mut reactions = row![].spacing(5).align_y(Center);
             for r in &e.reactions {
                 reactions = reactions.push(
-                    button(
-                        row![
-                            self.glyph(&r.icon, 18., p),
-                            text(r.count)
-                                .size(12)
-                                .color(if r.mine { p.blue } else { p.ink })
-                        ]
-                        .align_y(Center)
-                        .spacing(5),
+                    mouse_area(
+                        button(
+                            row![
+                                self.glyph(&r.icon, 18., p),
+                                text(r.count)
+                                    .size(12)
+                                    .color(if r.mine { p.blue } else { p.ink })
+                            ]
+                            .align_y(Center)
+                            .spacing(5),
+                        )
+                        .padding([3, 8])
+                        .style(flat(if r.mine { p.active } else { p.field }, p.rule, 10.))
+                        .on_press_maybe(
+                            self.active
+                                .caps
+                                .like
+                                .then(|| Msg::React(i, e.id.clone(), r.icon.clone())),
+                        ),
                     )
-                    .padding([3, 8])
-                    .style(flat(if r.mine { p.active } else { p.field }, p.rule, 10.))
-                    .on_press_maybe(
-                        self.active
-                            .caps
-                            .like
-                            .then(|| Msg::React(i, e.id.clone(), r.icon.clone())),
-                    ),
+                    .on_enter(Msg::Hover(id, i, e.id.clone(), r.icon.clone(), true))
+                    .on_exit(Msg::Hover(
+                        id,
+                        i,
+                        e.id.clone(),
+                        r.icon.clone(),
+                        false,
+                    )),
                 );
             }
             content = content.push(reactions.wrap());
@@ -657,11 +759,24 @@ impl App {
                 .spacing(12),
             );
         }
-        container(rows.push(body))
-            .clip(true)
-            .padding(iced::Padding::default().bottom(19))
-            .width(Fill)
-            .into()
+        mouse_area(
+            container(rows.push(body))
+                .clip(true)
+                .padding(iced::Padding::default().bottom(19))
+                .width(Fill),
+        )
+        .on_right_press(Msg::Menu(
+            id,
+            if e.body.is_empty() {
+                match &e.media {
+                    Some(Media::Remote(url) | Media::Video { url, .. }) => url.clone(),
+                    _ => "Image".into(),
+                }
+            } else {
+                e.body.clone()
+            },
+        ))
+        .into()
     }
     fn timeline(&self, id: Id, i: usize, p: Colors) -> View<'_> {
         let c = &self.chats[i];
@@ -702,7 +817,20 @@ impl App {
             .into();
         }
         let day = move |j: usize| j == 0 || c.entries[j - 1].day != c.entries[j].day;
+        let mut seek = None;
+        let jump = self.fx.jumps.get(&id).map(|(serial, target)| {
+            let distance = target
+                .as_ref()
+                .and_then(|mid| c.entries.iter().position(|m| m.id == *mid))
+                .map(|j| {
+                    let d = std::rc::Rc::new(std::cell::Cell::new(0.));
+                    seek = Some((j, d.clone()));
+                    d
+                });
+            (*serial, distance)
+        });
         let list: View<'_> = Element::new(List {
+            seek,
             len: c.entries.len(),
             fixed: None,
             revision: hash((self.epoch, i, c.revision)),
@@ -712,7 +840,7 @@ impl App {
                 hash((
                     self.epoch,
                     i,
-                    c.revision,
+                    c.snapshot,
                     &e.id,
                     e.version,
                     day(j),
@@ -753,7 +881,34 @@ impl App {
         } else {
             history = history.id(format!("thread-{i}"));
         }
-        history.into()
+        let track: View<'_> = Element::new(crate::motion::Thread {
+            child: history.into(),
+            id,
+            chat: i,
+            epoch: self.epoch,
+            tail: c.tail,
+            pointers: self.fx.pointers.clone(),
+            jump,
+        });
+        let mut view = stack![track];
+        if self.fx.away.contains(&id) && !self.fx.moving.contains(&id) {
+            let bg = if c.unread > 0 {
+                rgb(0x007fbe)
+            } else {
+                rgb(0x626d79)
+            };
+            let arrow = button(icon("M12 4v16M5 13l7 7 7-7", Color::WHITE, 21., false))
+                .on_press(Msg::Bottom(id))
+                .padding(10)
+                .style(flat(bg, rgb(0x168ac3), 24.));
+            view = view.push(
+                container(arrow)
+                    .padding([12, 24])
+                    .align_right(Fill)
+                    .align_bottom(Fill),
+            );
+        }
+        view.into()
     }
     fn picker_view(&self, id: Id, target: &Option<String>, p: Colors) -> View<'static> {
         let i = self.index(id);
@@ -761,6 +916,7 @@ impl App {
             Some(mid) => Msg::React(i, mid.clone(), icon),
             None => Msg::Insert(i, icon),
         };
+        let term = self.fx.picker_search.trim().to_lowercase();
         let title = if target.is_some() {
             "React to message"
         } else {
@@ -772,66 +928,153 @@ impl App {
                 space().width(Fill),
                 tool(CLOSE, "Close", Msg::Dismiss, p)
             ]
-            .align_y(Center)
+            .align_y(Center),
+            container(
+                row![
+                    icon(SEARCH, p.muted, 16., false),
+                    text_input("Search emoji and PowerUps", &self.fx.picker_search)
+                        .id("emoji-search")
+                        .on_input(Msg::EmojiSearch)
+                        .style(input(p))
+                        .padding(0)
+                        .size(14)
+                ]
+                .align_y(Center)
+                .spacing(9)
+            )
+            .padding([8, 10])
+            .style(panel(p.base, 7.))
         ]
-        .spacing(9);
+        .spacing(8);
         let mut choices = row![].spacing(3);
-        for value in [
-            "❤️", "👍", "🤣", "🎉", "🔥", "😮", "👀", "😭", "🥺", "🙏", "💀", "🫶", "🤬", "💅",
-            "🫠",
+        let mut count = 0;
+        for (value, name) in [
+            ("❤️", "heart love"),
+            ("👍", "thumbs up like"),
+            ("🤣", "laugh lol"),
+            ("🎉", "party celebrate"),
+            ("🔥", "fire hot"),
+            ("😮", "surprise wow"),
+            ("👀", "eyes"),
+            ("😭", "cry sad"),
+            ("🥺", "plead"),
+            ("🙏", "pray thanks"),
+            ("💀", "skull"),
+            ("🫶", "hands heart"),
+            ("🤬", "angry"),
+            ("💅", "nails"),
+            ("🫠", "melt smile"),
         ] {
+            if !name.contains(&term) && !value.contains(&term) {
+                continue;
+            }
             let item = Icon::Unicode(value.into());
+            count += 1;
             choices = choices.push(
                 button(self.glyph(&item, 28., p))
-                    .padding(6)
+                    .padding(5)
                     .style(flat(p.side, p.active, 6.))
                     .on_press(choose(item)),
             );
         }
-        content = content.push(choices.wrap());
+        if count > 0 {
+            content = content.push(choices.wrap())
+        }
         if let Some(pack) = self.packs.get(self.pack) {
             let n = self.packs.len();
+            let label = if term.is_empty() {
+                format!("PowerUps  ·  {}", clip(&pack.name, 18))
+            } else {
+                "Search results".into()
+            };
             content = content.push(line(p)).push(
                 row![
                     action("‹", Msg::Pack((self.pack + n - 1) % n), p),
-                    text(format!("PowerUps  ·  {}", clip(&pack.name, 18)))
-                        .color(p.ink)
-                        .size(14)
-                        .width(Fill),
+                    text(label).color(p.ink).size(14).width(Fill),
                     action("›", Msg::Pack((self.pack + 1) % n), p)
                 ]
                 .align_y(Center),
             );
             let mut grid = row![].spacing(3);
-            for (j, label) in pack.labels.iter().enumerate() {
-                let icon = Icon::Power(pack.id, j as u32);
-                grid = grid.push(tooltip(
-                    button(self.glyph(&icon, 36., p))
+            let mut rail = row![].spacing(5);
+            let mut hits = 0;
+            for (index, category) in self.packs.iter().enumerate() {
+                let image = if let Some(url) = &category.cover {
+                    self.pool.view(url.clone(), None, 26., 26., false)
+                } else {
+                    self.glyph(&Icon::Power(category.id, 0), 26., p)
+                };
+                rail = rail.push(tooltip(
+                    button(image)
+                        .padding(6)
+                        .style(flat(
+                            if index == self.pack && term.is_empty() {
+                                p.active
+                            } else {
+                                p.side
+                            },
+                            p.field,
+                            9.,
+                        ))
+                        .on_press(Msg::Pack(index)),
+                    container(text(category.name.clone()).size(12).color(p.ink))
                         .padding(5)
-                        .style(flat(p.side, p.active, 6.))
-                        .on_press(choose(icon)),
-                    container(text(label.clone()).size(12).color(p.ink))
-                        .style(panel(p.field, 5.))
-                        .padding(4),
-                    tooltip::Position::FollowCursor,
+                        .style(panel(p.field, 5.)),
+                    tooltip::Position::Top,
                 ));
+                if term.is_empty() && index != self.pack {
+                    continue;
+                }
+                let all = category.name.to_lowercase().contains(&term);
+                for (j, label) in category.labels.iter().enumerate() {
+                    if !all && !label.to_lowercase().contains(&term) {
+                        continue;
+                    }
+                    hits += 1;
+                    let icon = Icon::Power(category.id, j as u32);
+                    grid = grid.push(tooltip(
+                        button(self.glyph(&icon, 36., p))
+                            .padding(5)
+                            .style(flat(p.side, p.active, 6.))
+                            .on_press(choose(icon)),
+                        container(text(label.clone()).size(12).color(p.ink))
+                            .style(panel(p.field, 5.))
+                            .padding(4),
+                        tooltip::Position::FollowCursor,
+                    ));
+                }
             }
-            content = content.push(
-                scrollable(grid.wrap())
-                    .height(146)
-                    .style(rail_style)
-                    .direction(rail_direction()),
-            );
+            if hits == 0 {
+                grid = grid.push(text("No matching PowerUps").size(14).color(p.muted))
+            }
+            content = content
+                .push(
+                    scrollable(grid.wrap())
+                        .id("emoji-grid")
+                        .height(if id == self.main { 146 } else { 90 })
+                        .style(rail_style)
+                        .direction(rail_direction()),
+                )
+                .push(line(p))
+                .push(
+                    scrollable(rail)
+                        .id("emoji-rail")
+                        .width(Fill)
+                        .height(48)
+                        .direction(scrollable::Direction::Horizontal(
+                            scrollable::Scrollbar::default().width(4).scroller_width(4),
+                        ))
+                        .style(rail_style),
+                );
         } else if self.catalog_pending {
-            content = content.push(text("Loading PowerUps…").size(13).color(p.muted));
+            content = content.push(text("Loading PowerUps…").size(13).color(p.muted))
         }
         container(content)
             .width(390)
-            .padding(16)
+            .padding(14)
             .style(panel(p.side, 16.))
             .into()
     }
-
     fn conversation(&self, id: Id, p: Colors) -> View<'_> {
         let i = self.index(id);
         let c = &self.chats[i];
@@ -929,6 +1172,93 @@ impl App {
         }
         if let Some(viewer) = self.layers.images.get(&id) {
             scene = scene.push(self.lightbox(id, viewer, p));
+        }
+        use iced::widget::pin;
+        let bounds = self
+            .fx
+            .pointers
+            .borrow()
+            .get(&id)
+            .map(|p| p.1)
+            .unwrap_or_default();
+        if let Some((w, pt, i, mid, icon)) = &self.fx.hover
+            && *w == id
+            && self.index(id) == *i
+            && !self.layers.open(id)
+            && self.picker.is_none()
+        {
+            let c = &self.chats[*i];
+            if let Some(reaction) = c
+                .entries
+                .iter()
+                .find(|m| m.id == *mid)
+                .and_then(|m| m.reactions.iter().find(|r| r.icon == *icon))
+            {
+                let mut names = column![].spacing(3);
+                for uid in &reaction.users {
+                    let name = if uid == &self.active.me.id {
+                        "You"
+                    } else {
+                        c.members
+                            .iter()
+                            .flatten()
+                            .find(|u| u.id == *uid)
+                            .map(|u| u.name.as_str())
+                            .or_else(|| {
+                                c.entries
+                                    .iter()
+                                    .rev()
+                                    .find(|e| e.author == *uid)
+                                    .map(|e| e.name.as_str())
+                            })
+                            .unwrap_or(if c.loading_members {
+                                "Loading…"
+                            } else {
+                                "Former member"
+                            })
+                    };
+                    names = names.push(text(clip(name, 26)).size(13).color(p.ink));
+                }
+                let height = (reaction.users.len() as f32 * 21. + 22.).min(212.);
+                let tooltip = container(scrollable(names).height(height - 16.).style(rail_style))
+                    .padding(8)
+                    .width(192)
+                    .style(panel(p.field, 10.));
+                scene = scene.push(
+                    pin(mouse_area(opaque(tooltip))
+                        .on_enter(Msg::KeepHover)
+                        .on_exit(Msg::LeaveHover))
+                    .x(pt.x.min(bounds.width - 202.).max(0.))
+                    .y((pt.y - height - 8.).max(0.)),
+                );
+            }
+        }
+        if let Some((w, pt, chosen, time)) = &self.fx.burst
+            && *w == id
+        {
+            let t = (time.elapsed().as_secs_f32() / 0.64).min(1.);
+            let size = 23. + 25. * t.sqrt();
+            scene = scene.push(
+                pin(self.fading_glyph(chosen, size, p, 1. - t * t))
+                    .x((pt.x - size / 2.).max(0.))
+                    .y((pt.y - size - 62. * t).max(0.)),
+            );
+        }
+        if let Some((w, pt, body)) = &self.fx.menu
+            && *w == id
+        {
+            let menu = container(action("Copy message", Msg::Copy(body.clone()), p))
+                .padding(6)
+                .width(158)
+                .style(panel(p.field, 10.));
+            let pinned = pin(opaque(menu))
+                .x(pt.x.min(bounds.width - 166.).max(0.))
+                .y(pt.y.min(bounds.height - 58.).max(0.));
+            scene = scene.push(opaque(
+                mouse_area(container(pinned).width(Fill).height(Fill))
+                    .on_press(Msg::HideMenu)
+                    .on_right_press(Msg::HideMenu),
+            ));
         }
         scene.into()
     }

@@ -85,12 +85,12 @@ async fn rest_adapter_satisfies_the_ui_contract() {
             r#"{"response":{"id":"42","name":"Example"}}"#,
         ),
         (
-            "groups?omit=memberships&page=1&per_page=50",
+            "groups?omit=memberships&page=1&per_page=50&include=unread_count",
             200,
             r#"{"response":[{"id":"8","name":"Test"}]}"#,
         ),
         (
-            "groups?omit=memberships&page=2&per_page=50",
+            "groups?omit=memberships&page=2&per_page=50&include=unread_count",
             200,
             r#"{"response":[]}"#,
         ),
@@ -135,12 +135,12 @@ async fn paging_reactions_and_powerup_writes_are_wire_compatible() {
     let (svc, server) = fixture(vec![
         ("users/me", 200, r#"{"response":{"id":"42","name":"Me"}}"#),
         (
-            "groups?omit=memberships&page=1&per_page=50",
+            "groups?omit=memberships&page=1&per_page=50&include=unread_count",
             200,
             r#"{"response":[{"id":"8","name":"Group","like_icon":{"type":"emoji","pack_id":5,"pack_index":22}}]}"#,
         ),
         (
-            "groups?omit=memberships&page=2&per_page=50",
+            "groups?omit=memberships&page=2&per_page=50&include=unread_count",
             200,
             r#"{"response":[]}"#,
         ),
@@ -179,7 +179,8 @@ async fn paging_reactions_and_powerup_writes_are_wire_compatible() {
         Reaction {
             icon: Icon::Power(1, 2),
             count: 1,
-            mine: true
+            mine: true,
+            users: vec!["42".into()]
         }
     );
     assert_eq!(m.reactions[2].icon, groups[0].default_reaction);
@@ -319,4 +320,26 @@ fn mention_offsets_follow_encoded_powerups_and_astral_unicode() {
     let decoded = post.message("1", &Icon::default());
     assert_eq!(decoded.body, body);
     assert_eq!(decoded.mentions, mentions);
+}
+#[tokio::test]
+async fn newer_local_read_marker_caps_server_counts() {
+    let first = "groups?omit=memberships&page=1&per_page=50&include=unread_count";
+    let next = "groups?omit=memberships&page=2&per_page=50&include=unread_count";
+    let old = r#"{"response":[{"id":"1","name":"Example","last_read_message_id":"2","unread_count":14,"messages":{"count":30,"last_message_id":"20"}}]}"#;
+    let new = r#"{"response":[{"id":"1","name":"Example","last_read_message_id":"2","unread_count":16,"messages":{"count":32,"last_message_id":"23"}}]}"#;
+    let end = (next, 200, r#"{"response":[]}"#);
+    let (s, server) = fixture(vec![
+        (first, 200, old),
+        end,
+        (first, 200, old),
+        end,
+        (first, 200, new),
+        end,
+    ]);
+    assert_eq!(s.refresh_conversations().await.unwrap()[0].unread, 14);
+    s.mark_read("1", "20").await;
+    s.mark_read("1", "11").await;
+    assert_eq!(s.refresh_conversations().await.unwrap()[0].unread, 0);
+    assert_eq!(s.refresh_conversations().await.unwrap()[0].unread, 2);
+    server.join().unwrap();
 }

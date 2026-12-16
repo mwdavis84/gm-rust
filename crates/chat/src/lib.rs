@@ -93,6 +93,7 @@ pub struct Draft {
 pub struct GalleryItem {
     pub id: String,
     pub image: Media,
+    pub message: Option<Arc<Message>>,
 }
 #[derive(Clone, Default)]
 pub struct GalleryPage {
@@ -101,7 +102,26 @@ pub struct GalleryPage {
 }
 
 #[derive(Clone)]
+pub struct LinkPreview {
+    pub external_thumbnail: Option<String>,
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub image: Option<Media>,
+}
+
+#[derive(Clone)]
+pub enum Live {
+    Connected,
+    Message(String, Box<Message>),
+    Changed(String),
+    Reconnecting,
+    Resync,
+}
+
+#[derive(Clone)]
 pub struct Message {
+    pub links: Vec<LinkPreview>,
     pub id: String,
     pub author: User,
     pub timestamp: i64,
@@ -139,10 +159,12 @@ pub struct Reaction {
     pub icon: Icon,
     pub count: usize,
     pub mine: bool,
+    pub users: Vec<String>,
 }
-pub fn replace_reaction(items: &mut Vec<Reaction>, next: Option<Icon>) {
+pub fn replace_reaction(items: &mut Vec<Reaction>, next: Option<Icon>, me: &str) {
     for item in items.iter_mut().filter(|r| r.mine) {
         item.mine = false;
+        item.users.retain(|id| id != me);
         item.count = item.count.saturating_sub(1);
     }
     items.retain(|r| r.count > 0);
@@ -150,17 +172,20 @@ pub fn replace_reaction(items: &mut Vec<Reaction>, next: Option<Icon>) {
         if let Some(item) = items.iter_mut().find(|r| r.icon == icon) {
             item.count += 1;
             item.mine = true;
+            item.users.push(me.into());
         } else {
             items.push(Reaction {
                 icon,
                 count: 1,
                 mine: true,
+                users: vec![me.into()],
             });
         }
     }
 }
 #[derive(Clone)]
 pub struct Pack {
+    pub cover: Option<String>,
     pub id: u32,
     pub name: String,
     pub labels: Vec<String>,
@@ -183,6 +208,19 @@ pub trait ChatService: Send + Sync {
     }
     async fn profile(&self) -> Result<User>;
     async fn conversations(&self) -> Result<Vec<Conversation>>;
+    async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
+        self.conversations().await
+    }
+    async fn external_thumbnail(&self, _url: &str) -> Option<Media> {
+        None
+    }
+    async fn preview(&self, _url: &str) -> Option<LinkPreview> {
+        None
+    }
+    async fn mark_read(&self, _id: &str, _last: &str) {}
+    async fn listen(&self, _tx: tokio::sync::mpsc::Sender<Live>) {
+        std::future::pending::<()>().await;
+    }
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())

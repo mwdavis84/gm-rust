@@ -26,6 +26,7 @@ impl Default for LocalService {
         let me = user("Jamie Taylor");
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
+            links: vec![],
             id: format!("seed-{ago}"),
             author: user(name),
             timestamp: now - 60 * ago,
@@ -46,11 +47,13 @@ impl Default for LocalService {
                 icon: Icon::default(),
                 count: 3,
                 mine: true,
+                users: vec![me.id.clone(), user("Maya Chen").id, user("Noah Reed").id],
             },
             Reaction {
                 icon: Icon::Unicode("🔥".into()),
                 count: 2,
                 mine: false,
+                users: vec![user("Jules Rivera").id, user("Sam").id],
             },
         ];
         let trail = vec![
@@ -232,8 +235,18 @@ impl ChatService for LocalService {
             Ok(t.messages[t.messages.len().saturating_sub(PAGE)..].to_vec())
         })
     }
+    async fn preview(&self, url: &str) -> Option<LinkPreview> {
+        (url == "https://example.com/").then(|| LinkPreview {
+            url: url.to_owned(),
+            title: "Blue Ridge trail guide".into(),
+            description: "A local sample card with a mountain view.".into(),
+            image: Some(Media::Illustration(include_bytes!("../assets/ridge.svg"))),
+            external_thumbnail: None,
+        })
+    }
     async fn packs(&self) -> Result<Vec<Pack>> {
         Ok(vec![Pack {
+            cover: None,
             id: 0,
             name: "Local trails".into(),
             labels: vec!["Sunrise".into(), "Blue ridge".into()],
@@ -264,6 +277,18 @@ impl ChatService for LocalService {
                     users.push(m.author.clone());
                 }
             }
+            for uid in t
+                .messages
+                .iter()
+                .flat_map(|m| &m.reactions)
+                .flat_map(|r| &r.users)
+            {
+                if let Some(name) = uid.strip_prefix("local:")
+                    && !users.iter().any(|u| &u.id == uid)
+                {
+                    users.push(user(name))
+                }
+            }
             Ok(users)
         })
     }
@@ -282,6 +307,7 @@ impl ChatService for LocalService {
             for m in t.messages[..end].iter().rev() {
                 for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
                     items.push(GalleryItem {
+                        message: Some(std::sync::Arc::new(m.clone())),
                         id: format!("{}/{j}", m.id),
                         image: image.clone(),
                     });
@@ -307,6 +333,7 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                links: vec![],
                 id: format!("{id}-{}", t.messages.len()),
                 author: self.me.clone(),
                 timestamp: Utc::now().timestamp(),
@@ -327,7 +354,7 @@ impl ChatService for LocalService {
                 .iter_mut()
                 .find(|m| m.id == message)
                 .ok_or("Unknown message")?;
-            replace_reaction(&mut m.reactions, choice);
+            replace_reaction(&mut m.reactions, choice, &self.me.id);
             Ok(())
         })
     }
