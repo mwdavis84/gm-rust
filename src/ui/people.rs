@@ -1,0 +1,337 @@
+use super::*;
+use chat_service::Reply;
+use iced::widget::column;
+
+pub(super) fn quote_card(reply: &Reply, p: Colors) -> View<'static> {
+    let label = if reply.sender.is_empty() {
+        "Reply"
+    } else {
+        &reply.sender
+    };
+    let snippet = if reply.text.is_empty() {
+        "Loading original…"
+    } else {
+        &reply.text
+    };
+    container(
+        row![
+            container(space())
+                .width(3)
+                .height(34)
+                .style(panel(p.blue, 2.)),
+            column![
+                text(clip(label, 42))
+                    .size(13)
+                    .font(font(true))
+                    .color(p.blue)
+                    .wrapping(text::Wrapping::None),
+                text(clip(snippet, 120))
+                    .size(13)
+                    .color(p.muted)
+                    .wrapping(text::Wrapping::None)
+            ]
+            .width(Fill)
+        ]
+        .spacing(9),
+    )
+    .height(44)
+    .padding([5, 8])
+    .width(Fill)
+    .clip(true)
+    .into()
+}
+
+impl App {
+    pub(super) fn quote_preview(&self, i: usize, id: Id, r: &Reply, p: Colors) -> View<'static> {
+        let c = &self.chats[i];
+        let original = c
+            .known
+            .contains(&r.id)
+            .then(|| c.entries.iter().find(|e| e.id == r.id).map(Entry::as_reply))
+            .flatten();
+        let supplied = original.as_ref().or_else(|| c.quotes.get(&r.id));
+        let pending = supplied.is_none() && r.text.is_empty();
+        let quote = supplied.unwrap_or(r);
+        let mid = r.id.clone();
+        let card = button(quote_card(quote, p))
+            .padding(0)
+            .width(Fill)
+            .style(flat(p.field, p.active, 6.))
+            .on_press_maybe(
+                (!quote.sender.is_empty()).then(|| Msg::Desk(Cmd::Jump(id, i, mid.clone()))),
+            );
+        if pending {
+            iced::widget::sensor(card)
+                .on_show(move |_| Msg::Desk(Cmd::Lookup(i, mid.clone())))
+                .into()
+        } else {
+            card.into()
+        }
+    }
+    pub(super) fn reactor(&self, id: Id, c: &Chat, uid: &str, p: Colors) -> View<'static> {
+        let (name, photo) = if uid == self.active.me.id {
+            ("You", self.active.me.photo.as_deref())
+        } else if let Some(u) = c.members.iter().flatten().find(|u| u.id == uid) {
+            (u.name.as_str(), u.photo.as_deref())
+        } else if c.peer.as_deref() == Some(uid) {
+            (c.name.as_str(), c.photo.as_deref())
+        } else if let Some(m) = c.entries.iter().rev().find(|m| m.author == uid) {
+            (m.name.as_str(), m.photo.as_deref())
+        } else if c.loading_members {
+            ("Loading…", None)
+        } else {
+            ("Former member", None)
+        };
+        row![
+            self.face(id, name, 30., photo, false),
+            container(
+                text(clip(name, 26))
+                    .size(13)
+                    .wrapping(text::Wrapping::None)
+                    .color(p.ink)
+            )
+            .width(Fill)
+            .clip(true)
+        ]
+        .spacing(9)
+        .align_y(Center)
+        .height(33)
+        .into()
+    }
+    pub(super) fn face(
+        &self,
+        id: Id,
+        name: &str,
+        size: f32,
+        photo: Option<&str>,
+        group: bool,
+    ) -> View<'static> {
+        let fallback = avatar(name, size, None, group);
+        if let Some(url) = photo {
+            let key = self
+                .active
+                .service
+                .image_key(url, Some((size * self.scale(id)).ceil() as u32));
+            stack![fallback, self.pool.view(key, None, size, size, !group)].into()
+        } else {
+            fallback
+        }
+    }
+    fn person_row(
+        &self,
+        id: Id,
+        name: &str,
+        photo: Option<&str>,
+        group: bool,
+        msg: Msg,
+        p: Colors,
+    ) -> View<'static> {
+        button(
+            row![
+                self.face(id, name, 36., photo, group),
+                container(
+                    text(clip(name, 52))
+                        .size(15)
+                        .color(p.ink)
+                        .wrapping(text::Wrapping::None)
+                )
+                .clip(true)
+                .width(Fill)
+            ]
+            .align_y(Center)
+            .spacing(12),
+        )
+        .width(Fill)
+        .height(52)
+        .padding(8)
+        .on_press(msg)
+        .style(flat(p.side, p.field, 7.))
+        .into()
+    }
+    pub(super) fn dialog(&self, id: Id, which: &Panel, t: f32, p: Colors) -> View<'_> {
+        let (title, body): (&str, View<'_>) = match which {
+            Panel::Profile(u) => {
+                let shared = self.desktop.shared.get(&u.id);
+                let label = match shared {
+                    Some(Ok(v)) => format!(
+                        "{} group{} in common",
+                        v.len(),
+                        if v.len() == 1 { "" } else { "s" }
+                    ),
+                    Some(Err(_)) => "Shared groups unavailable".into(),
+                    None => "Finding shared groups…".into(),
+                };
+                let mut profile = column![
+                    self.portrait(id, &u.name, 96., None, u.photo.as_deref()),
+                    text(u.name.clone())
+                        .font(font(true))
+                        .size(22)
+                        .color(p.ink)
+                        .center()
+                ]
+                .align_x(Center)
+                .spacing(14)
+                .width(Fill);
+                if u.id != self.active.me.id {
+                    profile = profile.push(
+                        button(
+                            container(
+                                text("Direct message")
+                                    .size(15)
+                                    .font(font(true))
+                                    .color(p.base),
+                            )
+                            .center_x(Fill),
+                        )
+                        .style(flat(p.blue, p.blue.scale_alpha(0.85), 8.))
+                        .padding(10)
+                        .on_press(Msg::Desk(Cmd::Dm(id, u.clone()))),
+                    );
+                    profile = profile.push(
+                        button(text(label).size(14).color(p.blue))
+                            .padding(8)
+                            .style(flat(p.side, p.field, 7.))
+                            .on_press_maybe(
+                                matches!(shared, Some(Ok(_)))
+                                    .then(|| Msg::Desk(Cmd::Common(id, u.clone()))),
+                            ),
+                    );
+                }
+                ("Profile", profile.into())
+            }
+            Panel::Members(i) => {
+                let c = &self.chats[*i];
+                let list: View<'_> = if let Some(users) = &c.members {
+                    let len = users.len();
+                    let rows = Element::new(List {
+                        seek: None,
+                        len,
+                        fixed: Some(52.),
+                        measure: None,
+                        revision: 0,
+                        key: Box::new(move |j| {
+                            hash((&users[j].id, &users[j].name, &users[j].photo, self.dark))
+                        }),
+                        build: Box::new(move |j| {
+                            let u = &users[j];
+                            self.person_row(
+                                id,
+                                &u.name,
+                                u.photo.as_deref(),
+                                false,
+                                Msg::Desk(Cmd::Profile(id, u.clone())),
+                                p,
+                            )
+                        }),
+                        from_bottom: false,
+                        prefetch: None,
+                    });
+                    scrollable(rows)
+                        .height((len as f32 * 52.).min(300.))
+                        .style(rail_style)
+                        .into()
+                } else {
+                    text(if c.loading_members {
+                        "Loading members…"
+                    } else {
+                        "Couldn’t load members"
+                    })
+                    .color(p.muted)
+                    .into()
+                };
+                ("Members", list)
+            }
+            Panel::Common(u) => {
+                let mut items = column![];
+                if let Some(Ok(groups)) = self.desktop.shared.get(&u.id) {
+                    if groups.is_empty() {
+                        items = items.push(text("No groups in common").color(p.muted))
+                    }
+                    for g in groups {
+                        items = items.push(self.person_row(
+                            id,
+                            &g.name,
+                            g.photo.as_deref(),
+                            true,
+                            Msg::Desk(Cmd::OpenGroup(g.id.clone())),
+                            p,
+                        ));
+                    }
+                }
+                (
+                    "Groups in common",
+                    scrollable(items).height(260).style(rail_style).into(),
+                )
+            }
+            Panel::Delete(i, mid) => {
+                let c = &self.chats[*i];
+                let preview = c
+                    .entries
+                    .iter()
+                    .find(|e| e.id == *mid)
+                    .map(Entry::brief)
+                    .unwrap_or_default();
+                (
+                    "Delete message?",
+                    column![
+                        text(clip(&preview, 100)).size(14).color(p.muted),
+                        text("This can’t be undone.").color(p.ink).size(14),
+                        row![
+                            space().width(Fill),
+                            action("Cancel", Msg::Desk(Cmd::Close), p),
+                            button(text("Delete").font(font(true)).size(14).color(Color::WHITE))
+                                .padding([8, 16])
+                                .style(flat(rgb(0xbe3549), rgb(0xdd4051), 7.))
+                                .on_press_maybe(
+                                    (!c.writing && !c.loading).then_some(Msg::Desk(Cmd::Confirm))
+                                )
+                        ]
+                        .align_y(Center)
+                        .spacing(12)
+                    ]
+                    .spacing(16)
+                    .into(),
+                )
+            }
+        };
+        let header = row![
+            text(title)
+                .size(18)
+                .color(p.ink)
+                .font(font(true))
+                .width(Fill),
+            tool(CLOSE, "Close", Msg::Desk(Cmd::Close), p)
+        ]
+        .align_y(Center);
+        let card = container(column![header, body].spacing(12))
+            .padding(18)
+            .width(Fill)
+            .max_width(390)
+            .style(panel(p.side, 16.));
+        opaque(
+            mouse_area(
+                container(opaque(card))
+                    .padding(iced::Padding::new(14.).top(14. + 48. * (1. - t)))
+                    .center(Fill)
+                    .style(panel(Color::from_rgba(0., 0., 0., 0.48 * t), 0.)),
+            )
+            .on_press(Msg::Desk(Cmd::Close)),
+        )
+    }
+    pub(super) fn member_button(&self, id: Id, i: usize, p: Colors) -> View<'static> {
+        let c = &self.chats[i];
+        let label = text(c.subtitle.clone())
+            .size(13)
+            .color(if c.group { p.blue } else { p.muted })
+            .wrapping(text::Wrapping::None);
+        if c.group {
+            button(label)
+                .padding(0)
+                .on_press(Msg::Desk(Cmd::Members(id, i)))
+                .style(styles::text)
+                .into()
+        } else {
+            label.into()
+        }
+    }
+}

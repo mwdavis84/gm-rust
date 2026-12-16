@@ -22,6 +22,7 @@ pub enum Kind {
 
 #[derive(Clone)]
 pub struct Conversation {
+    pub peer: Option<String>,
     pub id: String,
     pub name: String,
     pub kind: Kind,
@@ -84,7 +85,21 @@ pub fn track_edit(old: &str, new: &str, mentions: &mut Vec<Mention>) {
 }
 
 #[derive(Clone, Default)]
+pub struct Reply {
+    pub id: String,
+    pub base: String,
+    pub sender: String,
+    pub text: String,
+}
+#[derive(Clone)]
+pub struct SharedGroup {
+    pub id: String,
+    pub name: String,
+    pub photo: Option<String>,
+}
+#[derive(Clone, Default)]
 pub struct Draft {
+    pub reply: Option<Reply>,
     pub body: String,
     pub images: Vec<Media>,
     pub mentions: Vec<Mention>,
@@ -121,6 +136,7 @@ pub enum Live {
 
 #[derive(Clone)]
 pub struct Message {
+    pub reply: Option<Reply>,
     pub links: Vec<LinkPreview>,
     pub id: String,
     pub author: User,
@@ -216,6 +232,31 @@ pub trait ChatService: Send + Sync {
     }
     async fn preview(&self, _url: &str) -> Option<LinkPreview> {
         None
+    }
+    async fn directs(&self) -> Result<Vec<Conversation>> {
+        Ok(vec![])
+    }
+    async fn direct(&self, _user: &User) -> Result<Conversation> {
+        Err("Direct messages unavailable".into())
+    }
+    async fn shared_groups(&self, _user: &str) -> Result<Vec<SharedGroup>> {
+        Ok(vec![])
+    }
+    async fn delete(&self, _id: &str, _mid: &str) -> Result<()> {
+        Err("Deletion unavailable".into())
+    }
+    async fn quote(&self, _id: &str, _mid: &str) -> Option<Message> {
+        None
+    }
+    /// If message identifiers are ordered, stop paging after passing a missing quote.
+    fn may_precede(&self, _target: &str, _oldest: &str) -> bool {
+        true
+    }
+    fn check_live(&self) {}
+    async fn mark_all_read(&self, markers: &[(String, String)]) {
+        for (id, last) in markers {
+            self.mark_read(id, last).await
+        }
     }
     async fn mark_read(&self, _id: &str, _last: &str) {}
     async fn listen(&self, _tx: tokio::sync::mpsc::Sender<Live>) {

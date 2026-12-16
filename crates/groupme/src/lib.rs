@@ -46,6 +46,30 @@ impl ChatService for api::Session {
     async fn preview(&self, url: &str) -> Option<LinkPreview> {
         self.fetch_preview(url).await
     }
+    async fn directs(&self) -> Result<Vec<Conversation>> {
+        self.fetch_directs().await
+    }
+    async fn direct(&self, u: &User) -> Result<Conversation> {
+        self.new_direct(u)
+    }
+    async fn shared_groups(&self, u: &str) -> Result<Vec<SharedGroup>> {
+        self.shared(u).await
+    }
+    async fn delete(&self, id: &str, mid: &str) -> Result<()> {
+        self.erase(id, mid).await
+    }
+    async fn quote(&self, id: &str, mid: &str) -> Option<Message> {
+        self.lookup(id, mid).await
+    }
+    fn may_precede(&self, target: &str, oldest: &str) -> bool {
+        api::newer(oldest, target)
+    }
+    fn check_live(&self) {
+        self.ping()
+    }
+    async fn mark_all_read(&self, markers: &[(String, String)]) {
+        self.remember_many(markers).await
+    }
     async fn history(&self, id: &str) -> Result<Vec<Message>> {
         self.fetch_history(id, None).await
     }
@@ -92,6 +116,7 @@ impl api::Session {
             .await?
             .into_iter()
             .map(|g| Conversation {
+                peer: None,
                 id: g.id,
                 name: g.name,
                 kind: Kind::Group {
@@ -104,6 +129,7 @@ impl api::Session {
                 latest: g.messages.and_then(|s| {
                     let preview = s.preview?;
                     Some(Message {
+                        reply: None,
                         links: vec![],
                         id: s.last_message_id?,
                         timestamp: s.last_message_created_at?,

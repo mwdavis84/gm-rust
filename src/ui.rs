@@ -1,5 +1,9 @@
 mod body;
+mod people;
+pub mod tab;
+use crate::app::desktop::{Command as Cmd, Panel};
 pub use body::{urls, web_url};
+use tab::button;
 mod attachments;
 use crate::app::*;
 use crate::viewer::Action;
@@ -15,8 +19,8 @@ const SMILE: &str = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M8 14q4 6 8 0M8.5 9
 use iced::{
     Border, Center, Color, Element, Fill, Font, Theme, font,
     widget::{
-        button, column, container, mouse_area, opaque, row, scrollable, space, stack, svg, text,
-        text_input, tooltip,
+        button as styles, column, container, mouse_area, opaque, row, scrollable, space, stack,
+        svg, text, text_input, tooltip,
     },
     window::Id,
 };
@@ -74,10 +78,10 @@ fn panel(bg: Color, r: f32) -> impl Fn(&Theme) -> container::Style {
         ..Default::default()
     }
 }
-fn flat(bg: Color, hover: Color, r: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, s| button::Style {
+fn flat(bg: Color, hover: Color, r: f32) -> impl Fn(&Theme, styles::Status) -> styles::Style {
+    move |_, s| styles::Style {
         background: Some(
-            if matches!(s, button::Status::Hovered | button::Status::Pressed) {
+            if matches!(s, styles::Status::Hovered | styles::Status::Pressed) {
                 hover
             } else {
                 bg
@@ -140,7 +144,7 @@ fn tool(path: &str, tip: &'static str, msg: Msg, p: Colors) -> View<'static> {
     .gap(10)
     .into()
 }
-fn avatar(name: &str, size: f32, art: Option<&'static [u8]>) -> View<'static> {
+fn avatar(name: &str, size: f32, art: Option<&'static [u8]>, square: bool) -> View<'static> {
     if let Some(bytes) = art {
         return svg(svg::Handle::from_memory(bytes))
             .width(size)
@@ -165,7 +169,10 @@ fn avatar(name: &str, size: f32, art: Option<&'static [u8]>) -> View<'static> {
             .color(Color::WHITE),
     )
     .center(size)
-    .style(panel(rgb(colors[n % colors.len()]), size))
+    .style(panel(
+        rgb(colors[n % colors.len()]),
+        if square { 7. } else { size },
+    ))
     .into()
 }
 fn rail_style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
@@ -226,7 +233,7 @@ impl App {
         art: Option<&'static [u8]>,
         photo: Option<&str>,
     ) -> View<'static> {
-        let fallback = avatar(name, size, art);
+        let fallback = avatar(name, size, art, false);
         if let Some(url) = photo {
             let key = self
                 .active
@@ -344,7 +351,7 @@ impl App {
                 if selected { p.blue } else { Color::TRANSPARENT },
                 2.
             )),
-            self.portrait(self.main, &c.name, 44., c.avatar, c.photo.as_deref()),
+            self.face(self.main, &c.name, 44., c.photo.as_deref(), c.group),
             labels
         ]
         .spacing(11)
@@ -379,7 +386,12 @@ impl App {
             .font(font(true))
             .color(p.ink),
             space().width(Fill),
-            tool(REFRESH, "Refresh chats", Msg::Sync, p),
+            tool(
+                "M2 12l5 5L18 6M10 15l3 3L23 8",
+                "Mark all read",
+                Msg::Desk(Cmd::MarkAll),
+                p
+            ),
             tool(
                 if self.dark { SUN } else { MOON },
                 "Switch theme",
@@ -403,7 +415,7 @@ impl App {
                 button(icon(CLOSE, p.muted, 15., false))
                     .padding(0)
                     .on_press(Msg::Search(String::new()))
-                    .style(button::text)
+                    .style(styles::text)
                     .into()
             }
         ]
@@ -439,13 +451,13 @@ impl App {
                         self.dark,
                         c.revision,
                         c.unread,
-                        self.current == i,
+                        self.desktop.open && self.current == i,
                         self.scale(self.main).to_bits(),
                     ))
                 }),
                 build: Box::new(move |j| {
                     let i = filtered[j];
-                    self.chat_row(i, &self.chats[i], self.current == i, p)
+                    self.chat_row(i, &self.chats[i], self.desktop.open && self.current == i, p)
                 }),
                 from_bottom: false,
                 prefetch: None,
@@ -500,7 +512,11 @@ impl App {
             line(p),
             container(footer).padding([12, 20])
         ])
-        .width(316)
+        .width(if self.desktop.narrow {
+            Fill
+        } else {
+            iced::Length::Fixed(316.)
+        })
         .height(Fill)
         .style(panel(p.side, 0.))
         .into()
@@ -564,7 +580,10 @@ impl App {
                     .style(panel(p.blue, 3.)),
             );
         }
-        let mut content = column![line1].spacing(4).width(Fill);
+        let mut content = column![line1].spacing(1).width(Fill);
+        if let Some(r) = &e.reply {
+            content = content.push(self.quote_preview(i, id, r, p))
+        }
         if !e.body.is_empty() {
             content = content.push(self.rich_body(e, p));
         }
@@ -700,19 +719,30 @@ impl App {
         } else {
             &e.name
         };
-        let head = self.portrait(
-            id,
-            name,
-            36.,
-            None,
-            e.photo.as_deref().or({
-                if e.mine {
-                    self.active.me.photo.as_deref()
-                } else {
-                    None
-                }
-            }),
-        );
+        let photo = e.photo.as_deref().or({
+            if e.mine {
+                self.active.me.photo.as_deref()
+            } else {
+                None
+            }
+        });
+        let head = self.face(id, name, 36., photo, false);
+        let head: View<'static> = if matches!(e.author.as_str(), "system" | "" | "0") {
+            head
+        } else {
+            button(head)
+                .padding(0)
+                .style(styles::text)
+                .on_press(Msg::Desk(Cmd::Profile(
+                    id,
+                    chat_service::User {
+                        id: e.author.clone(),
+                        name: name.clone(),
+                        photo: photo.map(String::from),
+                    },
+                )))
+                .into()
+        };
         let body = row![head, container(content).clip(true).width(Fill)].spacing(12);
         let body: View<'static> = if self.active.caps.like {
             let pressed = e
@@ -730,6 +760,15 @@ impl App {
                 self.glyph(&c.default_reaction, 18., p)
             };
             let tools = row![
+                button(icon(
+                    "M10 5L3 12l7 7v-4q8 0 11 5Q21 9 10 9Z",
+                    p.muted,
+                    17.,
+                    false
+                ))
+                .padding(6)
+                .style(flat(Color::TRANSPARENT, p.active, 7.))
+                .on_press(Msg::Desk(Cmd::Reply(id, i, e.id.clone()))),
                 button(container(glyph).center(20))
                     .padding(5)
                     .style(flat(Color::TRANSPARENT, p.field, 7.))
@@ -741,8 +780,8 @@ impl App {
             ]
             .align_y(Center);
             iced::widget::hover(
-                body.push(space().width(59)),
-                container(tools).align_right(Fill),
+                body,
+                container(container(tools).style(panel(p.field, 7.))).align_right(Fill),
             )
         } else {
             body.into()
@@ -767,6 +806,7 @@ impl App {
         )
         .on_right_press(Msg::Menu(
             id,
+            e.id.clone(),
             if e.body.is_empty() {
                 match &e.media {
                     Some(Media::Remote(url) | Media::Video { url, .. }) => url.clone(),
@@ -1000,7 +1040,13 @@ impl App {
             let mut hits = 0;
             for (index, category) in self.packs.iter().enumerate() {
                 let image = if let Some(url) = &category.cover {
-                    self.pool.view(url.clone(), None, 26., 26., false)
+                    self.pool.view(
+                        format!("pack-{}:{url}", if self.dark { "light" } else { "dark" }),
+                        None,
+                        26.,
+                        26.,
+                        false,
+                    )
                 } else {
                     self.glyph(&Icon::Power(category.id, 0), 26., p)
                 };
@@ -1078,30 +1124,41 @@ impl App {
     fn conversation(&self, id: Id, p: Colors) -> View<'_> {
         let i = self.index(id);
         let c = &self.chats[i];
-        let mut header = row![
-            self.portrait(id, &c.name, 42., c.avatar, c.photo.as_deref()),
-            column![
-                container(
-                    text(clip(&c.name, 56))
-                        .wrapping(text::Wrapping::None)
-                        .font(font(true))
-                        .size(18)
-                        .color(p.ink)
-                )
-                .clip(true)
-                .height(25)
-                .width(Fill),
-                text(&c.subtitle).size(13).color(p.muted)
-            ]
-            .width(Fill)
-            .spacing(2)
-        ]
-        .spacing(13)
-        .align_y(Center);
+        let narrow = id == self.main && self.desktop.narrow;
+        let mut start = row![];
+        if narrow {
+            start = start.push(tool(
+                "M20 12H4M11 5l-7 7 7 7",
+                "Back to chats",
+                Msg::Desk(Cmd::Back),
+                p,
+            ));
+        }
+        let mut header = start
+            .push(self.portrait(id, &c.name, 42., c.avatar, c.photo.as_deref()))
+            .push(
+                column![
+                    container(
+                        text(clip(&c.name, 56))
+                            .wrapping(text::Wrapping::None)
+                            .font(font(true))
+                            .size(18)
+                            .color(p.ink)
+                    )
+                    .clip(true)
+                    .height(25)
+                    .width(Fill),
+                    self.member_button(id, i, p)
+                ]
+                .width(Fill)
+                .spacing(2),
+            )
+            .spacing(if narrow { 6 } else { 11 })
+            .align_y(Center);
         if self.previous.is_some() || !self.active.caps.send {
             header = header.push(tool(REFRESH, "Refresh messages", Msg::Refresh(i), p));
         }
-        if id == self.main {
+        if id == self.main && !narrow {
             header = header.push(tool(POP, "Open in new window  ·  Ctrl O", Msg::Pop, p));
         }
         header = header.push(tool(
@@ -1110,8 +1167,18 @@ impl App {
             Msg::View(Action::Gallery(id)),
             p,
         ));
+        if id == self.main && !narrow {
+            header = header.push(tool(CLOSE, "Close chat", Msg::Desk(Cmd::Back), p));
+        }
         let history = self.timeline(id, i, p);
         let mut footer = column![].spacing(8);
+        if self.desktop.seeking.contains_key(&id) {
+            footer = footer.push(
+                text("Finding original message…   Esc to cancel")
+                    .size(13)
+                    .color(p.muted),
+            )
+        }
         if !c.notice.is_empty() {
             footer = footer.push(text(&c.notice).size(14).color(p.muted));
         }
@@ -1125,10 +1192,10 @@ impl App {
             footer = footer.push(self.compose_box(id, i, c, p));
         }
         container(column![
-            container(header).padding([14, 23]),
+            container(header).padding([14, if narrow { 8 } else { 16 }]),
             line(p),
             history,
-            container(footer).padding([14, 22])
+            container(footer).padding([14, if narrow { 8 } else { 22 }])
         ])
         .style(panel(p.base, 0.))
         .width(Fill)
@@ -1138,22 +1205,48 @@ impl App {
 
     pub fn view(&self, id: Id) -> View<'_> {
         let p = Colors::new(self.dark);
-        if self.chats.is_empty() {
-            return container(text("No conversations")).center(Fill).into();
-        }
-        let mut chat = stack![self.conversation(id, p)];
-        if let Some((window, target)) = &self.picker
-            && id == *window
-        {
-            let overlay = mouse_area(
-                container(opaque(self.picker_view(id, target, p)))
-                    .center(Fill)
-                    .style(panel(Color::from_rgba(0., 0., 0., 0.3), 0.)),
+        let d = &self.desktop;
+        let active = (id != self.main || d.open || d.transition.is_some())
+            && self.index(id) < self.chats.len();
+        let content = if active {
+            self.conversation(id, p)
+        } else {
+            container(
+                column![
+                    text(format!("You look great today, {}", self.active.me.name))
+                        .center()
+                        .size(24)
+                        .font(font(true))
+                        .color(p.ink),
+                    text("Pop open a chat to start the conversation")
+                        .size(15)
+                        .center()
+                        .color(p.muted)
+                ]
+                .spacing(10)
+                .align_x(Center),
             )
-            .on_press(Msg::Dismiss);
-            chat = chat.push(opaque(overlay));
-        }
-        let base: View<'_> = if id == self.main {
+            .padding(24)
+            .center(Fill)
+            .style(panel(p.base, 0.))
+            .into()
+        };
+        let chat = stack![content];
+        let base: View<'_> = if id == self.main && d.narrow {
+            let progress = d.transition.map_or(1., |t| {
+                1. - (1. - (t.elapsed().as_secs_f32() / 0.21).min(1.)).powi(3)
+            });
+            let x = if d.open { 1. - progress } else { progress };
+            let mut scene = stack![if d.open && d.transition.is_none() {
+                View::from(space().width(Fill).height(Fill))
+            } else {
+                self.rail(p)
+            }];
+            if active {
+                scene = scene.push(crate::motion::slide(opaque(chat), x))
+            }
+            scene.into()
+        } else if id == self.main {
             row![
                 self.rail(p),
                 container(space())
@@ -1166,12 +1259,43 @@ impl App {
         } else {
             chat.into()
         };
-        let mut scene = stack![base];
+        let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
+        let modal = self.layers.open(id)
+            || dialog
+            || self.picker.as_ref().is_some_and(|x| x.0 == id)
+            || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
+        let mut scene = stack![tab::layer(id, base, !modal)];
+        if let Some((window, target)) = &self.picker
+            && id == *window
+        {
+            let overlay = mouse_area(
+                container(opaque(self.picker_view(id, target, p)))
+                    .center(Fill)
+                    .style(panel(Color::from_rgba(0., 0., 0., 0.3), 0.)),
+            )
+            .on_press(Msg::Dismiss);
+            scene = scene.push(tab::layer(id, opaque(overlay), true));
+        }
+
         if self.layers.galleries.contains(&id) {
-            scene = scene.push(self.gallery_view(id, p));
+            scene = scene.push(tab::layer(
+                id,
+                self.gallery_view(id, p),
+                !self.layers.images.contains_key(&id),
+            ));
+        }
+        if let Some((w, which, time)) = &d.panel
+            && *w == id
+        {
+            let t = (time.elapsed().as_secs_f32() / 0.18).min(1.);
+            scene = scene.push(tab::layer(
+                id,
+                self.dialog(id, which, 1. - (1. - t).powi(3), p),
+                !self.layers.images.contains_key(&id),
+            ));
         }
         if let Some(viewer) = self.layers.images.get(&id) {
-            scene = scene.push(self.lightbox(id, viewer, p));
+            scene = scene.push(tab::layer(id, self.lightbox(id, viewer, p), true));
         }
         use iced::widget::pin;
         let bounds = self
@@ -1183,7 +1307,8 @@ impl App {
             .unwrap_or_default();
         if let Some((w, pt, i, mid, icon)) = &self.fx.hover
             && *w == id
-            && self.index(id) == *i
+            && self.showing(id, *i)
+            && self.desktop.panel.is_none()
             && !self.layers.open(id)
             && self.picker.is_none()
         {
@@ -1194,42 +1319,41 @@ impl App {
                 .find(|m| m.id == *mid)
                 .and_then(|m| m.reactions.iter().find(|r| r.icon == *icon))
             {
-                let mut names = column![].spacing(3);
-                for uid in &reaction.users {
-                    let name = if uid == &self.active.me.id {
-                        "You"
-                    } else {
-                        c.members
-                            .iter()
-                            .flatten()
-                            .find(|u| u.id == *uid)
-                            .map(|u| u.name.as_str())
-                            .or_else(|| {
-                                c.entries
-                                    .iter()
-                                    .rev()
-                                    .find(|e| e.author == *uid)
-                                    .map(|e| e.name.as_str())
-                            })
-                            .unwrap_or(if c.loading_members {
-                                "Loading…"
-                            } else {
-                                "Former member"
-                            })
-                    };
-                    names = names.push(text(clip(name, 26)).size(13).color(p.ink));
-                }
-                let height = (reaction.users.len() as f32 * 21. + 22.).min(212.);
+                let names = Element::new(List {
+                    seek: None,
+                    len: reaction.users.len(),
+                    fixed: Some(33.),
+                    measure: None,
+                    revision: 0,
+                    key: Box::new(move |j| {
+                        hash((
+                            &reaction.users[j],
+                            self.dark,
+                            c.revision,
+                            c.members.is_some(),
+                            c.loading_members,
+                            self.scale(id).to_bits(),
+                        ))
+                    }),
+                    build: Box::new(move |j| self.reactor(id, c, &reaction.users[j], p)),
+                    from_bottom: false,
+                    prefetch: None,
+                });
+                let height = (reaction.users.len() as f32 * 33. + 18.).min(212.);
                 let tooltip = container(scrollable(names).height(height - 16.).style(rail_style))
                     .padding(8)
-                    .width(192)
+                    .width(222)
                     .style(panel(p.field, 10.));
                 scene = scene.push(
                     pin(mouse_area(opaque(tooltip))
                         .on_enter(Msg::KeepHover)
                         .on_exit(Msg::LeaveHover))
-                    .x(pt.x.min(bounds.width - 202.).max(0.))
-                    .y((pt.y - height - 8.).max(0.)),
+                    .x(pt.x.min(bounds.width - 232.).max(0.))
+                    .y(if pt.y >= height + 8. {
+                        pt.y - height - 8.
+                    } else {
+                        (pt.y + 8.).min(bounds.height - height).max(0.)
+                    }),
                 );
             }
         }
@@ -1244,20 +1368,36 @@ impl App {
                     .y((pt.y - size - 62. * t).max(0.)),
             );
         }
-        if let Some((w, pt, body)) = &self.fx.menu
+        if let Some((w, pt, mid, body)) = &self.fx.menu
             && *w == id
         {
-            let menu = container(action("Copy message", Msg::Copy(body.clone()), p))
+            let i = self.index(id);
+            let mut items = column![
+                action("Reply", Msg::Desk(Cmd::Reply(id, i, mid.clone())), p),
+                action("Copy message", Msg::Copy(body.clone()), p)
+            ];
+            if self.chats[i].entries.iter().any(|m| m.id == *mid && m.mine) {
+                items = items.push(action(
+                    "Delete message",
+                    Msg::Desk(Cmd::Delete(id, i, mid.clone())),
+                    p,
+                ))
+            }
+            let menu = container(items)
                 .padding(6)
                 .width(158)
                 .style(panel(p.field, 10.));
             let pinned = pin(opaque(menu))
                 .x(pt.x.min(bounds.width - 166.).max(0.))
-                .y(pt.y.min(bounds.height - 58.).max(0.));
-            scene = scene.push(opaque(
-                mouse_area(container(pinned).width(Fill).height(Fill))
-                    .on_press(Msg::HideMenu)
-                    .on_right_press(Msg::HideMenu),
+                .y(pt.y.min(bounds.height - 130.).max(0.));
+            scene = scene.push(tab::layer(
+                id,
+                opaque(
+                    mouse_area(container(pinned).width(Fill).height(Fill))
+                        .on_press(Msg::HideMenu)
+                        .on_right_press(Msg::HideMenu),
+                ),
+                true,
             ));
         }
         scene.into()

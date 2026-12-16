@@ -114,7 +114,10 @@ impl App {
         let epoch = self.epoch;
         match action {
             Action::Paste(id)
-                if !self.layers.open(id) && self.picker.is_none() && !self.chats.is_empty() =>
+                if !self.layers.open(id)
+                    && self.picker.is_none()
+                    && !self.chats.is_empty()
+                    && self.showing(id, self.index(id)) =>
             {
                 return self.update(Msg::Paste(self.index(id)));
             }

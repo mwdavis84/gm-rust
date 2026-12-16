@@ -52,6 +52,7 @@ struct State {
     width: f32,
     revision: u64,
     ends: Vec<f32>,
+    visible: Cell<(usize, usize)>,
     items: RefCell<HashMap<usize, Item>>,
 }
 impl State {
@@ -74,6 +75,11 @@ impl List<'_> {
     ) -> Range<usize> {
         let state = tree.state.downcast_ref::<State>();
         let range = state.range(viewport.y - layout.bounds().y, viewport.height);
+        let top = viewport.y - layout.bounds().y;
+        state.visible.set((
+            state.ends.partition_point(|y| *y <= top),
+            (state.ends.partition_point(|y| *y < top + viewport.height) + 1).min(self.len),
+        ));
         let mut slots = state.items.borrow_mut();
         slots.retain(|i, _| range.contains(i));
         for i in range.clone() {
@@ -135,6 +141,27 @@ impl Widget<Msg, Theme, Renderer> for List<'_> {
             distance.set(state.offset(self.len) - state.offset(*j));
         }
         layout::Node::new(Size::new(w, state.ends.last().copied().unwrap_or_default()))
+    }
+    fn operate(
+        &mut self,
+        t: &mut Tree,
+        l: Layout<'_>,
+        r: &Renderer,
+        op: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        let state = t.state.downcast_ref::<State>();
+        let b = l.bounds();
+        let (start, end) = state.visible.get();
+        let mut items = state.items.borrow_mut();
+        for i in start..end.min(self.len) {
+            if let Some(item) = items.get_mut(&i) {
+                let layout =
+                    Layout::with_offset(Vector::new(b.x, b.y + state.offset(i)), &item.node);
+                item.view
+                    .as_widget_mut()
+                    .operate(&mut item.tree, layout, r, op);
+            }
+        }
     }
     fn update(
         &mut self,

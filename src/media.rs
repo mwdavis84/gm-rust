@@ -38,7 +38,18 @@ pub fn original_key(key: &str) -> String {
         format!("original:{key}")
     }
 }
+fn pack_icon(img: ::image::DynamicImage, light: bool) -> ::image::DynamicImage {
+    let (w, h) = (img.width(), img.height());
+    if h < 2 || h * 2 < w * 3 {
+        return img;
+    }
+    img.crop_imm(0, if light { h - h / 2 } else { 0 }, w, h / 2)
+}
+#[cfg(test)]
 fn decode(data: Bytes, original: bool) -> Option<Arc<Frames>> {
+    decode_part(data, original, None)
+}
+fn decode_part(data: Bytes, original: bool, pack: Option<bool>) -> Option<Arc<Frames>> {
     let mut limits = ::image::Limits::default();
     limits.max_alloc = Some(128 * 1024 * 1024);
     limits.max_image_width = Some(10000);
@@ -49,7 +60,7 @@ fn decode(data: Bytes, original: bool) -> Option<Arc<Frames>> {
     let mut reduced_still = false;
     let mut frames = vec![];
     let mut bytes = 0;
-    if input.format() == Some(ImageFormat::Gif) {
+    if pack.is_none() && input.format() == Some(ImageFormat::Gif) {
         let mut decoder = GifDecoder::new(input.into_inner()).ok()?;
         decoder.set_limits(limits).ok()?;
         let (w, h) = decoder.dimensions();
@@ -99,7 +110,10 @@ fn decode(data: Bytes, original: bool) -> Option<Arc<Frames>> {
         }));
     } else {
         input.limits(limits);
-        let img = input.decode().ok()?;
+        let mut img = input.decode().ok()?;
+        if let Some(light) = pack {
+            img = pack_icon(img, light)
+        }
         let pixels = if !original && img.width().max(img.height()) > 1200 {
             reduced_still = true;
             img.thumbnail(1200, 1200)
@@ -147,7 +161,14 @@ impl Pool {
     }
     pub fn load(epoch: u64, service: Service, key: String, data: Option<Bytes>) -> Task<Msg> {
         let original = key.starts_with("original:");
-        let url = key.strip_prefix("original:").unwrap_or(&key).to_owned();
+        let (url, pack) = if let Some(url) = key.strip_prefix("pack-light:") {
+            (url, Some(true))
+        } else if let Some(url) = key.strip_prefix("pack-dark:") {
+            (url, Some(false))
+        } else {
+            (key.strip_prefix("original:").unwrap_or(&key), None)
+        };
+        let url = url.to_owned();
         Task::perform(
             async move {
                 let bytes = match data {
@@ -156,7 +177,7 @@ impl Pool {
                 };
                 static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
                 let _permit = DECODERS.acquire().await.ok()?;
-                tokio::task::spawn_blocking(move || decode(bytes, original))
+                tokio::task::spawn_blocking(move || decode_part(bytes, original, pack))
                     .await
                     .ok()?
             },
@@ -337,6 +358,18 @@ impl Widget<Msg, Theme, Renderer> for Surface {
 mod tests {
     use super::*;
     use ::image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+    #[test]
+    fn pack_sprites_select_contrasting_half() {
+        let sprite =
+            ::image::DynamicImage::ImageLuma8(::image::GrayImage::from_fn(16, 32, |_, y| {
+                ::image::Luma([if y < 16 { 0 } else { 255 }])
+            }));
+        for light in [true, false] {
+            let icon = pack_icon(sprite.clone(), light).into_luma8();
+            assert_eq!(icon.dimensions(), (16, 16));
+            assert!(icon.iter().all(|&px| px == if light { 255 } else { 0 }));
+        }
+    }
     #[test]
     fn original_decodes_independently_of_thumbnail_limit() {
         let mut bytes = Cursor::new(Vec::new());

@@ -56,6 +56,15 @@ impl App {
     pub(super) fn compose_box(&self, id: Id, i: usize, c: &Chat, p: Colors) -> View<'static> {
         let mut above = column![].spacing(3);
         let mut panel_content = column![];
+        if let Some(r) = &c.reply {
+            panel_content = panel_content.push(
+                row![
+                    people::quote_card(r, p),
+                    tool(CLOSE, "Cancel reply", Msg::Desk(Cmd::CancelReply(i)), p)
+                ]
+                .align_y(Center),
+            );
+        }
         if let Some(n) = c.sending_images() {
             above = above.push(
                 text(format!(

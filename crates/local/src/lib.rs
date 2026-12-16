@@ -26,6 +26,7 @@ impl Default for LocalService {
         let me = user("Jamie Taylor");
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
+            reply: None,
             links: vec![],
             id: format!("seed-{ago}"),
             author: user(name),
@@ -123,6 +124,7 @@ impl Default for LocalService {
         .enumerate()
         .map(|(i, (name, kind, messages, unread))| Thread {
             info: Conversation {
+                peer: (kind == Kind::Direct).then(|| user(name).id),
                 id: format!("local-{i}"),
                 name: name.into(),
                 kind,
@@ -182,6 +184,13 @@ impl Default for LocalService {
                 }
             }
             past.append(&mut t.messages);
+            if t.info.kind == Kind::Direct {
+                for m in &mut past {
+                    if m.author.id != me.id {
+                        m.author = user(&t.info.name)
+                    }
+                }
+            }
             t.messages = past;
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
@@ -228,6 +237,81 @@ impl ChatService for LocalService {
                 ..t.info.clone()
             })
             .collect())
+    }
+    async fn mark_read(&self, id: &str, _last: &str) {
+        let _ = self.with_thread(id, |t| {
+            t.info.unread = 0;
+            Ok(())
+        });
+    }
+    async fn direct(&self, u: &User) -> Result<Conversation> {
+        if *u == self.me {
+            return Err("Choose another person".into());
+        }
+        let mut threads = self.threads()?;
+        if let Some(t) = threads.iter().find(|t| t.info.peer.as_ref() == Some(&u.id)) {
+            return Ok(t.info.clone());
+        }
+        let info = Conversation {
+            id: format!("dm:{}", u.id),
+            name: u.name.clone(),
+            peer: Some(u.id.clone()),
+            photo: u.photo.clone(),
+            kind: Kind::Direct,
+            avatar: None,
+            default_reaction: Icon::default(),
+            latest: None,
+            unread: 0,
+        };
+        threads.push(Thread {
+            info: info.clone(),
+            messages: vec![],
+        });
+        Ok(info)
+    }
+    async fn shared_groups(&self, user: &str) -> Result<Vec<SharedGroup>> {
+        Ok(self
+            .threads()?
+            .iter()
+            .filter(|t| {
+                t.info.kind != Kind::Direct
+                    && (user == self.me.id
+                        || t.messages.iter().any(|m| {
+                            m.author.id == user
+                                || m.reactions
+                                    .iter()
+                                    .any(|r| r.users.iter().any(|id| id == user))
+                        }))
+            })
+            .map(|t| SharedGroup {
+                id: t.info.id.clone(),
+                name: t.info.name.clone(),
+                photo: t.info.photo.clone(),
+            })
+            .collect())
+    }
+    async fn quote(&self, id: &str, mid: &str) -> Option<Message> {
+        self.with_thread(id, |t| Ok(t.messages.iter().find(|m| m.id == mid).cloned()))
+            .ok()
+            .flatten()
+    }
+    async fn delete(&self, id: &str, mid: &str) -> Result<()> {
+        self.with_thread(id, |t| {
+            let pos = t
+                .messages
+                .iter()
+                .position(|m| m.id == mid && m.author.id == self.me.id)
+                .ok_or("Only your own messages can be deleted")?;
+            t.messages.remove(pos);
+            for m in &mut t.messages {
+                if let Some(reply) = &mut m.reply
+                    && reply.id == mid
+                {
+                    reply.text = "Message deleted".into();
+                }
+            }
+            Ok(())
+        })
     }
     async fn history(&self, id: &str) -> Result<Vec<Message>> {
         self.with_thread(id, |t| {
@@ -333,8 +417,12 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                reply: draft.reply,
                 links: vec![],
-                id: format!("{id}-{}", t.messages.len()),
+                id: format!(
+                    "{id}-{}",
+                    Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                ),
                 author: self.me.clone(),
                 timestamp: Utc::now().timestamp(),
                 body: draft.body,

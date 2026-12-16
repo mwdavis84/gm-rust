@@ -1,0 +1,440 @@
+use super::*;
+use crate::notifications::{Notice, Notifier, snippet};
+use chat_service::{Reply, SharedGroup};
+use std::time::Instant;
+
+#[derive(Clone)]
+pub struct Inbox {
+    pub rows: Vec<Conversation>,
+    pub warning: String,
+}
+pub async fn inbox(s: Service) -> Result<Inbox, String> {
+    let (groups, direct) = tokio::join!(s.refresh_conversations(), s.directs());
+    let (mut rows, warning) = match (groups, direct) {
+        (Ok(mut a), Ok(b)) => {
+            a.extend(b);
+            (a, String::new())
+        }
+        (Ok(a), Err(e)) => (a, format!("Direct messages unavailable. {e}")),
+        (Err(e), Ok(b)) if !b.is_empty() => (b, format!("Groups unavailable. {e}")),
+        (Err(e), _) => return Err(e),
+    };
+    rows.sort_by_key(|r| std::cmp::Reverse(r.latest.as_ref().map(|m| m.timestamp)));
+    Ok(Inbox { rows, warning })
+}
+pub enum Panel {
+    Profile(User),
+    Members(usize),
+    Common(User),
+    Delete(usize, String),
+}
+#[derive(Default)]
+pub struct Desktop {
+    pub open: bool,
+    pub narrow: bool,
+    pub transition: Option<Instant>,
+    pub panel: Option<(Id, Panel, Instant)>,
+    pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
+    pub seeking: HashMap<Id, (usize, String)>,
+    pub notifier: Option<Arc<dyn Notifier>>,
+    pub pending_events: Vec<(String, Message)>,
+}
+#[derive(Clone)]
+pub enum Command {
+    Size(Id, f32),
+    Back,
+    MarkAll,
+    Profile(Id, User),
+    Common(Id, User),
+    Members(Id, usize),
+    Close,
+    Dm(Id, User),
+    Direct(u64, Result<Box<Conversation>, String>),
+    Shared(u64, String, Result<Vec<SharedGroup>, String>),
+    OpenGroup(String),
+    Reply(Id, usize, String),
+    CancelReply(usize),
+    Lookup(usize, String),
+    Quote(u64, usize, String, Option<Box<Message>>),
+    Jump(Id, usize, String),
+    Delete(Id, usize, String),
+    Confirm,
+    Deleted(u64, usize, String, Result<(), String>),
+    Ready(u64, usize, Notice),
+    Delivery(u64, Result<(), String>),
+}
+impl Entry {
+    pub fn brief(&self) -> String {
+        if self.body.trim().is_empty() {
+            if matches!(self.media, Some(Media::Video { .. })) {
+                "Video".into()
+            } else {
+                "Photo".into()
+            }
+        } else {
+            snippet(&self.body)
+        }
+    }
+    pub fn as_reply(&self) -> Reply {
+        Reply {
+            id: self.id.clone(),
+            base: self
+                .reply
+                .as_ref()
+                .map_or_else(|| self.id.clone(), |r| r.base.clone()),
+            sender: self.name.clone(),
+            text: self.brief(),
+        }
+    }
+}
+impl Desktop {
+    pub fn animated(&self) -> bool {
+        self.transition.is_some()
+            || self
+                .panel
+                .as_ref()
+                .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
+    }
+    pub fn reset(&mut self) {
+        self.open = false;
+        self.transition = None;
+        self.panel = None;
+        self.shared.clear();
+        self.seeking.clear();
+        self.pending_events.clear();
+    }
+}
+impl App {
+    pub fn showing(&self, id: Id, i: usize) -> bool {
+        if id == self.main {
+            self.desktop.open && self.current == i
+        } else {
+            self.windows.get(&id) == Some(&i)
+        }
+    }
+    pub(super) fn quiet(&self, i: usize) -> bool {
+        std::iter::once(self.main)
+            .chain(self.windows.keys().copied())
+            .any(|id| self.showing(id, i) && !self.fx.unfocused.contains(&id))
+    }
+    pub(super) fn alert(&self, i: usize, m: &Message) -> Task<Msg> {
+        if self.desktop.notifier.is_none() || self.quiet(i) || m.author.id == self.active.me.id {
+            return Task::none();
+        }
+        let c = &self.chats[i];
+        let title = snippet(&c.name);
+        let content = if m.body.trim().is_empty() {
+            if matches!(m.media, Some(Media::Video { .. })) {
+                "Video".into()
+            } else {
+                "Photo".into()
+            }
+        } else {
+            snippet(&m.body)
+        };
+        let preview = if c.group {
+            snippet(&format!("{}: {}", m.author.name, content))
+        } else {
+            content
+        };
+        let epoch = self.epoch;
+        let svc = self.active.service.clone();
+        let url = m
+            .author
+            .photo
+            .as_ref()
+            .or(c.photo.as_ref())
+            .map(|s| svc.image_key(s, Some(96)));
+        Task::perform(
+            async move {
+                let photo = if let Some(key) = url {
+                    tokio::time::timeout(std::time::Duration::from_millis(1200), svc.image(&key))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                } else {
+                    None
+                };
+                Notice {
+                    title,
+                    preview,
+                    photo,
+                }
+            },
+            move |n| Msg::Desk(Command::Ready(epoch, i, n)),
+        )
+    }
+    pub(super) fn seek(&mut self, i: usize) -> Task<Msg> {
+        let mut older = false;
+        let Some(c) = self.chats.get(i) else {
+            return Task::none();
+        };
+        self.desktop.seeking.retain(|id, (j, mid)| {
+            if i != *j {
+                return true;
+            }
+            if c.known.contains(mid) {
+                self.fx.jump(*id, Some(mid.clone()));
+                return false;
+            }
+            if c.loading || c.paging {
+                return true;
+            }
+            if c.entries
+                .front()
+                .is_some_and(|first| !self.active.service.may_precede(mid, &first.id))
+            {
+                return false;
+            }
+            if c.more && !c.page_error {
+                older = true;
+                return true;
+            }
+            false
+        });
+        if older {
+            return self.update(Msg::Older(self.epoch, i));
+        }
+        Task::none()
+    }
+    fn choose(&mut self, i: usize) -> Task<Msg> {
+        self.desktop.panel = None;
+        self.search.clear();
+        let pos = self
+            .filtered()
+            .iter()
+            .position(|x| *x == i)
+            .unwrap_or_default();
+        Task::batch([
+            window::gain_focus(self.main),
+            self.sidebar.reveal(pos),
+            self.update(Msg::Select(i)),
+        ])
+    }
+    pub(super) fn desktop_action(&mut self, action: Command) -> Task<Msg> {
+        use Command::*;
+        let epoch = self.epoch;
+        let service = self.active.service.clone();
+        match action {
+            Size(id, w) if id == self.main => {
+                self.desktop.narrow = w < 600.;
+                self.desktop.transition = None;
+            }
+            Back => {
+                if self.desktop.open && self.desktop.narrow {
+                    self.desktop.transition = Some(Instant::now())
+                }
+                self.desktop.open = false;
+                self.layers.remove(self.main);
+                self.fx.clear(self.main);
+                self.picker = None;
+                self.desktop.seeking.remove(&self.main);
+                let pos = self
+                    .filtered()
+                    .iter()
+                    .position(|i| *i == self.current)
+                    .unwrap_or_default();
+                return self.sidebar.reveal(pos);
+            }
+            MarkAll => {
+                let mut markers = Vec::new();
+                for c in &mut self.chats {
+                    c.unread = 0;
+                    if let Some(m) = c.entries.back() {
+                        c.last_read = Some(m.id.clone());
+                        markers.push((c.id.clone(), m.id.clone()))
+                    }
+                }
+                return Task::future(async move {
+                    service.mark_all_read(&markers).await;
+                    Msg::Done
+                });
+            }
+            Profile(id, u) => {
+                self.fx.hover = None;
+                let uid = u.id.clone();
+                self.desktop.panel = Some((id, Panel::Profile(u), Instant::now()));
+                if uid != self.active.me.id && !matches!(self.desktop.shared.get(&uid), Some(Ok(_)))
+                {
+                    self.desktop.shared.remove(&uid);
+                    return Task::perform(
+                        async move {
+                            let res = service.shared_groups(&uid).await;
+                            (uid, res)
+                        },
+                        move |(uid, r)| Msg::Desk(Shared(epoch, uid, r)),
+                    );
+                }
+            }
+            Shared(e, uid, r) if e == epoch => {
+                self.desktop.shared.insert(uid, r);
+            }
+            Common(id, u) => self.desktop.panel = Some((id, Panel::Common(u), Instant::now())),
+            Members(id, i) => {
+                self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
+                return self.roster(i);
+            }
+            Close => self.desktop.panel = None,
+            OpenGroup(key) => {
+                if let Some(i) = self.chats.iter().position(|c| c.id == key && c.group) {
+                    return self.choose(i);
+                }
+                self.desktop.panel = None;
+                self.status = "This group is not in the active chat list.".into();
+            }
+            Dm(id, u) if u.id != self.active.me.id && self.showing(id, self.index(id)) => {
+                if let Some(i) = self
+                    .chats
+                    .iter()
+                    .position(|c| c.peer.as_ref() == Some(&u.id))
+                {
+                    return self.choose(i);
+                }
+                self.desktop.panel = None;
+                return Task::perform(async move { service.direct(&u).await }, move |r| {
+                    Msg::Desk(Direct(epoch, r.map(Box::new)))
+                });
+            }
+            Direct(e, r) if e == epoch => match r {
+                Ok(info) => {
+                    let i = self
+                        .chats
+                        .iter()
+                        .position(|c| c.id == info.id)
+                        .unwrap_or_else(|| {
+                            self.chats.push(Chat::from_info(*info, &self.active.me.id));
+                            self.chats.len() - 1
+                        });
+                    return self.choose(i);
+                }
+                Err(e) => self.status = e,
+            },
+            Reply(id, i, mid) => {
+                self.fx.menu = None;
+                let c = &mut self.chats[i];
+                c.reply = c.entries.iter().find(|m| m.id == mid).map(Entry::as_reply);
+                return operation::focus(if id == self.main {
+                    "compose".into()
+                } else {
+                    format!("compose-{i}")
+                });
+            }
+            CancelReply(i) => self.chats[i].reply = None,
+            Lookup(i, mid) => {
+                let c = &mut self.chats[i];
+                if c.known.contains(&mid)
+                    || c.quotes.contains_key(&mid)
+                    || !c.quoting.insert(mid.clone())
+                {
+                    return Task::none();
+                }
+                let key = c.id.clone();
+                return Task::perform(
+                    async move {
+                        static QUOTES: tokio::sync::Semaphore =
+                            tokio::sync::Semaphore::const_new(3);
+                        let _permit = QUOTES.acquire().await.ok();
+                        let r = service.quote(&key, &mid).await.map(Box::new);
+                        (mid, r)
+                    },
+                    move |(mid, m)| Msg::Desk(Quote(epoch, i, mid, m)),
+                );
+            }
+            Quote(e, i, mid, result) if e == epoch => {
+                let c = &mut self.chats[i];
+                c.quoting.remove(&mid);
+                let r = result
+                    .map(|m| Entry::from_message(*m, &self.active.me.id).as_reply())
+                    .unwrap_or_else(|| chat_service::Reply {
+                        id: mid.clone(),
+                        text: "Original message unavailable".into(),
+                        ..Default::default()
+                    });
+                c.quotes.insert(mid.clone(), r);
+                for m in &mut c.entries {
+                    if m.reply.as_ref().is_some_and(|r| r.id == mid) {
+                        m.version += 1
+                    }
+                }
+            }
+            Jump(id, i, mid) if self.showing(id, i) => {
+                self.desktop.seeking.insert(id, (i, mid));
+                return self.seek(i);
+            }
+            Delete(id, i, mid) if self.showing(id, i) => {
+                self.fx.menu = None;
+                if self.chats[i].entries.iter().any(|m| m.mine && m.id == mid) {
+                    self.desktop.panel = Some((id, Panel::Delete(i, mid), Instant::now()))
+                }
+            }
+            Confirm => {
+                if let Some((id, Panel::Delete(i, mid), _)) = self.desktop.panel.take()
+                    && self.showing(id, i)
+                {
+                    let c = &mut self.chats[i];
+                    if !c.writing && !c.loading && c.entries.iter().any(|m| m.mine && m.id == mid) {
+                        c.writing = true;
+                        let key = c.id.clone();
+                        return Task::perform(
+                            async move {
+                                let r = service.delete(&key, &mid).await;
+                                (mid, r)
+                            },
+                            move |(mid, r)| Msg::Desk(Deleted(epoch, i, mid, r)),
+                        );
+                    }
+                }
+            }
+            Deleted(e, i, mid, r) if e == epoch => {
+                let c = &mut self.chats[i];
+                c.writing = false;
+                match r {
+                    Err(e) => c.notice = e,
+                    Ok(()) => {
+                        c.entries.retain(|m| m.id != mid);
+                        c.known.remove(&mid);
+                        c.gallery.refresh();
+                        c.revision += 1;
+                        c.snapshot += 1;
+                        if c.reply.as_ref().is_some_and(|r| r.id == mid) {
+                            c.reply = None
+                        }
+                        c.quotes.insert(
+                            mid.clone(),
+                            chat_service::Reply {
+                                id: mid.clone(),
+                                text: "Message deleted".into(),
+                                ..Default::default()
+                            },
+                        );
+                        for entry in &mut c.entries {
+                            if let Some(r) = &mut entry.reply
+                                && r.id == mid
+                            {
+                                r.text = "Message deleted".into()
+                            }
+                        }
+                        if c.entries.is_empty() && c.more {
+                            return self.refresh(i);
+                        }
+                    }
+                }
+            }
+            Ready(e, i, n) if epoch == e && !self.quiet(i) => {
+                if let Some(sink) = self.desktop.notifier.clone() {
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || sink.show(n))
+                                .await
+                                .unwrap_or_else(|_| Err("Notification failed".into()))
+                        },
+                        move |r| Msg::Desk(Delivery(epoch, r)),
+                    );
+                }
+            }
+            Delivery(e, Err(error)) if e == epoch => self.status = error,
+            _ => {}
+        }
+        Task::none()
+    }
+}

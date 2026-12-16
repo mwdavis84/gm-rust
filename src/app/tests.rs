@@ -51,6 +51,8 @@ async fn local() -> App {
     let list = account.service.conversations().await.unwrap();
     let (mut app, task) = App::boot(account, list, None);
     run(&mut app, task).await;
+    let select = app.update(Msg::Select(0));
+    run(&mut app, select).await;
     app
 }
 
@@ -67,6 +69,7 @@ impl chat_service::ChatService for AnotherService {
     }
     async fn conversations(&self) -> Result<Vec<Conversation>, String> {
         Ok(vec![Conversation {
+            peer: None,
             id: "not-a-number".into(),
             name: "Test room".into(),
             kind: Kind::Direct,
@@ -80,6 +83,7 @@ impl chat_service::ChatService for AnotherService {
     async fn history(&self, id: &str) -> Result<Vec<Message>, String> {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
+            reply: None,
             links: vec![],
             id: "a".into(),
             author: self.profile().await?,
@@ -102,6 +106,9 @@ async fn swap_services_and_drop_late_responses() {
     run(&mut app, login).await;
 
     assert_eq!(app.active.me.id, "abc");
+    assert!(!app.desktop.open);
+    let select = app.update(Msg::Select(0));
+    run(&mut app, select).await;
     assert_eq!(app.chats[0].entries[0].body, "Sent by Test user");
     assert!(app.chats[0].entries[0].mine);
     let _ = app.update(Msg::Draft(0, "blocked".into()));
@@ -279,6 +286,7 @@ async fn selecting_a_real_member_tracks_edits_and_protects_against_stale_mention
 }
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
+        reply: None,
         id: id.into(),
         author: User {
             id: "other".into(),
@@ -424,4 +432,158 @@ async fn local_links_resolve_once_without_network() {
     run(&mut app, task).await;
     assert!(app.fx.previews[key].as_ref().unwrap().image.is_some());
     assert!(iced_runtime::task::into_stream(app.update(Msg::Preview(key.into()))).is_none());
+}
+async fn dispatch(app: &mut App, msg: Msg) {
+    let t = app.update(msg);
+    run(app, t).await;
+}
+
+#[tokio::test]
+async fn notifications_obey_the_focused_chat_and_deduplicate_live_events() {
+    use crate::notifications::{Notice, Notifier};
+    #[derive(Default)]
+    struct Sink(std::sync::Mutex<Vec<Notice>>);
+    impl Notifier for Sink {
+        fn show(&self, n: Notice) -> Result<(), String> {
+            self.0.lock().unwrap().push(n);
+            Ok(())
+        }
+    }
+    let mut app = local().await;
+    let sink = Arc::new(Sink::default());
+    app.desktop.notifier = Some(sink.clone());
+    let id = app.main;
+    for msg in [
+        event(&app, 0, "quiet"),
+        Msg::Focused(id, false),
+        event(&app, 0, "background"),
+        Msg::Focused(id, true),
+        event(&app, 1, "different"),
+        event(&app, 1, "different"),
+    ] {
+        dispatch(&mut app, msg).await;
+    }
+    let pop = Id::unique();
+    app.windows.insert(pop, 1);
+    let m = event(&app, 1, "other window");
+    dispatch(&mut app, m).await;
+    let notices = sink.0.lock().unwrap();
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[0].title, app.chats[0].name);
+    assert!(notices[0].preview.contains("Kai: A live message"));
+    assert_eq!(notices[1].title, app.chats[1].name);
+}
+
+#[tokio::test]
+async fn profile_shared_groups_and_narrow_dm_navigation() {
+    let mut app = local().await;
+    let id = app.main;
+    let peer = app.chats[0]
+        .members
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|u| u.id != app.active.me.id)
+        .unwrap()
+        .clone();
+    dispatch(&mut app, Msg::Desk(Command::Size(id, 599.))).await;
+    dispatch(&mut app, Msg::Desk(Command::Profile(id, peer.clone()))).await;
+    assert!(
+        app.desktop.shared[&peer.id]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|g| g.id == app.chats[0].id)
+    );
+    dispatch(&mut app, Msg::Desk(Command::Dm(id, peer.clone()))).await;
+    let i = app.current;
+    assert_eq!(app.chats[i].peer.as_ref(), Some(&peer.id));
+    assert!(!app.chats[i].group);
+    dispatch(&mut app, Msg::Draft(i, "Test DM".into())).await;
+    dispatch(&mut app, Msg::Send(i)).await;
+    assert_eq!(app.filtered()[0], i);
+    assert_eq!(app.chats[i].entries.back().unwrap().body, "Test DM");
+    dispatch(&mut app, Msg::Desk(Command::Back)).await;
+    assert!(!app.desktop.open && app.desktop.transition.is_some());
+    dispatch(&mut app, Msg::Desk(Command::Size(id, 600.))).await;
+    assert!(!app.desktop.narrow);
+    dispatch(&mut app, Msg::Desk(Command::MarkAll)).await;
+    assert!(app.chats.iter().all(|c| c.unread == 0));
+}
+
+#[tokio::test]
+async fn quote_jump_and_delete_require_ownership_and_confirmation() {
+    let mut a = local().await;
+    let id = a.main;
+    let parent = a.chats[0]
+        .entries
+        .iter()
+        .rev()
+        .find(|e| !e.mine)
+        .unwrap()
+        .id
+        .clone();
+    dispatch(&mut a, Msg::Desk(Command::Delete(id, 0, parent.clone()))).await;
+    assert!(a.desktop.panel.is_none());
+    dispatch(&mut a, Msg::Desk(Command::Reply(id, 0, parent.clone()))).await;
+    dispatch(&mut a, Msg::Draft(0, "A reply".into())).await;
+    dispatch(&mut a, Msg::Send(0)).await;
+    assert!(a.chats[0].reply.is_none());
+    let reply = a.chats[0].entries.back().unwrap();
+    assert_eq!(reply.reply.as_ref().unwrap().id, parent);
+    let mid = reply.id.clone();
+    dispatch(&mut a, Msg::Desk(Command::Jump(id, 0, parent.clone()))).await;
+    assert_eq!(a.fx.jumps[&id].1.as_ref(), Some(&parent));
+    dispatch(&mut a, Msg::Desk(Command::Delete(id, 0, mid.clone()))).await;
+    dispatch(&mut a, Msg::Desk(Command::Close)).await;
+    assert!(a.chats[0].known.contains(&mid));
+    dispatch(&mut a, Msg::Desk(Command::Delete(id, 0, mid.clone()))).await;
+    dispatch(&mut a, Msg::Desk(Command::Confirm)).await;
+    assert!(!a.chats[0].known.contains(&mid));
+    assert!(
+        a.active
+            .service
+            .history(&a.chats[0].id)
+            .await
+            .unwrap()
+            .iter()
+            .all(|m| m.id != mid)
+    )
+}
+#[tokio::test]
+async fn quote_jump_pages_until_the_original_is_loaded() {
+    let mut app = local().await;
+    let c = &app.chats[0];
+    let id = app.main;
+    let older = app
+        .active
+        .service
+        .older(&c.id, &c.entries[0].id)
+        .await
+        .unwrap();
+    let mid = older[0].id.clone();
+    dispatch(&mut app, Msg::Desk(Command::Jump(id, 0, mid.clone()))).await;
+    assert!(app.chats[0].known.contains(&mid));
+    assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
+    assert!(app.desktop.seeking.is_empty());
+    assert_eq!(app.chats[0].entries.len(), 2 * PAGE);
+}
+
+#[tokio::test]
+async fn a_reaction_popover_remains_anchored_on_reentry() {
+    let mut app = local().await;
+    let id = app.main;
+    let msg = Msg::Hover(id, 0, "anchor".into(), Icon::default(), true);
+    let start = iced::Point::new(80., 90.);
+    app.fx
+        .pointers
+        .borrow_mut()
+        .insert(id, (start, Default::default()));
+    dispatch(&mut app, msg.clone()).await;
+    app.fx
+        .pointers
+        .borrow_mut()
+        .insert(id, (iced::Point::new(120., 90.), Default::default()));
+    dispatch(&mut app, msg).await;
+    assert_eq!(app.fx.hover.unwrap().1, start);
 }

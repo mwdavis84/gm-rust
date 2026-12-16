@@ -1,0 +1,258 @@
+//! The application owns delivery policy. Platform code only formats a notice.
+use chat_service::Bytes;
+use std::{
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone)]
+pub struct Notice {
+    pub title: String,
+    pub preview: String,
+    pub photo: Option<Bytes>,
+}
+pub trait Notifier: Send + Sync {
+    fn show(&self, notice: Notice) -> Result<(), String>;
+}
+pub struct Native;
+impl Notifier for Native {
+    fn show(&self, n: Notice) -> Result<(), String> {
+        let path = avatar(&n);
+        platform::show(&n, path.as_deref())
+    }
+}
+
+pub fn snippet(text: &str) -> String {
+    let display = crate::compose::Display::new(text);
+    let words = display
+        .shown
+        .replace('\u{2003}', "◆")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.chars().count() > 118 {
+        format!("{}…", words.chars().take(117).collect::<String>())
+    } else {
+        words
+    }
+}
+
+fn avatar(n: &Notice) -> Option<PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("gm-rust")
+        .join("notifications");
+    std::fs::create_dir_all(&root).ok()?;
+    let mut key = std::hash::DefaultHasher::new();
+    if let Some(data) = &n.photo {
+        data.hash(&mut key)
+    } else {
+        n.title.hash(&mut key)
+    }
+    let hash = key.finish();
+    let path = root.join(format!("{hash:016x}.png"));
+    if path.exists() {
+        return Some(path);
+    }
+    let image = n
+        .photo
+        .as_ref()
+        .and_then(|bytes| {
+            let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format()
+                .ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_alloc = Some(40 * 1024 * 1024);
+            limits.max_image_width = Some(4096);
+            limits.max_image_height = Some(4096);
+            reader.limits(limits);
+            Some(
+                reader
+                    .decode()
+                    .ok()?
+                    .resize_to_fill(96, 96, image::imageops::FilterType::Triangle)
+                    .into_rgba8(),
+            )
+        })
+        .unwrap_or_else(|| {
+            image::RgbaImage::from_fn(96, 96, |x, y| {
+                let dx = x as i32 - 48;
+                let y = y as i32;
+                if dx * dx + (y - 34).pow(2) < 16 * 16
+                    || (y > 54 && dx * dx + (y - 89).pow(2) < 33 * 33)
+                {
+                    image::Rgba([255, 255, 255, 255])
+                } else {
+                    image::Rgba([30, 100 + (hash % 70) as u8, 178, 255])
+                }
+            })
+        });
+    image.save(&path).ok()?;
+    if let Ok(entries) = std::fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let file = entry.path();
+            if file.extension().is_some_and(|ext| ext == "png")
+                && entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .is_ok_and(|t| t.elapsed().is_ok_and(|d| d.as_secs() > 86400 * 7))
+            {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+    Some(path)
+}
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use windows::{
+        Data::Xml::Dom::XmlDocument,
+        UI::Notifications::{
+            NotificationSetting, ToastNotification, ToastNotificationManager as Manager,
+        },
+        Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
+        core::HSTRING,
+    };
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    const APP: &str = "GmRust.Desktop";
+    fn escape(s: &str) -> String {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    }
+    fn template(n: &Notice, path: Option<&Path>) -> String {
+        let logo = path
+            .and_then(|p| url::Url::from_file_path(p).ok())
+            .map(|u| {
+                format!(
+                    r#"<image placement="appLogoOverride" hint-crop="circle" src="{}"/>"#,
+                    escape(u.as_str())
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            r#"<toast><visual><binding template="ToastGeneric">{logo}<text hint-style="base" hint-maxLines="1">{}</text><text hint-maxLines="2">{}</text></binding></visual></toast>"#,
+            escape(&n.title),
+            escape(&n.preview)
+        )
+    }
+
+    struct Apartment;
+    impl Apartment {
+        fn enter() -> windows::core::Result<Self> {
+            // Native notifications run on a blocking worker with a paired WinRT lifetime.
+            unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+            Ok(Self)
+        }
+    }
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            unsafe { RoUninitialize() }
+        }
+    }
+
+    fn deliver(n: &Notice, path: Option<&Path>, tag: Option<&str>) -> Result<(), String> {
+        let key = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP}"))
+            .map_err(|_| "Could not register notifications")?
+            .0;
+        key.set_value("DisplayName", &"gm-rust")
+            .map_err(|_| "Could not name notification sender")?;
+        let app = HSTRING::from(APP);
+        let notifier =
+            Manager::CreateToastNotifierWithId(&app).map_err(|e| format!("Create {e}"))?;
+        if let Ok(setting) = notifier.Setting()
+            && setting != NotificationSetting::Enabled
+        {
+            return Err("Windows notifications are disabled for gm-rust".into());
+        }
+        let doc = XmlDocument::new().map_err(|e| e.to_string())?;
+        doc.LoadXml(&HSTRING::from(template(n, path)))
+            .map_err(|e| e.to_string())?;
+        let toast = ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
+        if let Some(tag) = tag {
+            toast.SetTag(&tag.into()).map_err(|e| e.to_string())?;
+            toast.SetGroup(&"tests".into()).map_err(|e| e.to_string())?;
+        }
+        notifier.Show(&toast).map_err(|e| format!("Show {e}"))
+    }
+    pub fn show(n: &Notice, path: Option<&Path>) -> Result<(), String> {
+        let _apt = Apartment::enter().map_err(|e| e.to_string())?;
+        deliver(n, path, None)
+    }
+    #[test]
+    fn escapes_chat_text_and_limits_the_preview() {
+        let xml = template(
+            &Notice {
+                title: "A & B".into(),
+                preview: "<img/>".into(),
+                photo: None,
+            },
+            None,
+        );
+        assert!(
+            xml.contains("A &amp; B")
+                && xml.contains("&lt;img/&gt;")
+                && xml.contains("hint-maxLines=\"2\"")
+        );
+    }
+    #[test]
+    #[ignore = "Displays a synthetic Windows notification and verifies it in Action Center"]
+    fn windows_toast_roundtrip() {
+        let _apt = Apartment::enter().unwrap();
+        let n = Notice {
+            title: "Blue Ridge Crew".into(),
+            preview: "Maya: This is a local gm-rust notification test.".into(),
+            photo: None,
+        };
+        let path = avatar(&n).unwrap();
+        let tag = HSTRING::from(format!("test{}", std::process::id()));
+        let app = HSTRING::from(APP);
+        deliver(&n, Some(&path), Some(&tag.to_string())).unwrap();
+        let history = Manager::History().unwrap();
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let list = history.GetHistoryWithId(&app).unwrap();
+            for i in 0..list.Size().unwrap() {
+                let toast = list.GetAt(i).unwrap();
+                if toast.Tag().unwrap() == tag {
+                    let xml = toast.Content().unwrap().GetXml().unwrap().to_string();
+                    history
+                        .RemoveGroupedTagWithId(&tag, &"tests".into(), &app)
+                        .unwrap();
+                    assert!(
+                        xml.contains(&n.title)
+                            && xml.contains(&n.preview)
+                            && xml.contains("appLogoOverride")
+                    );
+                    return;
+                }
+            }
+        }
+        panic!("Windows accepted the toast but it did not reach notification history")
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod platform {
+    use super::*;
+    pub fn show(n: &Notice, path: Option<&Path>) -> Result<(), String> {
+        let mut notification = notify_rust::Notification::new();
+        notification
+            .appname("gm-rust")
+            .summary(&n.title)
+            .body(&n.preview);
+        if let Some(src) = path.and_then(Path::to_str) {
+            notification.image_path(src);
+        }
+        notification.show().map(|_| ()).map_err(|e| e.to_string())
+    }
+}

@@ -24,6 +24,7 @@ This builds the desktop app without the GroupMe adapter. The local account, conv
 
 | Shortcut | Action |
 | --- | --- |
+| Tab / Shift+Tab | Move focus within the active window or dialog. Space or Enter activates a focused button |
 | Ctrl+K | Focus chat search |
 | Enter | Open the first search result or send a message |
 | Shift+Enter | Insert a line break. The composer wraps, grows to four lines, then scrolls vertically |
@@ -36,16 +37,20 @@ This builds the desktop app without the GroupMe adapter. The local account, conv
 
 ## Windows OAuth development
 
-The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. After sign-in, the app refreshes the group list and loads the newest 40 messages of the selected group. Pull down at the top of the chat list or use its refresh icon to refresh manually. Scroll up for older messages. Reopening a conversation after two minutes also refreshes it. **Sending or reacting in a connected group changes the real conversation.** Sign out to return to the local account.
+The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the local account.
+
+Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation. Below 600 logical pixels the main window shows one pane at a time. The back arrow or Escape returns to chats.
+
+[Desktop notifications](src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. The OS may display previews on the lock screen. Windows registers the per-user application identity `HKCU\Software\Classes\AppUserModelId\GmRust.Desktop`. Avatar thumbnails are stored in `%LOCALAPPDATA%\gm-rust\notifications` and pruned after a week when new thumbnails are written. Signing out leaves these files and delivered notifications in place.
 
 The [live service](crates/groupme/src/api/push.rs) subscribes to the signed-in user's [GroupMe Faye channel](https://dev.groupme.com/tutorials/push) over WebSocket. It tries HTTP long-polling if the socket disconnects. If both transports fail, it periodically refreshes the group list and open chats while reconnecting. Read counts start from GroupMe's group summary. Reaching the newest messages in a focused chat saves a local marker for this account. This does not send read receipts to GroupMe. While reading older messages, use the bottom-right arrow to return to the latest messages. Blue indicates unread messages.
 
-Hover a reaction count for the names of participants. Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). Search across the catalog or jump between packs using the bottom strip. The composer picker stays open for multiple selections. Messages containing only PowerUps display as larger stickers. Backspace removes one at a time. The editor keeps the wire conversion separate from the on-screen graphemes.
+Hover a reaction count for an anchored list of participant names and avatars. Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). Search across the catalog or jump between packs using the bottom strip. Pack icons use the contrasting half of each two-theme image. The composer picker stays open for multiple selections. Messages containing only PowerUps display as larger stickers. Backspace removes one at a time. The editor keeps the wire conversion separate from the on-screen graphemes.
 
 ## Attachments, mentions and gallery
 
 - Choose multiple files with the image button, drop images on a chat, or paste a bitmap. The composer accepts ten images per draft, up to 20 MiB each. Scroll the card strip to see more. Click a card to inspect it or use its circled X to remove it. Pasted bitmaps become PNGs. The picker preserves JPEG, PNG, WebP and GIF bytes, including any embedded metadata. Only Send starts a [GroupMe image upload](https://dev.groupme.com/docs/image_service). The client uploads each file and submits one message with the returned URLs. An interrupted send can leave uploaded files on the image service.
-- Type `@` to load the group roster. Select a name by click or keyboard. Sent and received [mention attachments](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/attachments/) use IDs and text ranges. Mentions appear in bold in history. Edits inside a name unlink it.
+- Opening a group fetches its roster asynchronously. Type `@` to search the roster. Select a name by click or keyboard. Sent and received [mention attachments](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/attachments/) use IDs and text ranges. Mentions appear in bold in history. Edits inside a name unlink it.
 - Open the gallery from the chat header. The [gallery service](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/gallery/) pages independently from message history using the oldest gallery timestamp. The local Blue Ridge Crew fixture has more than 100 gallery entries to exercise scrolling.
 - Click an image, GIF or photo avatar to open the same [viewer](src/viewer.rs). Use the wheel, zoom buttons or two-finger pinch on supported touchscreens. Drag to pan and click the percentage to reset. The viewer requests the original image and bypasses chat thumbnail downsampling for stills. Tap once to toggle the caption. **Jump to message** appears when that message is in the open conversation's loaded history. The download button saves the original file. Escape returns to the gallery or conversation.
 - Web links open in the default browser. The first link in a visible message gets a preview from GroupMe's `/v1/urls/preview` endpoint. Embedded HTML is discarded. GroupMe-hosted preview images load automatically. **Load image** contacts the indicated external host directly, which can reveal your IP address to that host.
@@ -97,10 +102,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The optional Windows certificate test binds both loopback addresses on port 47831. It never contacts GroupMe.
+The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional Windows certificate test binds both loopback addresses on port 47831. It never contacts GroupMe.
 
 ```powershell
 cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
 ```
 
-macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Live direct messages, push updates, notifications and persistent sessions are future work. Local mode includes direct conversations and image attachments.
+macOS and Linux builds have not been validated. Their OAuth listeners still need implementation. Desktop alerts on those platforms use [notify-rust](https://docs.rs/notify-rust/latest/notify_rust/struct.Notification.html). Authentication does not persist across restarts. GroupMe may reject DM writes or deletion for a specific session or message. Failed sends restore the draft. Local mode includes direct conversations and image attachments.

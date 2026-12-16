@@ -17,7 +17,7 @@ pub struct Activity {
     pub moving: HashSet<Id>,
     pub unfocused: HashSet<Id>,
     pub jumps: HashMap<Id, (u64, Option<String>)>,
-    pub menu: Option<(Id, Point, String)>,
+    pub menu: Option<(Id, Point, String, String)>,
     pub hover_version: u64,
     pub hover: Option<(Id, Point, usize, String, Icon)>,
     pub burst: Option<(Id, Point, Icon, Instant)>,
@@ -88,7 +88,7 @@ impl App {
         std::iter::once(self.main)
             .chain(self.windows.keys().copied())
             .any(|id| {
-                self.index(id) == i
+                self.showing(id, i)
                     && !self.fx.unfocused.contains(&id)
                     && !self.layers.open(id)
                     && (!self.fx.away.contains(&id) || self.fx.moving.contains(&id))
@@ -157,14 +157,31 @@ impl App {
             Live::Resync => return self.sync_list(),
             Live::Message(id, m) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == id) {
-                    return self.arrival(i, *m);
+                    if self.chats[i].known.contains(&m.id)
+                        || self.chats[i].entries.back().is_some_and(|e| e.id == m.id)
+                    {
+                        return Task::none();
+                    }
+                    let notify = self.alert(i, &m);
+                    return Task::batch([notify, self.arrival(i, *m)]);
+                }
+                if self.desktop.pending_events.len() < 64
+                    && !self
+                        .desktop
+                        .pending_events
+                        .iter()
+                        .any(|(key, post)| key == &id && post.id == m.id)
+                {
+                    self.desktop.pending_events.push((id, *m));
                 }
                 return self.sync_list();
             }
             Live::Changed(id) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == id) {
                     self.chats[i].updated = None;
-                    if self.current == i || self.windows.values().any(|j| *j == i) {
+                    if (self.desktop.open && self.current == i)
+                        || self.windows.values().any(|j| *j == i)
+                    {
                         return self.refresh(i);
                     }
                 }
@@ -183,14 +200,14 @@ impl App {
         self.fx.refreshing = true;
         let epoch = self.epoch;
         let service = self.active.service.clone();
-        Task::perform(
-            async move { service.refresh_conversations().await },
-            move |res| Msg::Synced(epoch, res),
-        )
+        Task::perform(desktop::inbox(service), move |res| Msg::Synced(epoch, res))
     }
     pub(super) fn merge_groups(&mut self, rows: Vec<Conversation>) -> Task<Msg> {
         self.status.clear();
-        let mut refresh = HashSet::from([self.current]);
+        let mut refresh = HashSet::new();
+        if self.desktop.open {
+            refresh.insert(self.current);
+        }
         refresh.extend(self.windows.values().copied());
         for row in rows {
             let fresh = Chat::from_info(row, &self.active.me.id);
@@ -205,7 +222,10 @@ impl App {
                 c.photo = fresh.photo;
                 c.subtitle = fresh.subtitle;
                 c.default_reaction = fresh.default_reaction;
-                c.members = None;
+                c.peer = fresh.peer;
+                if c.group && !c.loading_members {
+                    c.members = None;
+                }
                 c.revision += 1;
                 let head = fresh.entries.back();
                 let old = c.entries.back();
@@ -228,14 +248,26 @@ impl App {
                 self.chats.push(fresh)
             }
         }
-        let len = self.chats.len();
-        Task::batch(
-            refresh
-                .into_iter()
-                .filter(|i| *i < len)
-                .map(|i| self.refresh(i))
-                .collect::<Vec<_>>(),
-        )
+        let mut tasks = Vec::new();
+        for i in refresh {
+            if i < self.chats.len() {
+                tasks.push(self.refresh(i));
+                tasks.push(self.roster(i));
+            }
+        }
+        for (key, m) in std::mem::take(&mut self.desktop.pending_events) {
+            if let Some(i) = self.chats.iter().position(|c| c.id == key) {
+                tasks.push(self.alert(i, &m));
+                if self.chats[i]
+                    .entries
+                    .back()
+                    .is_none_or(|e| e.timestamp < m.timestamp)
+                {
+                    tasks.push(self.arrival(i, m))
+                }
+            }
+        }
+        Task::batch(tasks)
     }
     pub(super) fn roster(&mut self, i: usize) -> Task<Msg> {
         let c = &mut self.chats[i];

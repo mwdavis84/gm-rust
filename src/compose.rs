@@ -17,7 +17,7 @@ use unicode_segmentation::UnicodeSegmentation;
 type Para = <Renderer as text::Renderer>::Paragraph;
 type View = Element<'static, Msg>;
 pub type Caret = Rc<Cell<Option<(usize, usize)>>>;
-pub const SIZE: f32 = 18.;
+pub const SIZE: f32 = 16.;
 
 #[derive(Default)]
 pub struct Display {
@@ -109,7 +109,7 @@ fn range(t: &Tree, v: &Value) -> (usize, usize) {
         cursor::State::Selection { start, end } => (start, end),
     }
 }
-const LINE: f32 = 24.;
+const LINE: f32 = 22.;
 const PAD: f32 = 4.;
 #[derive(Default)]
 struct Editor {

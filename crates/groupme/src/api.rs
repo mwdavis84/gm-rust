@@ -1,3 +1,4 @@
+mod direct;
 mod previews;
 mod push;
 use crate::cache::{Cache, DAY};
@@ -103,6 +104,8 @@ pub struct Post {
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    reply_id: Option<String>,
+    base_reply_id: Option<String>,
     url: Option<String>,
     preview_url: Option<String>,
     #[serde(default, deserialize_with = "string_value")]
@@ -122,6 +125,7 @@ impl Post {
         let mut body = self.text.unwrap_or_default();
         let mut images = vec![];
         let mut links = vec![];
+        let mut reply = None;
         let mut mentions = vec![];
         for item in self.attachments.iter().filter(|a| a.kind == "mentions") {
             if let (Some(users), Some(loci)) = (&item.user_ids, &item.loci) {
@@ -181,7 +185,16 @@ impl Post {
                         })
                     }
                 }
-                "mentions" | "reply" => {}
+                "reply" => {
+                    if let Some(id) = item.reply_id {
+                        reply = Some(chat_service::Reply {
+                            base: item.base_reply_id.unwrap_or_else(|| id.clone()),
+                            id,
+                            ..Default::default()
+                        })
+                    }
+                }
+                "mentions" => {}
                 _ => body.push_str(&format!(" [{}]", item.kind)),
             }
         }
@@ -212,6 +225,7 @@ impl Post {
         add(default.clone(), self.favorited_by);
         let mut images = images.into_iter();
         Message {
+            reply,
             links,
             id: self.id,
             author: User {
@@ -230,10 +244,11 @@ impl Post {
 }
 #[derive(Deserialize)]
 struct History {
+    #[serde(alias = "direct_messages")]
     messages: Vec<Post>,
 }
 
-fn newer(a: &str, b: &str) -> bool {
+pub(crate) fn newer(a: &str, b: &str) -> bool {
     matches!((a.parse::<u128>(),b.parse::<u128>()),(Ok(x),Ok(y)) if x>y)
 }
 fn numeric(id: &str) -> Result<(), String> {
@@ -306,6 +321,11 @@ fn outgoing(draft: &Draft) -> Result<Value, String> {
     let mut guid = [0u8; 16];
     getrandom::fill(&mut guid).map_err(|_| "Could not create a message ID")?;
     let mut attachments = vec![];
+    if let Some(reply) = &draft.reply {
+        numeric(&reply.id)?;
+        numeric(&reply.base)?;
+        attachments.push(json!({"type":"reply","reply_id":reply.id,"base_reply_id":reply.base}));
+    }
     if !codes.is_empty() {
         attachments.push(json!({"type":"emoji","placeholder":"�","charmap":codes}));
     }
@@ -329,8 +349,30 @@ fn outgoing(draft: &Draft) -> Result<Value, String> {
     )
 }
 
+fn adjust_unread(
+    local: Option<&(String, Option<u64>)>,
+    head: &str,
+    count: Option<u64>,
+    remote: Option<&str>,
+    server: Option<u32>,
+) -> u32 {
+    if let Some((last, baseline)) = local {
+        if head == last || newer(last, head) {
+            return 0;
+        }
+        if remote.is_none_or(|r| newer(last, r))
+            && let (Some(n), Some(b)) = (count, baseline)
+        {
+            let delta = n.saturating_sub(*b).min(u32::MAX as u64) as u32;
+            return delta.min(server.unwrap_or(delta));
+        }
+    }
+    server.unwrap_or_default()
+}
 #[derive(Default)]
 struct Account {
+    dm_keys: std::sync::RwLock<std::collections::HashMap<String, String>>,
+    health: tokio::sync::Notify,
     profile: OnceLock<Profile>,
     cache: OnceLock<Cache>,
     counts: std::sync::RwLock<std::collections::HashMap<String, (String, u64)>>,
@@ -441,21 +483,26 @@ impl Session {
         }
     }
     pub async fn remember(&self, id: &str, last: &str) {
+        self.remember_many(&[(id.into(), last.into())]).await
+    }
+    pub async fn remember_many(&self, markers: &[(String, String)]) {
         let mut reads = self.account.reads.lock().await;
-        let count = self
-            .account
-            .counts
-            .read()
-            .unwrap()
-            .get(id)
-            .filter(|(head, _)| head == last)
-            .map(|(_, n)| *n);
-        if let Some((old, old_count)) = reads.get(id)
-            && (old == last && (old_count.is_some() || count.is_none()) || newer(old, last))
-        {
-            return;
+        for (id, last) in markers {
+            let count = self
+                .account
+                .counts
+                .read()
+                .unwrap()
+                .get(id)
+                .filter(|(head, _)| head == last)
+                .map(|(_, n)| *n);
+            if let Some((old, old_count)) = reads.get(id)
+                && (old == last && (old_count.is_some() || count.is_none()) || newer(old, last))
+            {
+                continue;
+            }
+            reads.insert(id.to_owned(), (last.to_owned(), count));
         }
-        reads.insert(id.to_owned(), (last.to_owned(), count));
         if let Some(cache) = self.account.cache.get() {
             cache.save("read-markers", &*reads).await
         }
@@ -483,19 +530,13 @@ impl Session {
                 if let Some(count) = summary.count {
                     counts.insert(g.id.clone(), (head.clone(), count));
                 }
-                if let Some((last, baseline)) = reads.get(&g.id) {
-                    if head == last || newer(last, head) {
-                        g.unread_count = Some(0);
-                    } else if g
-                        .last_read_message_id
-                        .as_ref()
-                        .is_none_or(|remote| newer(last, remote))
-                        && let (Some(n), Some(b)) = (summary.count, baseline)
-                    {
-                        let delta = n.saturating_sub(*b).min(u32::MAX as u64) as u32;
-                        g.unread_count = Some(delta.min(g.unread_count.unwrap_or(delta)));
-                    }
-                }
+                g.unread_count = Some(adjust_unread(
+                    reads.get(&g.id),
+                    head,
+                    summary.count,
+                    g.last_read_message_id.as_deref(),
+                    g.unread_count,
+                ));
             }
         }
         let mut defs = self.account.defaults.write().unwrap();
@@ -538,8 +579,7 @@ impl Session {
         id: &str,
         before: Option<&str>,
     ) -> Result<Vec<Message>, String> {
-        numeric(id)?;
-        let mut path = format!("groups/{id}/messages?limit={}", chat_service::PAGE);
+        let mut path = self.history_path(id, chat_service::PAGE)?;
         if let Some(cursor) = before {
             numeric(cursor)?;
             path.push_str(&format!("&before_id={cursor}"));
@@ -563,7 +603,7 @@ impl Session {
         path: String,
         body: Option<Value>,
     ) -> Result<reqwest::Response, String> {
-        numeric(id)?;
+        self.conversation_key(id)?;
         let mut req = self
             .http
             .post(format!("{}/{path}", self.base))
@@ -607,7 +647,8 @@ impl Session {
             };
             json!({"like_icon":icon})
         });
-        self.post(id, format!("messages/{id}/{message}/{action}"), body)
+        let key = self.conversation_key(id)?;
+        self.post(id, format!("messages/{key}/{message}/{action}"), body)
             .await?;
         Ok(())
     }
@@ -643,8 +684,8 @@ impl Session {
         id: &str,
         before: Option<&str>,
     ) -> Result<GalleryPage, String> {
-        numeric(id)?;
-        let mut path = format!("conversations/{id}/gallery?acceptFiles=1&limit={GALLERY_PAGE}");
+        let key = self.conversation_key(id)?;
+        let mut path = format!("conversations/{key}/gallery?acceptFiles=1&limit={GALLERY_PAGE}");
         if let Some(ts) = before {
             path.push_str("&before=");
             path.extend(url::form_urlencoded::byte_serialize(ts.as_bytes()));
@@ -725,9 +766,10 @@ impl Session {
     pub async fn publish(&self, id: &str, draft: &Draft) -> Result<Message, String> {
         #[derive(Deserialize)]
         struct Sent {
+            #[serde(alias = "direct_message")]
             message: Post,
         }
-        numeric(id)?;
+        self.conversation_key(id)?;
         let mut payload = outgoing(draft)?;
         for m in &draft.images {
             let Media::Encoded(_, data) = m else {
@@ -739,9 +781,15 @@ impl Session {
                 .unwrap()
                 .push(json!({"type":"image","url":url}));
         }
-        let r = self
-            .post(id, format!("groups/{id}/messages"), Some(payload))
-            .await?;
+        let path = if let Some(peer) = id.strip_prefix("dm:") {
+            let mut direct = payload["message"].take();
+            direct["recipient_id"] = json!(peer);
+            payload = json!({"direct_message":direct});
+            "direct_messages".into()
+        } else {
+            format!("groups/{id}/messages")
+        };
+        let r = self.post(id, path, Some(payload)).await?;
         let sent = r
             .json::<Response<Sent>>()
             .await

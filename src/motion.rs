@@ -26,7 +26,7 @@ struct State {
     height: f32,
     tail: u64,
     jump: u64,
-    animation: Option<(Instant, f32)>,
+    animation: Option<(Instant, f32, f32)>,
     reported: (bool, bool),
 }
 #[derive(Default)]
@@ -107,8 +107,8 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
             set = Some(0.);
         } else if self.tail != s.tail && height > s.height {
             let from = (op.offset + height - s.height).min(op.max);
-            if op.offset <= 2. || s.animation.is_some() {
-                s.animation = Some((Instant::now(), from))
+            if op.offset <= 2. || s.animation.is_some_and(|(_, _, target)| target == 0.) {
+                s.animation = Some((Instant::now(), from, 0.))
             }
             set = Some(from);
         }
@@ -119,10 +119,10 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
         {
             s.jump = *serial;
             if let Some(distance) = to {
-                s.animation = None;
-                set = Some(distance.get() - node.size().height * 0.8);
+                let target = (distance.get() - node.size().height * 0.8).clamp(0., op.max);
+                s.animation = Some((Instant::now(), op.offset, target));
             } else {
-                s.animation = Some((Instant::now(), op.offset));
+                s.animation = Some((Instant::now(), op.offset, 0.));
             }
         }
         if set.is_some() {
@@ -160,22 +160,30 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
             s.animation = None;
         }
         if let Event::Window(iced::window::Event::RedrawRequested(now)) = e
-            && let Some((start, from)) = s.animation
+            && let Some((start, from, target)) = s.animation
         {
-            let y = step(start, from, *now);
-            if y < 0.5 {
+            let y = step(start, from - target, *now);
+            if y.abs() < 0.5 {
                 s.animation = None
             } else {
                 shell.request_redraw()
             }
-            self.scroll(t, l, r, Some(if y < 0.5 { 0. } else { y }));
+            self.scroll(
+                t,
+                l,
+                r,
+                Some(if y.abs() < 0.5 { target } else { target + y }),
+            );
         }
         self.child
             .as_widget_mut()
             .update(&mut t.children[0], e, l, cursor, r, clip, shell, vp);
         let op = self.scroll(t, l, r, None);
         let s = t.state.downcast_mut::<State>();
-        let next = (op.offset > 2., s.animation.is_some());
+        let next = (
+            op.offset > 2.,
+            s.animation.is_some_and(|(_, _, target)| target == 0.),
+        );
         if next != s.reported {
             s.reported = next;
             shell.publish(Msg::Scrolled(self.id, self.chat, next.0, next.1));
@@ -206,6 +214,121 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
         self.child
             .as_widget()
             .mouse_interaction(&t.children[0], l, cursor, vp, r)
+    }
+}
+// Translate the already-sized pane so the message list never reflows during navigation.
+struct Slide<'a> {
+    child: Element<'a, Msg>,
+    offset: f32,
+}
+pub fn slide(child: Element<'_, Msg>, offset: f32) -> Element<'_, Msg> {
+    Element::new(Slide { child, offset })
+}
+impl Widget<Msg, Theme, Renderer> for Slide<'_> {
+    fn size(&self) -> Size<Length> {
+        self.child.as_widget().size()
+    }
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Slide<'static>>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::None
+    }
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.child)]
+    }
+    fn diff(&self, t: &mut Tree) {
+        t.diff_children(std::slice::from_ref(&self.child))
+    }
+    fn layout(&mut self, t: &mut Tree, r: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let pane = self
+            .child
+            .as_widget_mut()
+            .layout(&mut t.children[0], r, limits);
+        let size = pane.size();
+        layout::Node::with_children(
+            size,
+            vec![pane.move_to(iced::Point::new(size.width * self.offset, 0.))],
+        )
+    }
+    fn operate(&mut self, t: &mut Tree, l: Layout<'_>, r: &Renderer, op: &mut dyn Operation) {
+        self.child
+            .as_widget_mut()
+            .operate(&mut t.children[0], l.children().next().unwrap(), r, op)
+    }
+    fn update(
+        &mut self,
+        t: &mut Tree,
+        e: &Event,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        r: &Renderer,
+        clip: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Msg>,
+        vp: &Rectangle,
+    ) {
+        self.child.as_widget_mut().update(
+            &mut t.children[0],
+            e,
+            l.children().next().unwrap(),
+            cursor,
+            r,
+            clip,
+            shell,
+            vp,
+        );
+    }
+    fn draw(
+        &self,
+        t: &Tree,
+        r: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        vp: &Rectangle,
+    ) {
+        self.child.as_widget().draw(
+            &t.children[0],
+            r,
+            theme,
+            style,
+            l.children().next().unwrap(),
+            cursor,
+            vp,
+        )
+    }
+    fn mouse_interaction(
+        &self,
+        t: &Tree,
+        l: Layout<'_>,
+        cursor: mouse::Cursor,
+        vp: &Rectangle,
+        r: &Renderer,
+    ) -> mouse::Interaction {
+        self.child.as_widget().mouse_interaction(
+            &t.children[0],
+            l.children().next().unwrap(),
+            cursor,
+            vp,
+            r,
+        )
+    }
+    fn overlay<'a>(
+        &'a mut self,
+        t: &'a mut Tree,
+        l: Layout<'a>,
+        r: &Renderer,
+        vp: &Rectangle,
+        translation: Vector,
+    ) -> Option<iced::advanced::overlay::Element<'a, Msg, Theme, Renderer>> {
+        self.child.as_widget_mut().overlay(
+            &mut t.children[0],
+            l.children().next().unwrap(),
+            r,
+            vp,
+            translation,
+        )
     }
 }
 pub struct Pull<'a> {

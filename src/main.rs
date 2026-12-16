@@ -6,6 +6,7 @@ mod compose;
 mod flow;
 mod media;
 mod motion;
+mod notifications;
 mod ui;
 mod viewer;
 mod virtual_list;

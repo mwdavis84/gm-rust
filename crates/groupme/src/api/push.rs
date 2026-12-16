@@ -14,6 +14,9 @@ type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 impl Session {
+    pub(crate) fn ping(&self) {
+        self.account.health.notify_one();
+    }
     async fn exchange(&self, ws: &mut Option<Socket>, packet: Option<Value>) -> Option<Vec<Value>> {
         if let Some(stream) = ws {
             if let Some(packet) = packet {
@@ -22,8 +25,17 @@ impl Session {
                     .await
                     .ok()?;
             }
+            let mut checking = false;
             loop {
-                match timeout(WAIT, stream.next()).await.ok()??.ok()? {
+                let frame = tokio::select! {
+                    _=self.account.health.notified(),if !checking=>{
+                        stream.send(Frame::Ping(Default::default())).await.ok()?;
+                        checking=true;continue
+                    }
+                    result=timeout(if checking{Duration::from_secs(8)}else{WAIT},stream.next())=>result.ok()??.ok()?
+                };
+                match frame {
+                    Frame::Pong(_) => checking = false,
                     Frame::Text(text) => return serde_json::from_str(&text).ok(),
                     Frame::Ping(_) => stream.flush().await.ok()?,
                     Frame::Close(_) => return None,
@@ -44,14 +56,22 @@ impl Session {
         } else {
             endpoint
         };
-        let response = self
+        let request = self
             .http
             .post(endpoint)
             .timeout(wait)
             .json(&[packet])
-            .send()
-            .await
-            .ok()?;
+            .send();
+        tokio::pin!(request);
+        // A healthy long poll may have no data for the full 30 s advised above.
+        // On resume give it a 5 s grace period, without opening a second poll.
+        let deadline = Instant::now() + Duration::from_secs(35);
+        let response = tokio::select! {
+            res=&mut request=>res.ok()?,
+            _=self.account.health.notified(),if wait==WAIT=>{
+                tokio::time::timeout_at(deadline,request).await.ok()?.ok()?
+            }
+        };
         response.error_for_status().ok()?.json().await.ok()
     }
 
@@ -61,6 +81,26 @@ impl Session {
         }
         let data = &frame["data"];
         let post = &data["subject"];
+        if data["type"] == "direct_message.create" {
+            let me = &self.account.profile.get()?.id;
+            let sender = post["sender_id"]
+                .as_str()
+                .or_else(|| post["user_id"].as_str())?;
+            let peer = if sender == me {
+                post["recipient_id"].as_str()?
+            } else {
+                sender
+            };
+            numeric(peer).ok()?;
+            let id = format!("dm:{peer}");
+            if let Some(key) = post["conversation_id"].as_str() {
+                self.remember_key(peer, key)
+            }
+            let message = serde_json::from_value::<Post>(post.clone()).ok()?;
+            let m = self.convert(&id, vec![message]).pop()?;
+            self.advance_count(&id, &m.id);
+            return Some(Live::Message(id, Box::new(m)));
+        }
         let id = post["group_id"]
             .as_str()
             .or_else(|| data["group_id"].as_str())
@@ -211,7 +251,11 @@ impl Session {
                     return;
                 }
             }
-            sleep(Duration::from_secs(backoff)).await;
+            tokio::select! {
+                _=sleep(Duration::from_secs(backoff))=>{},
+                _=self.account.health.notified()=>{},
+                _=tx.closed()=>return,
+            }
             backoff = (backoff * 2).min(60);
         }
     }
@@ -220,6 +264,25 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn direct_push_uses_the_other_party_for_both_directions() {
+        let s = Session::new("fixture").unwrap();
+        s.account
+            .profile
+            .set(Profile {
+                id: "42".into(),
+                name: "Me".into(),
+                image_url: None,
+            })
+            .ok()
+            .unwrap();
+        for (sender, recipient) in [("42", "9"), ("9", "42")] {
+            let frame = json!({"channel":"/user/42","data":{"type":"direct_message.create","subject":{"id":"200","sender_id":sender,"recipient_id":recipient,"created_at":20,"text":"hello"}}});
+            assert!(
+                matches!(s.event("/user/42",&frame),Some(Live::Message(id,m)) if id=="dm:9"&&m.author.id==sender)
+            );
+        }
+    }
     #[test]
     fn only_routes_messages_for_our_channel() {
         let s = Session::new("fixture").unwrap();

@@ -32,6 +32,8 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
                 .collect();
             let (method, path) = if let Some(p) = path.strip_prefix("POST ") {
                 ("POST", p)
+            } else if let Some(p) = path.strip_prefix("DELETE ") {
+                ("DELETE", p)
             } else {
                 ("GET", path)
             };
@@ -59,7 +61,12 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
                     assert!(input.is_empty())
                 } else {
                     let mut actual: Value = serde_json::from_slice(&input).unwrap();
-                    if let Some(m) = actual.get_mut("message") {
+                    let key = if path == "direct_messages" {
+                        "direct_message"
+                    } else {
+                        "message"
+                    };
+                    if let Some(m) = actual.get_mut(key) {
                         assert!(m.as_object_mut().unwrap().remove("source_guid").is_some());
                     }
                     assert_eq!(actual, serde_json::from_str::<Value>(expected).unwrap());
@@ -342,4 +349,67 @@ async fn newer_local_read_marker_caps_server_counts() {
     assert_eq!(s.refresh_conversations().await.unwrap()[0].unread, 0);
     assert_eq!(s.refresh_conversations().await.unwrap()[0].unread, 2);
     server.join().unwrap();
+}
+#[tokio::test]
+async fn dm_list_history_reply_and_confirmed_delete_use_distinct_ids() {
+    let (s, server) = fixture(vec![
+        (
+            "users/me",
+            200,
+            r#"{"response":{"id":"42","name":"Example"}}"#,
+        ),
+        (
+            "chats?page=1&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[{"other_user":{"id":"9","name":"Sam"},"last_message":{"id":"100","conversation_id":"42+9","sender_id":"9","text":"Hi","created_at":400}}]}"#,
+        ),
+        (
+            "chats?page=2&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[]}"#,
+        ),
+        (
+            "direct_messages?other_user_id=9&limit=40",
+            200,
+            r#"{"response":{"direct_messages":[{"id":"100","sender_id":"9","text":"Hi","created_at":400}]}}"#,
+        ),
+        (
+            "direct_messages?other_user_id=9&limit=1&before_id=101",
+            200,
+            r#"{"response":{"direct_messages":[{"id":"100","sender_id":"9","text":"Hi","created_at":400}]}}"#,
+        ),
+        (
+            r#"POST direct_messages|{"direct_message":{"text":"OK","recipient_id":"9","attachments":[{"type":"reply","reply_id":"100","base_reply_id":"80"}]}}"#,
+            201,
+            r#"{"response":{"direct_message":{"id":"101","sender_id":"42","text":"OK","created_at":410,"attachments":[{"type":"reply","reply_id":"100","base_reply_id":"80"}]}}}"#,
+        ),
+        ("DELETE conversations/42+9/messages/101", 204, ""),
+        ("DELETE conversations/9/messages/102", 403, ""),
+    ]);
+    s.profile().await.unwrap();
+    let chat = s.directs().await.unwrap().pop().unwrap();
+    assert_eq!(chat.id, "dm:9");
+    assert_eq!(chat.latest.unwrap().body, "Hi");
+    assert_eq!(s.history(&chat.id).await.unwrap()[0].author.id, "9");
+    assert_eq!(s.quote(&chat.id, "100").await.unwrap().body, "Hi");
+    let m = s
+        .send(
+            &chat.id,
+            Draft {
+                body: "OK".into(),
+                reply: Some(chat_service::Reply {
+                    id: "100".into(),
+                    base: "80".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(m.reply.unwrap().base, "80");
+    s.delete(&chat.id, &m.id).await.unwrap();
+    assert!(s.delete("9", "102").await.is_err());
+    assert!(s.history("dm:../../outside").await.is_err());
+    server.join().unwrap()
 }

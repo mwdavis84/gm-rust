@@ -1,3 +1,5 @@
+pub mod desktop;
+use desktop::{Command, Desktop, Inbox};
 pub mod activity;
 #[cfg(test)]
 mod tests;
@@ -36,6 +38,7 @@ impl Account {
 
 #[derive(Clone)]
 pub struct Entry {
+    pub reply: Option<chat_service::Reply>,
     pub author: String,
     pub timestamp: i64,
     pub urls: Vec<String>,
@@ -69,6 +72,7 @@ impl Entry {
             })
             .unwrap_or_default();
         Self {
+            reply: m.reply,
             author: m.author.id,
             timestamp: m.timestamp,
             urls: crate::ui::urls(&m.body),
@@ -92,6 +96,10 @@ impl Entry {
 
 #[derive(Default)]
 pub struct Chat {
+    pub peer: Option<String>,
+    pub reply: Option<chat_service::Reply>,
+    pub quoting: std::collections::HashSet<String>,
+    pub quotes: HashMap<String, chat_service::Reply>,
     pub tail: u64,
     pub snapshot: u64,
     bump: u64,
@@ -110,7 +118,7 @@ pub struct Chat {
     pub more: bool,
     pub page_error: bool,
     pub entries: std::collections::VecDeque<Entry>,
-    known: std::collections::HashSet<String>,
+    pub known: std::collections::HashSet<String>,
     pub unread: u32,
     pub draft: String,
     pub attachments: Vec<Media>,
@@ -133,10 +141,11 @@ impl Chat {
     fn from_info(c: Conversation, me: &str) -> Self {
         let subtitle = match c.kind {
             Kind::Direct => "Direct message".into(),
-            Kind::Group { members: Some(n) } => format!("{n} members"),
-            Kind::Group { members: None } => "Group".into(),
+            Kind::Group { members: Some(n) } if n > 0 => format!("{n} members"),
+            Kind::Group { .. } => "Group".into(),
         };
         Self {
+            peer: c.peer,
             id: c.id,
             search_key: c.name.to_lowercase(),
             name: c.name,
@@ -158,12 +167,14 @@ impl Chat {
 
 #[derive(Clone)]
 pub enum Msg {
+    Desk(Command),
+    Tab(Id, bool),
     Done,
     Focused(Id, bool),
     Live(u64, chat_service::Live),
     Pull(bool),
     Sync,
-    Synced(u64, Result<Vec<Conversation>, String>),
+    Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
     Bottom(Id),
     EmojiSearch(String),
@@ -172,7 +183,7 @@ pub enum Msg {
     Preview(String),
     Previewed(u64, String, Option<chat_service::LinkPreview>),
     Copy(String),
-    Menu(Id, String),
+    Menu(Id, String, String),
     HideMenu,
     KeepHover,
     LeaveHover,
@@ -221,16 +232,17 @@ pub enum Msg {
     Login,
     Auth(Result<Account, String>),
     LoadGroups,
-    Groups(Result<Vec<Conversation>, String>),
+    Groups(Result<Inbox, String>),
     Refresh(usize),
     History(u64, usize, Result<Vec<Message>, String>),
-    Written(u64, usize, Result<Message, String>),
+    Written(u64, usize, Result<Box<Message>, String>),
     Logout,
     Capture,
     Saved,
 }
 
 pub struct App {
+    pub desktop: Desktop,
     pub fx: activity::Activity,
     pub layers: viewer::Layers,
     pub pool: Pool,
@@ -294,9 +306,9 @@ fn settings(main: bool) -> window::Settings {
             (640., 720.).into()
         },
         min_size: Some(if main {
-            (780., 490.).into()
+            (370., 480.).into()
         } else {
-            (430., 420.).into()
+            (370., 430.).into()
         }),
         position: window::Position::Centered,
         ..Default::default()
@@ -415,9 +427,21 @@ impl App {
         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
             initial.size = initial.min_size.unwrap();
         }
+        let narrow = initial.size.width < 600.;
         let (main, open) = window::open(initial);
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
+        let show = (capture && !std::env::args().any(|s| s == "--empty"))
+            || std::env::args().any(|s| s == "--bench-ui");
         let mut app = Self {
+            desktop: Desktop {
+                open: show && !list.is_empty(),
+                narrow,
+                notifier: (!capture && connect.is_some()).then(|| {
+                    Arc::new(crate::notifications::Native)
+                        as Arc<dyn crate::notifications::Notifier>
+                }),
+                ..Default::default()
+            },
             fx: Default::default(),
             layers: Default::default(),
             pool: Pool::default(),
@@ -458,10 +482,18 @@ impl App {
                 window::scale_factor(id).map(move |s| Msg::Scale(id, s))
             }
         });
-        let load = if app.chats.is_empty() {
+        let load = if !app.desktop.open {
             Task::none()
         } else {
-            app.refresh(0)
+            Task::batch([app.refresh(0), app.roster(0)])
+        };
+        let tab = if capture && std::env::args().any(|s| s == "--tab") {
+            Task::perform(
+                tokio::time::sleep(std::time::Duration::from_millis(300)),
+                move |_| Msg::Tab(main, false),
+            )
+        } else {
+            Task::none()
         };
         let preview = if capture && std::env::args().any(|s| s == "--picker") {
             app.update(Msg::Picker(main, None))
@@ -492,7 +524,7 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([task, load, preview, extra]))
+        (app, Task::batch([task, load, preview, extra, tab]))
     }
 
     pub fn index(&self, id: Id) -> usize {
@@ -514,9 +546,10 @@ impl App {
             .enumerate()
             .filter_map(|(i, c)| (term.is_empty() || c.search_key.contains(&term)).then_some(i))
             .collect();
-        if self.chats.iter().any(|c| c.bump != 0) {
-            list.sort_by_key(|i| std::cmp::Reverse(self.chats[*i].bump));
-        }
+        list.sort_by_key(|i| {
+            let c = &self.chats[*i];
+            std::cmp::Reverse((c.entries.back().map(|m| m.timestamp), c.bump))
+        });
         list
     }
 
@@ -530,12 +563,15 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             self.feed(),
-            if self.fx.burst.is_some() {
+            if self.fx.burst.is_some() || self.desktop.animated() {
                 window::frames().map(|_| Msg::Tick)
             } else {
                 Subscription::none()
             },
             iced::event::listen_with(|event, status, id| match event {
+                Event::Window(window::Event::Resized(size)) => {
+                    Some(Msg::Desk(Command::Size(id, size.width)))
+                }
                 Event::Window(window::Event::Focused) => Some(Msg::Focused(id, true)),
                 Event::Window(window::Event::Unfocused) => Some(Msg::Focused(id, false)),
                 Event::Window(window::Event::Rescaled(s)) => Some(Msg::Scale(id, s)),
@@ -554,6 +590,7 @@ impl App {
                         Key::Named(Named::Tab) if modifiers.command() => {
                             Some(Msg::Next(modifiers.shift()))
                         }
+                        Key::Named(Named::Tab) => Some(Msg::Tab(id, modifiers.shift())),
                         Key::Named(Named::Escape) => Some(Msg::Escape(id)),
                         _ => None,
                     }
@@ -601,6 +638,7 @@ impl App {
         let service = self.active.service.clone();
         let epoch = self.epoch;
         let draft = Draft {
+            reply: c.reply.clone(),
             body: c.draft.clone(),
             images: c.attachments.clone(),
             mentions: c.mentions.clone(),
@@ -624,25 +662,54 @@ impl App {
         }
         c.writing = true;
         c.sending = Some(draft.clone());
+        c.reply = None;
         c.draft.clear();
         c.attachments.clear();
         c.mentions.clear();
         c.query = None;
         c.caret.set(None);
         Task::perform(async move { service.send(&id, draft).await }, move |r| {
-            Msg::Written(epoch, i, r)
+            Msg::Written(epoch, i, r.map(Box::new))
         })
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
+            Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
+            Msg::Desk(action) => return self.desktop_action(action),
+            Msg::Next(_) | Msg::Find(_) | Msg::Pop
+                if self.desktop.panel.is_some()
+                    || self.fx.menu.is_some()
+                    || self.picker.is_some()
+                    || self.layers.open(self.main) => {}
+            Msg::Escape(id)
+                if !self.layers.images.contains_key(&id)
+                    && self
+                        .desktop
+                        .panel
+                        .as_ref()
+                        .is_some_and(|(w, _, _)| *w == id) =>
+            {
+                self.desktop.panel = None
+            }
             Msg::Focused(id, yes) => {
                 if yes {
-                    self.fx.unfocused.remove(&id);
+                    let resumed = self.fx.unfocused.remove(&id);
                     let i = self.index(id);
-                    if i < self.chats.len() {
-                        return self.read(i);
-                    }
+                    self.active.service.check_live();
+                    let refresh = if resumed && self.previous.is_some() {
+                        self.sync_list()
+                    } else {
+                        Task::none()
+                    };
+                    return Task::batch([
+                        refresh,
+                        if self.showing(id, i) && i < self.chats.len() {
+                            self.read(i)
+                        } else {
+                            Task::none()
+                        },
+                    ]);
                 } else {
                     self.fx.unfocused.insert(id);
                     self.fx.menu = None;
@@ -691,13 +758,20 @@ impl App {
                     return self.read(i);
                 }
             }
-            Msg::Bottom(id) => self.fx.jump(id, None),
+            Msg::Bottom(id) => {
+                self.desktop.seeking.remove(&id);
+                self.fx.jump(id, None)
+            }
             Msg::Pull(pulling) => self.fx.pulling = pulling,
             Msg::Sync => return self.sync_list(),
             Msg::Synced(epoch, result) if epoch == self.epoch => {
                 self.fx.refreshing = false;
                 match result {
-                    Ok(rows) => return self.merge_groups(rows),
+                    Ok(inbox) => {
+                        let task = self.merge_groups(inbox.rows);
+                        self.status = inbox.warning;
+                        return task;
+                    }
                     Err(e) => self.status = e,
                 }
             }
@@ -745,9 +819,9 @@ impl App {
                     }
                 }
             }
-            Msg::Menu(id, body) => {
+            Msg::Menu(id, mid, body) => {
                 self.fx.hover = None;
-                self.fx.menu = Some((id, self.fx.point(id), body));
+                self.fx.menu = Some((id, self.fx.point(id), mid, body));
             }
             Msg::Copy(body) => {
                 self.fx.menu = None;
@@ -761,7 +835,14 @@ impl App {
             Msg::Hover(id, i, mid, icon, show) => {
                 if show {
                     self.fx.hover_version += 1;
-                    self.fx.hover = Some((id, self.fx.point(id), i, mid, icon));
+                    if self
+                        .fx
+                        .hover
+                        .as_ref()
+                        .is_none_or(|h| h.0 != id || h.2 != i || h.3 != mid || h.4 != icon)
+                    {
+                        self.fx.hover = Some((id, self.fx.point(id), i, mid, icon));
+                    }
                     return self.roster(i);
                 }
                 if self
@@ -774,6 +855,13 @@ impl App {
                 }
             }
             Msg::Tick => {
+                if self
+                    .desktop
+                    .transition
+                    .is_some_and(|t| t.elapsed().as_millis() >= 210)
+                {
+                    self.desktop.transition = None;
+                }
                 if self
                     .fx
                     .burst
@@ -855,6 +943,7 @@ impl App {
                 self.chats[i].query = None;
             }
             Msg::Escape(_) if self.picker.is_some() => return self.update(Msg::Dismiss),
+            Msg::Escape(id) if self.desktop.seeking.remove(&id).is_some() => {}
             Msg::Picker(id, target) => {
                 self.fx.picker_search.clear();
                 self.picker = Some((id, target));
@@ -893,6 +982,10 @@ impl App {
                     return iced::exit();
                 }
                 self.layers.remove(id);
+                self.desktop.seeking.remove(&id);
+                if self.desktop.panel.as_ref().is_some_and(|p| p.0 == id) {
+                    self.desktop.panel = None
+                }
                 self.fx.clear(id);
                 self.fx.unfocused.remove(&id);
                 self.fx.pointers.borrow_mut().remove(&id);
@@ -901,6 +994,9 @@ impl App {
                 self.windows.remove(&id);
             }
             Msg::Escape(id) if id != self.main => return window::close(id),
+            Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {
+                return self.desktop_action(Command::Back);
+            }
             Msg::Escape(_) => {
                 self.search.clear();
                 return Task::batch([
@@ -913,7 +1009,14 @@ impl App {
                     operation::focus("compose"),
                 ]);
             }
-            Msg::Select(i) => {
+            Msg::Select(i) if i < self.chats.len() => {
+                self.active.service.check_live();
+                if self.desktop.narrow && !self.desktop.open {
+                    self.desktop.transition = Some(std::time::Instant::now())
+                }
+                self.desktop.open = true;
+                self.desktop.seeking.remove(&self.main);
+                self.desktop.panel = None;
                 self.layers.remove(self.main);
                 self.picker = None;
                 self.fx.clear(self.main);
@@ -930,6 +1033,7 @@ impl App {
                 };
                 return Task::batch([
                     load,
+                    self.roster(i),
                     self.read(i),
                     operation::focus("compose"),
                     operation::scroll_to("thread", AbsoluteOffset { x: 0., y: 0. }),
@@ -940,6 +1044,10 @@ impl App {
                 return self.sidebar.jump(0.);
             }
             Msg::Find(source) => {
+                if self.desktop.narrow {
+                    self.desktop.open = false;
+                    self.desktop.transition = None;
+                }
                 let focus = if source == self.main {
                     Task::none()
                 } else {
@@ -970,7 +1078,7 @@ impl App {
                 if !list.is_empty() {
                     let index = list
                         .iter()
-                        .position(|i| *i == self.current)
+                        .position(|i| self.desktop.open && *i == self.current)
                         .map(|p| {
                             if backward {
                                 (p + list.len() - 1) % list.len()
@@ -986,7 +1094,8 @@ impl App {
                 }
             }
             Msg::ToggleTheme => self.dark = !self.dark,
-            Msg::Pop if !self.chats.is_empty() => {
+            Msg::Pop if self.desktop.open && !self.chats.is_empty() => {
+                self.active.service.check_live();
                 if let Some((&id, _)) = self.windows.iter().find(|&(_, i)| *i == self.current) {
                     return window::gain_focus(id);
                 }
@@ -1006,14 +1115,19 @@ impl App {
                 let c = &mut self.chats[i];
                 c.loading_members = false;
                 match r {
-                    Ok(m) => c.members = Some(m),
+                    Ok(m) => {
+                        c.subtitle = format!("{} members", m.len());
+                        c.members = Some(m);
+                    }
                     Err(e) => {
                         c.query = None;
                         c.notice = e
                     }
                 }
             }
-            Msg::Suggest(id, back) => {
+            Msg::Suggest(id, back)
+                if self.showing(id, self.index(id)) && self.index(id) < self.chats.len() =>
+            {
                 let idx = self.index(id);
                 let c = &mut self.chats[idx];
                 let n = c.candidates().len();
@@ -1091,9 +1205,12 @@ impl App {
                 c.writing = false;
                 let sent = c.sending.take();
                 match result {
-                    Ok(m) => return self.arrival(i, m),
+                    Ok(m) => return self.arrival(i, *m),
                     Err(e) => {
                         if let Some(draft) = sent {
+                            if c.reply.is_none() {
+                                c.reply = draft.reply;
+                            }
                             if c.draft.is_empty() {
                                 c.draft = draft.body;
                             } else {
@@ -1117,7 +1234,7 @@ impl App {
                     }
                 }
             }
-            Msg::Drop(id, path) if self.active.caps.images => {
+            Msg::Drop(id, path) if self.active.caps.images && self.showing(id, self.index(id)) => {
                 let i = self.index(id);
                 return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
@@ -1216,16 +1333,14 @@ impl App {
                 if let Some(account) = self.pending.clone() {
                     self.busy = true;
                     self.status = "Loading conversations…".into();
-                    return Task::perform(
-                        async move { account.service.refresh_conversations().await },
-                        Msg::Groups,
-                    );
+                    return Task::perform(desktop::inbox(account.service), Msg::Groups);
                 }
             }
             Msg::Groups(result) => {
                 self.busy = false;
                 match result {
-                    Ok(groups) if !groups.is_empty() => {
+                    Ok(inbox) => {
+                        let groups = inbox.rows;
                         let Some(account) = self.pending.take() else {
                             return Task::none();
                         };
@@ -1238,6 +1353,7 @@ impl App {
                             std::mem::replace(&mut self.chats, chats),
                         ));
                         self.epoch += 1;
+                        self.desktop.reset();
                         self.fx = Default::default();
                         self.layers = Default::default();
                         self.pool = Pool::default();
@@ -1247,14 +1363,10 @@ impl App {
                         self.catalog_pending = false;
                         self.current = 0;
                         self.search.clear();
-                        self.status.clear();
-                        return Task::batch([
-                            self.sidebar.jump(0.),
-                            self.close_popouts(),
-                            self.refresh(0),
-                        ]);
+                        self.status = inbox.warning;
+                        return Task::batch([self.sidebar.jump(0.), self.close_popouts()]);
                     }
-                    Ok(_) => self.status = "No active conversations found.".into(),
+
                     Err(e) => self.status = e,
                 }
             }
@@ -1311,6 +1423,25 @@ impl App {
                         if was_loaded && c.entries.back().map(|m| &m.id) != old_head.as_ref() {
                             c.tail += 1;
                         }
+                        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                            if std::env::args().any(|s| s == "--members") {
+                                return self.desktop_action(Command::Members(self.main, i));
+                            }
+                            if let Some(e) = c.entries.back() {
+                                if std::env::args().any(|s| s == "--profile") {
+                                    let u = User {
+                                        id: e.author.clone(),
+                                        name: e.name.clone(),
+                                        photo: e.photo.clone(),
+                                    };
+                                    return self.desktop_action(Command::Profile(self.main, u));
+                                }
+                                if std::env::args().any(|s| s == "--reply") {
+                                    let mid = e.id.clone();
+                                    return self.desktop_action(Command::Reply(self.main, i, mid));
+                                }
+                            }
+                        }
                         if cfg!(debug_assertions)
                             && std::env::args().any(|s| s == "--preview")
                             && std::env::args().any(|s| s == "--viewer")
@@ -1323,7 +1454,7 @@ impl App {
                             );
                             return self.media_action(action);
                         }
-                        return self.read(i);
+                        return Task::batch([self.read(i), self.seek(i)]);
                     }
                     Err(e) => {
                         c.arrivals.clear();
@@ -1364,6 +1495,8 @@ impl App {
                         }
                         c.more = count >= PAGE && c.entries.len() > previous;
                         c.revision += 1;
+                        c.snapshot += 1;
+                        return self.seek(i);
                     }
                     Err(_) => c.page_error = true,
                 }
@@ -1373,6 +1506,7 @@ impl App {
                 self.status.clear();
                 if let Some((account, chats)) = self.previous.take() {
                     self.epoch += 1;
+                    self.desktop.reset();
                     self.fx = Default::default();
                     self.layers = Default::default();
                     self.pool = Pool::default();
@@ -1394,11 +1528,7 @@ impl App {
                         c.paging = false;
                         c.loaded = false;
                     }
-                    return Task::batch([
-                        self.sidebar.jump(0.),
-                        self.close_popouts(),
-                        self.refresh(0),
-                    ]);
+                    return Task::batch([self.sidebar.jump(0.), self.close_popouts()]);
                 }
             }
             Msg::Capture if self.previous.is_none() && self.pending.is_none() => {
