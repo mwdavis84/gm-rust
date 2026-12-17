@@ -1116,13 +1116,7 @@ impl App {
                 }
             }
             Msg::Tick => {
-                if self
-                    .desktop
-                    .transition
-                    .is_some_and(|t| t.elapsed().as_millis() >= 210)
-                {
-                    self.desktop.transition = None;
-                }
+                self.desktop.finish_slide();
                 if self
                     .fx
                     .burst
@@ -1290,10 +1284,7 @@ impl App {
             }
             Msg::Select(i) if i < self.chats.len() && !self.chats[i].archived => {
                 self.active.service.check_live();
-                if self.desktop.narrow && !self.desktop.open {
-                    self.desktop.transition = Some(std::time::Instant::now())
-                }
-                self.desktop.open = true;
+                self.desktop.set_open(true);
                 self.desktop.seeking.remove(&self.main);
                 self.desktop.panel = None;
                 self.layers.remove(self.main);

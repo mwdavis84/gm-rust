@@ -267,6 +267,13 @@ impl Widget<Msg, Theme, Renderer> for Slide<'_> {
         shell: &mut Shell<'_, Msg>,
         vp: &Rectangle,
     ) {
+        // A pane sliding in from the left extends underneath the sidebar.
+        // Match the stack's visual clip when dispatching pointer input.
+        let cursor = if self.offset < 0. && !cursor.is_over(l.bounds()) {
+            mouse::Cursor::Unavailable
+        } else {
+            cursor
+        };
         self.child.as_widget_mut().update(
             &mut t.children[0],
             e,
@@ -306,6 +313,9 @@ impl Widget<Msg, Theme, Renderer> for Slide<'_> {
         vp: &Rectangle,
         r: &Renderer,
     ) -> mouse::Interaction {
+        if self.offset < 0. && !cursor.is_over(l.bounds()) {
+            return mouse::Interaction::None;
+        }
         self.child.as_widget().mouse_interaction(
             &t.children[0],
             l.children().next().unwrap(),

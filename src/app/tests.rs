@@ -706,6 +706,38 @@ async fn notifications_clear_only_after_read_and_ignore_late_avatars() {
 }
 
 #[tokio::test]
+async fn desktop_slide_only_runs_when_opening_or_closing_the_chat_area() {
+    for width in [950., 1280.] {
+        let mut app = local().await;
+        let main = app.main;
+        let _ = app.update(Msg::Desk(Command::Size(main, width)));
+        let back = || Msg::Desk(Command::Back);
+        let _ = app.update(back());
+        assert!(!app.desktop.open);
+        assert_eq!(app.desktop.transition.unwrap().1, 0.);
+        let _ = app.view(main);
+        app.desktop.transition.as_mut().unwrap().0 -= std::time::Duration::from_secs(1);
+        assert_eq!(app.desktop.slide_offset(), -1.);
+        let _ = app.update(Msg::Tick);
+        assert!(app.desktop.transition.is_none());
+        let _ = app.update(Msg::Select(0));
+        assert_eq!(app.desktop.transition.unwrap().1, 1.);
+        assert!(app.desktop.open);
+        let _ = app.view(main);
+        let _ = app.update(Msg::Select(1));
+        assert_eq!(app.current, 1);
+        assert_eq!(app.desktop.slide_offset(), 0.);
+        assert!(app.desktop.transition.is_none());
+        let _ = app.update(back());
+        app.desktop.transition.as_mut().unwrap().0 -= std::time::Duration::from_millis(35);
+        let before = app.desktop.slide_offset();
+        let _ = app.update(Msg::Select(1));
+        let from = app.desktop.transition.unwrap().1;
+        assert!(before < 0. && from >= -before && from <= 1.);
+    }
+}
+
+#[tokio::test]
 async fn profile_shared_groups_and_narrow_dm_navigation() {
     let mut app = local().await;
     let id = app.main;

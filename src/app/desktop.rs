@@ -39,7 +39,7 @@ pub struct Desktop {
     pub narrow: bool,
     pub wide: bool,
     pub compact_header: bool,
-    pub transition: Option<Instant>,
+    pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
     pub seeking: HashMap<Id, (usize, String)>,
@@ -108,6 +108,42 @@ impl Entry {
     }
 }
 impl Desktop {
+    const SLIDE: std::time::Duration = std::time::Duration::from_millis(210);
+
+    // Distance from the resting position, in pane widths. Keep the current
+    // distance when the user reverses direction partway through a slide.
+    fn distance(&self) -> f32 {
+        let target = if self.open { 0. } else { 1. };
+        let Some((start, from)) = self.transition else {
+            return target;
+        };
+        let t = (start.elapsed().as_secs_f32() / Self::SLIDE.as_secs_f32()).min(1.);
+        target + (from - target) * (1. - t).powi(3)
+    }
+    pub fn slide_offset(&self) -> f32 {
+        if self.narrow {
+            self.distance()
+        } else {
+            -self.distance()
+        }
+    }
+    pub(super) fn set_open(&mut self, open: bool) {
+        if open != self.open {
+            self.transition = Some((Instant::now(), self.distance()));
+            self.open = open;
+        } else if open {
+            // Selecting another conversation always swaps immediately.
+            self.transition = None;
+        }
+    }
+    pub(super) fn finish_slide(&mut self) {
+        if self
+            .transition
+            .is_some_and(|(start, _)| start.elapsed() >= Self::SLIDE)
+        {
+            self.transition = None;
+        }
+    }
     pub fn animated(&self) -> bool {
         self.transition.is_some()
             || self
@@ -309,10 +345,7 @@ impl App {
                 self.desktop.transition = None;
             }
             Back => {
-                if self.desktop.open && self.desktop.narrow {
-                    self.desktop.transition = Some(Instant::now())
-                }
-                self.desktop.open = false;
+                self.desktop.set_open(false);
                 self.layers.remove(self.main);
                 self.fx.clear(self.main);
                 self.picker = None;
