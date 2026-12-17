@@ -13,7 +13,8 @@ struct Thread {
     messages: Vec<Message>,
 }
 pub struct LocalService {
-    me: User,
+    me: Mutex<User>,
+    user_id: String,
     threads: Mutex<Vec<Thread>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
 }
@@ -319,7 +320,8 @@ impl Default for LocalService {
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
-            me,
+            user_id: me.id.clone(),
+            me: Mutex::new(me),
             threads: Mutex::new(threads),
             photos: Default::default(),
         }
@@ -365,10 +367,27 @@ impl ChatService for LocalService {
             send: true,
             like: true,
             images: true,
+            edit_profile: true,
         }
     }
     async fn profile(&self) -> Result<User> {
-        Ok(self.me.clone())
+        Ok(self.me.lock().unwrap().clone())
+    }
+    async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
+        let mut me = self.me.lock().unwrap();
+        if let Some(name) = name {
+            if name.split_whitespace().count() < 2 {
+                return Err("Enter a first and last name.".into());
+            }
+            me.name = name.trim().into();
+        }
+        if let Some(bytes) = avatar {
+            let mut photos = self.photos.lock().unwrap();
+            let key = format!("account-avatar-{}", photos.len());
+            photos.insert(key.clone(), bytes);
+            me.photo = Some(key);
+        }
+        Ok(me.clone())
     }
     async fn conversations(&self) -> Result<Vec<Conversation>> {
         Ok(self
@@ -387,7 +406,7 @@ impl ChatService for LocalService {
         });
     }
     async fn direct(&self, u: &User) -> Result<Conversation> {
-        if *u == self.me {
+        if u.id == self.user_id {
             return Err("Choose another person".into());
         }
         let mut threads = self.threads()?;
@@ -436,7 +455,7 @@ impl ChatService for LocalService {
             let pos = t
                 .messages
                 .iter()
-                .position(|m| m.id == mid && m.author.id == self.me.id)
+                .position(|m| m.id == mid && m.author.id == self.user_id)
                 .ok_or("Only your own messages can be deleted")?;
             t.messages[pos].tombstone();
             for m in &mut t.messages {
@@ -508,7 +527,7 @@ impl ChatService for LocalService {
     }
     async fn former(&self, id: &str) -> Result<Vec<Member>> {
         self.with_thread(id, |t| {
-            if t.group.as_ref().is_some_and(|g| g.admin(&self.me.id)) {
+            if t.group.as_ref().is_some_and(|g| g.admin(&self.user_id)) {
                 Ok(t.former.clone())
             } else {
                 Err("Admin permission required".into())
@@ -548,7 +567,7 @@ impl ChatService for LocalService {
             .ok_or("Unknown conversation")?;
         let t = &mut threads[pos];
         let g = t.group.as_mut().ok_or("Group required")?;
-        let uid = &self.me.id;
+        let uid = &self.user_id;
         g.validate(uid, &change)?;
         let photo = |data: Bytes| {
             let mut map = self.photos.lock().unwrap();
@@ -744,9 +763,9 @@ impl ChatService for LocalService {
                 author: t
                     .group
                     .as_ref()
-                    .and_then(|g| g.find(&self.me.id))
+                    .and_then(|g| g.find(&self.user_id))
                     .map(|m| m.user.clone())
-                    .unwrap_or_else(|| self.me.clone()),
+                    .unwrap_or_else(|| self.me.lock().unwrap().clone()),
                 timestamp: Utc::now().timestamp(),
                 body: draft.body,
                 media: images.next(),
@@ -765,7 +784,7 @@ impl ChatService for LocalService {
                 .iter_mut()
                 .find(|m| m.id == message)
                 .ok_or("Unknown message")?;
-            replace_reaction(&mut m.reactions, choice, &self.me.id);
+            replace_reaction(&mut m.reactions, choice, &self.user_id);
             Ok(())
         })
     }

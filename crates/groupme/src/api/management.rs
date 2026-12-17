@@ -259,7 +259,7 @@ impl Session {
         Err("Invitations are pending. Refresh the roster before retrying.".into())
     }
     pub(crate) async fn manage(&self, id: &str, change: GroupChange) -> Result<(), String> {
-        let me = &self.account.profile.get().ok_or("Sign in first")?.id;
+        let me = self.account.user_id.get().ok_or("Sign in first")?;
         let group = self.details(id).await?;
         group.validate(me, &change)?;
         if let Some(cache) = self.account.cache.get() {

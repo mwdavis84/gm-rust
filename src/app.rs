@@ -8,6 +8,8 @@ use desktop::{Command, Desktop, Inbox};
 pub mod activity;
 #[cfg(test)]
 mod tests;
+
+pub mod profile;
 use crate::media::{Frames, Pool};
 use crate::{branding, compose, viewer};
 use chat_service::{Bytes, Icon, PAGE, Pack, Reaction, replace_reaction};
@@ -261,6 +263,7 @@ impl Chat {
 pub enum Msg {
     Organize(organization::Change),
     Plan(Box<planning::Op>),
+    AccountEdit(profile::Edit),
     Manage(manage::Edit),
     Desk(Command),
     Tab(Id, bool),
@@ -752,6 +755,17 @@ impl App {
                 tokio::time::sleep(std::time::Duration::from_millis(100)),
                 |_| Msg::BenchScroll("thread", 330.),
             )
+        } else if capture && std::env::args().any(|s| s == "--account") {
+            let _ = app.update(Msg::AccountEdit(profile::Edit::Open));
+            if std::env::args().any(|s| s == "--changed") {
+                app.desktop.account.photo = Some(Media::Encoded(
+                    "fixture-account".into(),
+                    Bytes::from_static(include_bytes!("../assets/branding/app-icon-128.png")),
+                ));
+                app.update(Msg::AccountEdit(profile::Edit::Name("Jamie Morgan".into())))
+            } else {
+                Task::none()
+            }
         } else if capture && std::env::args().any(|s| s == "--wrap") {
             let line = "A message with several lines of text :gm_0_0: and a longer thought that wraps around. ";
             let _ = app.update(Msg::Draft(0, line.repeat(5)));
@@ -1060,6 +1074,7 @@ impl App {
             {
                 self.desktop.planner.form.picker = None
             }
+            Msg::AccountEdit(edit) => return self.edit_account(edit),
             Msg::Plan(op) => return self.planning(*op),
             Msg::Escape(id)
                 if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if w==id)

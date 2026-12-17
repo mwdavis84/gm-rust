@@ -16,7 +16,7 @@ impl Session {
             return Ok(id.into());
         };
         numeric(peer)?;
-        let me = &self.account.profile.get().ok_or("Sign in first")?.id;
+        let me = self.account.user_id.get().ok_or("Sign in first")?;
         numeric(me)?;
         if me == peer {
             return Err("Select another person".into());
@@ -31,9 +31,9 @@ impl Session {
         })
     }
     pub(super) fn remember_key(&self, peer: &str, key: &str) {
-        if let Some(me) = self.account.profile.get()
+        if let Some(me) = self.account.user_id.get()
             && let Some((a, b)) = key.split_once('+')
-            && ((a == me.id && b == peer) || (b == me.id && a == peer))
+            && ((a == me && b == peer) || (b == me && a == peer))
         {
             self.account
                 .dm_keys

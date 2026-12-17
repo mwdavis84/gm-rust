@@ -94,7 +94,7 @@ impl LocalService {
         change: PlanChange,
     ) -> Result<Plan> {
         let section = change.section();
-        let me = &self.me.id;
+        let me = &self.user_id;
         let now = Utc::now();
         let index = id
             .map(|k| {
@@ -265,7 +265,12 @@ impl LocalService {
                 source_guid: None,
                 kind: MessageKind::Plan(plan.key.clone()),
                 id: format!("{}-{}", t.info.id, plan.key.1),
-                author: self.me.clone(),
+                author: t
+                    .group
+                    .as_ref()
+                    .and_then(|g| g.find(me))
+                    .map(|m| m.user.clone())
+                    .unwrap_or_else(|| self.me.lock().unwrap().clone()),
                 timestamp: now.timestamp(),
                 body: plan.title.clone(),
                 media: None,

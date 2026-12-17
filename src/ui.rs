@@ -679,6 +679,20 @@ impl App {
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
         }
+        if self.active.caps.edit_profile && self.pending.is_none() && !self.busy {
+            footer = footer.push(if self.desktop.account.saving {
+                text("Saving account profile…")
+                    .size(13)
+                    .color(p.muted)
+                    .into()
+            } else {
+                action(
+                    "Edit account profile",
+                    Msg::AccountEdit(crate::app::profile::Edit::Open),
+                    p,
+                )
+            });
+        }
         if self.pending.is_some() || self.previous.is_some() {
             let user = &self.pending.as_ref().unwrap_or(&self.active).me;
             footer = footer.push(
@@ -1016,13 +1030,17 @@ impl App {
         } else {
             &e.name
         };
-        let photo = e.photo.as_deref().or({
-            if e.mine {
-                self.active.me.photo.as_deref()
-            } else {
-                None
-            }
-        });
+        let photo = if e.mine && !c.group {
+            self.active.me.photo.as_deref()
+        } else {
+            e.photo.as_deref().or({
+                if e.mine {
+                    self.active.me.photo.as_deref()
+                } else {
+                    None
+                }
+            })
+        };
         let head = self.face(id, name, 36., photo, false);
         let head: View<'static> = if matches!(e.author.as_str(), "system" | "" | "0") {
             head
@@ -1172,6 +1190,8 @@ impl App {
                     c.snapshot,
                     &e.id,
                     e.version,
+                    e.mine
+                        .then_some((&self.active.me.name, &self.active.me.photo)),
                     day(j),
                     c.boundary.as_ref() == Some(&e.id),
                     self.dark,

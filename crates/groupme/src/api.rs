@@ -467,7 +467,8 @@ struct Account {
     unauthorized: auth::Unauthorized,
     dm_keys: std::sync::RwLock<std::collections::HashMap<String, String>>,
     health: tokio::sync::Notify,
-    profile: OnceLock<Profile>,
+    user_id: OnceLock<String>,
+    profile: tokio::sync::Mutex<Option<Profile>>,
     cache: OnceLock<Cache>,
     counts: std::sync::RwLock<std::collections::HashMap<String, (String, u64)>>,
     reads: tokio::sync::Mutex<std::collections::HashMap<String, (String, Option<u64>)>>,
@@ -559,7 +560,8 @@ impl Session {
     }
 
     pub async fn fetch_profile(&self) -> Result<Profile, String> {
-        if let Some(me) = self.account.profile.get() {
+        let mut profile = self.account.profile.lock().await;
+        if let Some(me) = profile.as_ref() {
             return Ok(me.clone());
         }
         let me: Profile = self.get("users/me").await?.ok_or("No profile returned")?;
@@ -573,8 +575,51 @@ impl Session {
                 .unwrap_or_default();
             let _ = self.account.cache.set(cache);
         }
-        let _ = self.account.profile.set(me.clone());
+        let _ = self.account.user_id.set(me.id.clone());
+        *profile = Some(me.clone());
         Ok(me)
+    }
+
+    pub async fn edit_profile(
+        &self,
+        name: Option<String>,
+        avatar: Option<Bytes>,
+    ) -> Result<Profile, String> {
+        let mut profile = self.account.profile.lock().await;
+        let me = profile.as_ref().ok_or("Sign in first")?;
+        let mut body = json!({});
+        if let Some(name) = name {
+            if name.split_whitespace().count() < 2 {
+                return Err("Enter a first and last name.".into());
+            }
+            body["name"] = json!(name.trim());
+        }
+        if let Some(bytes) = avatar {
+            body["avatar_url"] = json!(self.upload(&bytes).await?);
+        }
+        if body == json!({}) {
+            return Ok(me.clone());
+        }
+        let response = self
+            .post(&me.id, "users/update".into(), Some(body.clone()))
+            .await?;
+        let saved = response
+            .json::<Response<Profile>>()
+            .await
+            .map_err(|_| "Could not confirm the account profile update.")?
+            .response;
+        if saved.id != me.id
+            || saved.name.trim().is_empty()
+            || (body.get("avatar_url").is_some()
+                && saved.image_url.as_deref().is_none_or(str::is_empty))
+        {
+            return Err("Could not verify the updated profile.".into());
+        }
+        if let Some(cache) = self.account.cache.get() {
+            cache.save("profile", &saved).await;
+        }
+        *profile = Some(saved.clone());
+        Ok(saved)
     }
 
     fn advance_count(&self, id: &str, message: &str) {
@@ -663,9 +708,9 @@ impl Session {
             .unwrap_or_default();
         let me = self
             .account
-            .profile
+            .user_id
             .get()
-            .map(|p| p.id.as_str())
+            .map(String::as_str)
             .unwrap_or_default();
         posts.into_iter().map(|p| p.message(me, &default)).collect()
     }
