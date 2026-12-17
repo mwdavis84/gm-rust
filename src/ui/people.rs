@@ -237,6 +237,78 @@ impl App {
                 }
                 ("", profile.into())
             }
+            Panel::Account => {
+                use crate::app::profile::Edit;
+                let f = &self.desktop.account;
+                let busy = f.picking || f.saving;
+                let preview = match &f.photo {
+                    Some(media) => self.thumb(media, 80.),
+                    None => self.face(id, &f.name, 80., self.active.me.photo.as_deref(), false),
+                };
+                let mut photos =
+                    row![action("Choose picture", Msg::AccountEdit(Edit::Pick), p)].align_y(Center);
+                if f.photo.is_some() {
+                    photos = photos.push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
+                }
+                let mut content=column![
+                    text("This changes your GroupMe account. Group nicknames and group-specific pictures stay the same.").color(p.muted).size(14),
+                    container(column![preview,text(f.name.trim()).size(18).font(font(true)).color(p.ink).center(),photos].spacing(7).align_x(Center)).padding(12).center_x(Fill).style(panel(p.field,10.)),
+                    text("Display name").size(13).font(font(true)).color(p.ink),
+                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15)
+                ].spacing(10);
+                if !f.error.is_empty() {
+                    content = content.push(text(&f.error).size(14).color(p.ink));
+                }
+                let save = button(
+                    text(if f.saving {
+                        "Saving…"
+                    } else {
+                        "Save account"
+                    })
+                    .font(font(true))
+                    .color(p.base)
+                    .size(14),
+                )
+                .on_press_maybe(
+                    (!busy && f.changed(&self.active.me)).then_some(Msg::AccountEdit(Edit::Save)),
+                )
+                .padding([9, 14])
+                .style(flat(
+                    if !busy && f.changed(&self.active.me) {
+                        p.blue
+                    } else {
+                        p.muted
+                    },
+                    p.blue,
+                    7.,
+                ));
+                (
+                    "Account profile",
+                    container(
+                        column![
+                            scrollable(content.padding([0, 6]))
+                                .height(Fill)
+                                .direction(rail_direction())
+                                .style(rail_style),
+                            row![
+                                space().width(Fill),
+                                action(
+                                    if f.saving { "Close" } else { "Cancel" },
+                                    Msg::Desk(Cmd::Close),
+                                    p
+                                ),
+                                save
+                            ]
+                            .spacing(8)
+                            .align_y(Center)
+                        ]
+                        .spacing(12),
+                    )
+                    .height(Fill)
+                    .max_height(432)
+                    .into(),
+                )
+            }
             Panel::Members(i) => self.management(id, *i, p),
             Panel::Common(u) => {
                 let mut items = column![];

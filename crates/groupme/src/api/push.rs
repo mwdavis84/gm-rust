@@ -82,7 +82,7 @@ impl Session {
         let data = &frame["data"];
         let post = &data["subject"];
         if data["type"] == "direct_message.create" {
-            let me = &self.account.profile.get()?.id;
+            let me = self.account.user_id.get()?;
             let sender = post["sender_id"]
                 .as_str()
                 .or_else(|| post["user_id"].as_str())?;
@@ -133,7 +133,7 @@ impl Session {
     }
 
     async fn session(&self, tx: &Sender<Live>, socket: bool) -> Option<()> {
-        let user = &self.account.profile.get()?.id;
+        let user = self.account.user_id.get()?;
         numeric(user).ok()?;
         let channel = format!("/user/{user}");
         let mut ws = if socket {
@@ -278,15 +278,7 @@ mod tests {
     #[test]
     fn direct_push_uses_the_other_party_for_both_directions() {
         let s = Session::new("fixture").unwrap();
-        s.account
-            .profile
-            .set(Profile {
-                id: "42".into(),
-                name: "Me".into(),
-                image_url: None,
-            })
-            .ok()
-            .unwrap();
+        s.account.user_id.set("42".into()).ok().unwrap();
         for (sender, recipient) in [("42", "9"), ("9", "42")] {
             let frame = json!({"channel":"/user/42","data":{"type":"direct_message.create","subject":{"id":"200","sender_id":sender,"recipient_id":recipient,"created_at":20,"text":"hello"}}});
             assert!(
@@ -314,11 +306,7 @@ mod tests {
         let mut s = Session::new("synthetic").unwrap();
         s.base = format!("http://{}/faye", socket.local_addr().unwrap());
         s.http = Client::builder().no_proxy().build().unwrap();
-        s.account
-            .profile
-            .set(serde_json::from_value(json!({"id":"1","name":"Test"})).unwrap())
-            .ok()
-            .unwrap();
+        s.account.user_id.set("1".into()).ok().unwrap();
         let worker = std::thread::spawn(move || {
             for (kind, response) in [
                 (

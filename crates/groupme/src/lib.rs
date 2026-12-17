@@ -82,6 +82,7 @@ impl ChatService for api::Session {
             send: true,
             like: true,
             images: true,
+            edit_profile: true,
         }
     }
     async fn sign_out(&self) {
@@ -91,6 +92,14 @@ impl ChatService for api::Session {
     }
     async fn profile(&self) -> Result<User> {
         let p = self.fetch_profile().await?;
+        Ok(User {
+            id: p.id,
+            name: p.name,
+            photo: p.image_url.map(api::original),
+        })
+    }
+    async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
+        let p = self.edit_profile(name, avatar).await?;
         Ok(User {
             id: p.id,
             name: p.name,

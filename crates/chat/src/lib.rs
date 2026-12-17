@@ -320,6 +320,7 @@ pub struct Capabilities {
     pub send: bool,
     pub like: bool,
     pub images: bool,
+    pub edit_profile: bool,
 }
 
 /// Each instance is scoped to one signed-in account. History is oldest first.
@@ -355,6 +356,9 @@ pub trait ChatService: Send + Sync {
         Err("Calendar and polls unavailable".into())
     }
     async fn profile(&self) -> Result<User>;
+    async fn update_profile(&self, _name: Option<String>, _avatar: Option<Bytes>) -> Result<User> {
+        Err("Account profile editing unavailable".into())
+    }
     async fn conversations(&self) -> Result<Vec<Conversation>>;
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.conversations().await

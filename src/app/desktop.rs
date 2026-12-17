@@ -26,6 +26,7 @@ pub enum Panel {
     Add(usize, iced::Point),
     Info(usize),
     Plans(usize),
+    Account,
     Profile(User),
     Members(usize),
     Common(User),
@@ -39,6 +40,7 @@ pub enum Target {
 pub struct Desktop {
     pub planner: planning::Planner,
     pub manage: manage::Management,
+    pub account: profile::Editor,
     pub open: bool,
     pub narrow: bool,
     pub wide: bool,
@@ -159,6 +161,7 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.account = Default::default();
         self.planner = Default::default();
         self.manage = Default::default();
         self.open = false;
