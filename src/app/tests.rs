@@ -812,6 +812,114 @@ async fn a_reaction_popover_remains_anchored_on_reentry() {
     assert_eq!(app.fx.hover.unwrap().1, start);
 }
 #[tokio::test]
+async fn roster_orders_roles_then_names_without_reordering_mentions() {
+    use chat_service::Role::{Admin, Member, Owner};
+    let mut app = local().await;
+    let mut group = app.chats[0].details.clone().unwrap();
+    let input = [
+        (Member, "Zoe"),
+        (Admin, "Sam"),
+        (Owner, "Taylor"),
+        (Member, "ben"),
+        (Admin, "alex"),
+    ];
+    group.members.truncate(input.len());
+    for (member, (role, name)) in group.members.iter_mut().zip(input) {
+        member.role = role;
+        member.user.name = name.into();
+    }
+    let msg = Msg::Members(app.epoch, 0, Ok(Box::new(group)));
+    dispatch(&mut app, msg).await;
+    let chat = &app.chats[0];
+    let roster = &chat.details.as_ref().unwrap().members;
+    assert_eq!(
+        roster
+            .iter()
+            .map(|m| m.user.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Taylor", "alex", "Sam", "ben", "Zoe"]
+    );
+    assert_eq!(chat.members.as_ref().unwrap()[0].name, "Zoe");
+}
+
+#[tokio::test]
+async fn member_tabs_keep_the_panel_search_and_one_in_flight_request() {
+    use manage::{Edit, Field, Page};
+    let mut app = local().await;
+    let main = app.main;
+    dispatch(&mut app, Msg::Desk(Command::Members(main, 0))).await;
+    let opened = app.desktop.panel.as_ref().unwrap().2;
+    let generation = app.desktop.manage.generation;
+    let go = |page| Msg::Manage(Edit::Go(page));
+    dispatch(
+        &mut app,
+        Msg::Manage(Edit::Input(Field::Search, "Ri".into())),
+    )
+    .await;
+    let pending = app.update(go(Page::Former));
+    // Hold the first response while switching through all three tabs.
+    for page in [Page::Banned, Page::People, Page::Former, Page::Banned] {
+        dispatch(&mut app, go(page)).await;
+        assert!(
+            matches!(app.desktop.panel, Some((id, desktop::Panel::Members(0), t))
+            if id == main && t == opened)
+        );
+        let f = &app.desktop.manage;
+        assert!(f.page == page);
+        assert_eq!(f.generation, generation);
+        assert_eq!(f.query, "Ri");
+        assert!(f.loading_former && f.former.is_none());
+    }
+    run(&mut app, pending).await;
+    assert!(!app.desktop.manage.loading_former);
+    assert!(app.desktop.manage.page == Page::Banned);
+    let members = app.desktop.manage.former.as_ref().unwrap();
+    assert!(
+        members
+            .iter()
+            .any(|m| m.status == chat_service::Status::Banned)
+    );
+    assert!(
+        members
+            .iter()
+            .any(|m| m.status == chat_service::Status::Left)
+    );
+    let _ = app.update(go(Page::Former));
+    assert!(!app.desktop.manage.loading_former);
+    assert!(app.desktop.manage.former.is_some());
+}
+
+#[tokio::test]
+async fn reopening_members_rejects_old_responses_and_checks_permissions() {
+    use manage::{Edit, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let open = || Msg::Desk(Command::Members(main, 0));
+    let go = |page| Msg::Manage(Edit::Go(page));
+    dispatch(&mut app, open()).await;
+    let old = app.update(go(Page::Former));
+    dispatch(&mut app, Msg::Desk(Command::Close)).await;
+    dispatch(&mut app, open()).await;
+    run(&mut app, old).await;
+    assert!(app.desktop.manage.former.is_none());
+    let pending = app.update(go(Page::Banned));
+    let mut g = app.chats[0].details.clone().unwrap();
+    g.members
+        .iter_mut()
+        .find(|m| m.user.id == app.active.me.id)
+        .unwrap()
+        .role = chat_service::Role::Member;
+    let changed = Msg::Members(app.epoch, 0, Ok(Box::new(g)));
+    dispatch(&mut app, changed).await;
+    run(&mut app, pending).await;
+    for page in [Page::Former, Page::Banned] {
+        dispatch(&mut app, go(page)).await;
+        assert!(app.desktop.manage.page == Page::People);
+        assert!(app.desktop.manage.former.is_none());
+    }
+}
+
+#[tokio::test]
 async fn group_management_is_scoped_and_requires_explicit_confirmation() {
     use chat_service::{GroupChange as C, MemberAction as A, Status};
     use manage::{Edit as E, Page};

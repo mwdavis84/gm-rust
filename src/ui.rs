@@ -279,6 +279,21 @@ fn clickable(child: View<'static>, message: Msg) -> View<'static> {
         .on_press(message)
         .into()
 }
+fn chip(s: &str, on: bool, press: Option<Msg>, p: Colors) -> View<'static> {
+    button(
+        container(text(s.to_owned()).size(13).font(font(on)).color(if on {
+            p.blue
+        } else {
+            p.ink
+        }))
+        .center_x(Fill),
+    )
+    .padding([8, 4])
+    .width(Fill)
+    .style(flat(if on { p.active } else { p.field }, p.rule, 8.))
+    .on_press_maybe(press)
+    .into()
+}
 fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
     button(
         text(label.to_owned())

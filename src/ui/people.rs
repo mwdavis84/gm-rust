@@ -291,15 +291,28 @@ impl App {
                 )
             }
         };
-        let header = row![
+        let roster = matches!(which, Panel::Members(_))
+            && self.desktop.manage.page.roster()
+            && self.desktop.manage.confirm.is_none();
+        let mut header = row![
             text(title)
                 .size(18)
                 .color(p.ink)
                 .font(font(true))
-                .width(Fill),
-            tool(CLOSE, "Close", Msg::Desk(Cmd::Close), p)
+                .width(Fill)
         ]
         .align_y(Center);
+        if roster
+            && let Panel::Members(i) = which
+            && self.chats[*i]
+                .details
+                .as_ref()
+                .is_some_and(|g| g.manage(&self.active.me.id))
+        {
+            use crate::app::manage::{Edit, Page};
+            header = header.push(action("+ Add", Msg::Manage(Edit::Go(Page::Invite)), p));
+        }
+        let header = header.push(tool(CLOSE, "Close", Msg::Desk(Cmd::Close), p));
         let card = container(column![header, body].spacing(12))
             .padding(18)
             .width(Fill)
@@ -311,6 +324,11 @@ impl App {
                 390
             })
             .style(panel(p.side, 16.));
+        let card = if roster {
+            card.height(Fill).max_height(608)
+        } else {
+            card
+        };
         opaque(
             mouse_area(
                 container(opaque(card))

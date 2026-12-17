@@ -15,6 +15,14 @@ pub enum Page {
     Transfer,
     Actions,
 }
+impl Page {
+    pub fn inactive(self) -> bool {
+        matches!(self, Self::Former | Self::Banned)
+    }
+    pub fn roster(self) -> bool {
+        self == Self::People || self.inactive()
+    }
+}
 #[derive(Clone, Copy)]
 pub enum Field {
     Name,
@@ -34,12 +42,22 @@ pub struct Management {
     pub target: Option<Member>,
     pub people: Option<Vec<User>>,
     pub former: Option<Vec<Member>>,
+    pub loading_former: bool,
     pub confirm: Option<GroupChange>,
     pub error: String,
     pub loading: bool,
     pub generation: u64,
 }
 impl Management {
+    pub(super) fn restrict_to_current(&mut self) {
+        if self.page.inactive() || self.loading_former || self.former.is_some() {
+            *self = Self {
+                generation: self.generation.wrapping_add(1),
+                query: std::mem::take(&mut self.query),
+                ..Default::default()
+            };
+        }
+    }
     pub fn change(&self, g: &chat_service::GroupInfo, uid: &str) -> Option<GroupChange> {
         let avatar = self.photo.as_ref().and_then(|m| {
             if let Media::Encoded(_, b) = m {
@@ -87,13 +105,13 @@ pub enum Edit {
     Saved(u64, u64, usize, bool, Result<(), String>),
 }
 impl App {
-    fn manage_page(&mut self, id: Id, i: usize, page: Page) -> Task<Msg> {
+    fn manage_page(&mut self, id: Id, i: usize, page: Page, opening: bool) -> Task<Msg> {
         let c = &self.chats[i];
         let elevated = c
             .details
             .as_ref()
             .is_some_and(|g| g.admin(&self.active.me.id));
-        if matches!(page, Page::Former | Page::Banned) && !elevated {
+        if page.inactive() && !elevated {
             return Task::none();
         }
         if page == Page::Invite
@@ -112,43 +130,65 @@ impl App {
         {
             return Task::none();
         }
-        let key = c.id.clone();
         let epoch = self.epoch;
-        let serial = self.desktop.manage.generation.wrapping_add(1);
-        let previous = std::mem::take(&mut self.desktop.manage);
-        self.desktop.manage = Management {
-            page,
-            generation: serial,
-            former: previous.former,
-            people: previous.people,
-            ..Default::default()
-        };
-        self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
         let form = &mut self.desktop.manage;
-        let svc = self.active.service.clone();
+        let switching = !opening && form.page.roster() && page.roster();
+        if switching {
+            // All three tabs share the search field and a single inactive-member
+            // request. Its result is still valid if another tab is selected.
+            if page == form.page && form.error.is_empty() {
+                return Task::none();
+            }
+            form.page = page;
+            form.error.clear();
+        } else {
+            *form = Management {
+                page,
+                generation: form.generation.wrapping_add(1),
+                former: if opening { None } else { form.former.take() },
+                people: if opening { None } else { form.people.take() },
+                ..Default::default()
+            };
+        }
+        if opening {
+            self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
+        }
+        let serial = form.generation;
         if page == Page::Invite && form.people.is_none() {
             form.loading = true;
+            let svc = self.active.service.clone();
             return Task::perform(async move { svc.contacts().await }, move |r| {
                 Msg::Manage(Edit::Loaded(epoch, serial, r))
             });
         }
-        if matches!(page, Page::Former | Page::Banned) && form.former.is_none() {
-            form.loading = true;
-            return Task::perform(async move { svc.former(&key).await }, move |r| {
+        let load = if page.inactive() && form.former.is_none() && !form.loading_former {
+            form.loading_former = true;
+            let svc = self.active.service.clone();
+            let key = c.id.clone();
+            Task::perform(async move { svc.former(&key).await }, move |r| {
                 Msg::Manage(Edit::Inactive(epoch, serial, r))
-            });
+            })
+        } else if switching {
+            Task::none()
+        } else {
+            self.roster(i)
+        };
+        if switching {
+            Task::batch([
+                load,
+                operation::scroll_to("people", AbsoluteOffset { x: 0., y: 0. }),
+            ])
+        } else {
+            load
         }
-        self.roster(i)
     }
     pub(super) fn manage(&mut self, edit: Edit) -> Task<Msg> {
         use Edit::*;
         let epoch = self.epoch;
         if let Open(id, i, page) = edit {
             if self.showing(id, i) && self.chats.get(i).is_some_and(|c| c.group && !c.archived) {
-                self.desktop.manage.former = None;
-                self.desktop.manage.people = None;
                 self.fx.hover = None;
-                return self.manage_page(id, i, page);
+                return self.manage_page(id, i, page, true);
             }
             return Task::none();
         }
@@ -210,7 +250,7 @@ impl App {
         let f = &mut self.desktop.manage;
         let serial = f.generation;
         match edit {
-            Go(page) => return self.manage_page(id, i, page),
+            Go(page) if f.confirm.is_none() => return self.manage_page(id, i, page, false),
             Input(field, text) => match field {
                 Field::Name => f.name = Some(text),
                 Field::Topic => f.topic = Some(text),
@@ -268,10 +308,11 @@ impl App {
                 }
             }
             Inactive(e, n, r) if epoch == e && serial == n => {
-                f.loading = false;
+                f.loading_former = false;
                 match r {
                     Ok(v) => f.former = Some(v),
-                    Err(e) => f.error = e,
+                    Err(e) if f.page.inactive() => f.error = e,
+                    Err(_) => {}
                 }
             }
             Cancel => f.confirm = None,
