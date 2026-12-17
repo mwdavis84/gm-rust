@@ -1,4 +1,4 @@
-# CrabMe
+# CrabMe [![CI](https://github.com/mwdavis84/gm-rust/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mwdavis84/gm-rust/actions/workflows/ci.yml)
 
 An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by GroupMe for Windows 10. Windows is the first test platform.
 
