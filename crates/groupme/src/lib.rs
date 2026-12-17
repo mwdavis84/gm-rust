@@ -2,13 +2,64 @@
 mod api;
 mod cache;
 mod oauth;
+mod store;
 use async_trait::async_trait;
 use chat_service::*;
 use std::sync::Arc;
+use store::Store;
 
+/// Reopen the remembered sign-in, if GroupMe still accepts it. No browser.
+pub async fn resume() -> Resume {
+    reopen(&store::keychain(), api::Session::new).await
+}
+
+/// Sign in, reusing the remembered token when GroupMe still accepts it and
+/// otherwise opening the browser. A new token is remembered once verified.
 pub async fn connect() -> Result<Service> {
-    let session = oauth::login().await?;
+    let store = store::keychain();
+    match reopen(&store, api::Session::new).await {
+        Resume::Ready(service) => return Ok(service),
+        Resume::Offline(error) => return Err(error),
+        Resume::SignedOut => {}
+    }
+    let token = oauth::login().await?;
+    remember(store, api::Session::new(&token)?, token).await
+}
+
+/// Browser sign-in that ignores and leaves alone the remembered token. Used by
+/// `oauth-check` to test the callback on its own.
+pub async fn sign_in_once() -> Result<Service> {
+    Ok(Arc::new(api::Session::new(&oauth::login().await?)?))
+}
+
+async fn remember(store: Store, mut session: api::Session, token: String) -> Result<Service> {
+    session.fetch_profile().await?;
+    session.store = Some(store.clone());
+    store::save(&store, token).await;
     Ok(Arc::new(session))
+}
+
+/// Check a stored token against `GET /users/me`. Only a 401 or 403 forgets it;
+/// network failures and server errors keep it for the next attempt.
+async fn reopen(store: &Store, open: impl FnOnce(&str) -> Result<api::Session>) -> Resume {
+    let Ok(Some(token)) = store::load(store).await else {
+        return Resume::SignedOut;
+    };
+    let Ok(mut session) = open(&token) else {
+        store::delete(store).await;
+        return Resume::SignedOut;
+    };
+    match session.fetch_profile().await {
+        Ok(_) => {
+            session.store = Some(store.clone());
+            Resume::Ready(Arc::new(session))
+        }
+        Err(error) if api::rejected(&error) => {
+            store::delete(store).await;
+            Resume::SignedOut
+        }
+        Err(error) => Resume::Offline(error),
+    }
 }
 
 #[async_trait]
@@ -29,6 +80,11 @@ impl ChatService for api::Session {
             send: true,
             like: true,
             images: true,
+        }
+    }
+    async fn sign_out(&self) {
+        if let Some(store) = &self.store {
+            store::delete(store).await;
         }
     }
     async fn profile(&self) -> Result<User> {
@@ -193,5 +249,103 @@ impl api::Session {
                 }),
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::tests::session_fixture;
+    use store::tests::Memory;
+
+    fn stored(token: Option<&str>) -> (Arc<Memory>, Store) {
+        let memory = Arc::new(Memory::default());
+        *memory.token.lock().unwrap() = token.map(String::from);
+        (memory.clone(), memory)
+    }
+    const ME: &str = r#"{"response":{"id":"42","name":"Me"}}"#;
+
+    #[tokio::test]
+    async fn accepted_token_reopens_and_sign_out_forgets_it() {
+        let (memory, store) = stored(Some("fixture"));
+        let (session, server) = session_fixture(vec![("users/me", 200, ME)]);
+        let Resume::Ready(service) = reopen(&store, |t| {
+            assert_eq!(t, "fixture");
+            Ok(session)
+        })
+        .await
+        else {
+            panic!("expected a reopened session")
+        };
+        server.join().unwrap();
+        assert_eq!(service.profile().await.unwrap().id, "42");
+        assert!(memory.token.lock().unwrap().is_some());
+        service.sign_out().await;
+        assert!(memory.token.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejected_token_is_forgotten() {
+        for code in [401, 403] {
+            let (memory, store) = stored(Some("fixture"));
+            let (session, server) = session_fixture(vec![("users/me", code, "{}")]);
+            assert!(matches!(
+                reopen(&store, |_| Ok(session)).await,
+                Resume::SignedOut
+            ));
+            server.join().unwrap();
+            assert!(memory.token.lock().unwrap().is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn outages_keep_the_token_for_a_retry() {
+        let (memory, store) = stored(Some("fixture"));
+        let (session, server) = session_fixture(vec![("users/me", 503, "{}")]);
+        assert!(matches!(
+            reopen(&store, |_| Ok(session)).await,
+            Resume::Offline(_)
+        ));
+        server.join().unwrap();
+        // Nothing listens on the discard port, so the request cannot connect.
+        let unreachable = |t: &str| {
+            let mut s = api::Session::new(t)?;
+            s.base = "http://127.0.0.1:9/v3".into();
+            Ok(s)
+        };
+        assert!(matches!(
+            reopen(&store, unreachable).await,
+            Resume::Offline(_)
+        ));
+        assert_eq!(memory.token.lock().unwrap().as_deref(), Some("fixture"));
+    }
+
+    #[tokio::test]
+    async fn empty_or_unavailable_store_means_signed_out() {
+        let never = |_: &str| -> Result<api::Session> { panic!("no token to open") };
+        let (_, store) = stored(None);
+        assert!(matches!(reopen(&store, never).await, Resume::SignedOut));
+        let broken: Store = Arc::new(Memory {
+            broken: true,
+            ..Memory::default()
+        });
+        assert!(matches!(reopen(&broken, never).await, Resume::SignedOut));
+    }
+
+    #[tokio::test]
+    async fn new_tokens_are_remembered_only_once_verified() {
+        let (memory, store) = stored(None);
+        let (session, server) = session_fixture(vec![("users/me", 401, "{}")]);
+        assert!(
+            remember(store.clone(), session, "fixture".into())
+                .await
+                .is_err()
+        );
+        server.join().unwrap();
+        assert!(memory.token.lock().unwrap().is_none());
+        let (session, server) = session_fixture(vec![("users/me", 200, ME)]);
+        assert!(remember(store, session, "fixture".into()).await.is_ok());
+        server.join().unwrap();
+        assert_eq!(memory.token.lock().unwrap().as_deref(), Some("fixture"));
     }
 }

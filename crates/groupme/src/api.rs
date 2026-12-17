@@ -476,8 +476,20 @@ pub struct Session {
     account: Arc<Account>,
     http: Client,
     token: HeaderValue,
-    base: String,
+    pub(crate) base: String,
     pictures: String,
+    /// Where a remembered sign-in is kept, if this session should be remembered.
+    pub(crate) store: Option<crate::store::Store>,
+}
+
+/// The error `get` reports for an unsuccessful status.
+fn http_error(status: u16) -> String {
+    format!("GroupMe returned HTTP {status}")
+}
+
+/// Whether an error from `get` means GroupMe refused the access token.
+pub(crate) fn rejected(error: &str) -> bool {
+    error == http_error(401) || error == http_error(403)
 }
 
 impl Session {
@@ -496,6 +508,7 @@ impl Session {
             token,
             base: "https://api.groupme.com/v3".into(),
             pictures: "https://image.groupme.com/pictures".into(),
+            store: None,
         })
     }
 
@@ -511,10 +524,7 @@ impl Session {
             return Ok(None);
         }
         if !response.status().is_success() {
-            return Err(format!(
-                "GroupMe returned HTTP {}",
-                response.status().as_u16()
-            ));
+            return Err(http_error(response.status().as_u16()));
         }
         response
             .json::<Response<T>>()
@@ -1083,7 +1093,7 @@ pub fn variant(source: &str, avatar: Option<u32>) -> String {
     format!("{base}{suffix}")
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod payload_tests {

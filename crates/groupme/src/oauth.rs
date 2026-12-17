@@ -1,6 +1,5 @@
 #[cfg(windows)]
 mod windows;
-use crate::api::Session;
 
 #[cfg(any(windows, test))]
 pub(super) enum Grant {
@@ -8,7 +7,8 @@ pub(super) enum Grant {
     Code(String),
 }
 
-pub async fn login() -> Result<Session, String> {
+/// Run browser sign-in and return GroupMe's access token.
+pub async fn login() -> Result<String, String> {
     #[cfg(windows)]
     {
         let (id, verifier, grant) = tokio::task::spawn_blocking(windows::login)
@@ -26,7 +26,7 @@ pub async fn login() -> Result<Session, String> {
                 .await?
             }
         };
-        Session::new(&token)
+        Ok(token)
     }
     #[cfg(not(windows))]
     {

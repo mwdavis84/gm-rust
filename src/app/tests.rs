@@ -131,10 +131,57 @@ async fn empty_start_requires_consent_and_returns_to_welcome() {
     let _ = app.view(app.main);
 }
 
+static SIGNED_OUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+async fn reopened(reopen: Reopen) -> App {
+    let account = Account::open(Arc::new(local_service::SignedOut))
+        .await
+        .unwrap();
+    let (mut app, task) = App::boot_with(
+        account,
+        vec![],
+        Some(|| Box::pin(async { Ok(Arc::new(AnotherService) as Service) })),
+        Some(reopen),
+    );
+    assert!(app.welcome && app.busy);
+    run(&mut app, task).await;
+    app
+}
+
+#[tokio::test]
+async fn remembered_sign_in_opens_chats_and_sign_out_forgets_it() {
+    let mut app =
+        reopened(|| Box::pin(async { chat_service::Resume::Ready(Arc::new(AnotherService)) }))
+            .await;
+    assert!(!app.welcome && !app.busy && app.previous.is_some());
+    assert_eq!(app.active.me.id, "abc");
+    let before = SIGNED_OUT.load(std::sync::atomic::Ordering::SeqCst);
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
+    assert!(app.welcome);
+    assert!(SIGNED_OUT.load(std::sync::atomic::Ordering::SeqCst) > before);
+}
+
+#[tokio::test]
+async fn missing_or_unreachable_sign_in_stays_on_welcome() {
+    let app = reopened(|| Box::pin(async { chat_service::Resume::SignedOut })).await;
+    assert!(app.welcome && !app.busy && app.status.is_empty());
+    let mut app =
+        reopened(|| Box::pin(async { chat_service::Resume::Offline("down".into()) })).await;
+    assert!(app.welcome && !app.busy && app.status.contains("try again"));
+    // Sign in retries through the normal path once terms are accepted.
+    dispatch(&mut app, Msg::Agree(true)).await;
+    dispatch(&mut app, Msg::Login).await;
+    assert!(!app.welcome && app.previous.is_some());
+}
+
 struct AnotherService;
 
 #[async_trait::async_trait]
 impl chat_service::ChatService for AnotherService {
+    async fn sign_out(&self) {
+        SIGNED_OUT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     async fn profile(&self) -> Result<User, String> {
         Ok(User {
             id: "abc".into(),

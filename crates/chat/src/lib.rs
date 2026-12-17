@@ -313,11 +313,25 @@ pub struct Capabilities {
 
 /// Each instance is scoped to one signed-in account. History is oldest first.
 /// Optional operations fail closed unless the implementation supports them.
+/// The result of reopening a remembered sign-in at launch.
+#[derive(Clone)]
+pub enum Resume {
+    /// The stored credential is still accepted.
+    Ready(Service),
+    /// Nothing is stored, or the service rejected the stored credential and it
+    /// was forgotten.
+    SignedOut,
+    /// The service could not be reached. The credential is kept for a retry.
+    Offline(String),
+}
+
 #[async_trait]
 pub trait ChatService: Send + Sync {
     fn capabilities(&self) -> Capabilities {
         Capabilities::default()
     }
+    /// Forget any credential remembered for this account. Called on sign-out.
+    async fn sign_out(&self) {}
     async fn plans(&self, _chat: &str, _section: Section, _id: Option<&str>) -> Result<Vec<Plan>> {
         Err("Calendar and polls unavailable".into())
     }

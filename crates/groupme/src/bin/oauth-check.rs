@@ -14,7 +14,7 @@ fn main() -> Result<(), String> {
         return Err("Sign-in cancelled".into());
     }
     let runtime = tokio::runtime::Runtime::new().map_err(|_| "Runtime unavailable")?;
-    runtime.block_on(async { groupme_service::connect().await?.profile().await })?;
+    runtime.block_on(async { groupme_service::sign_in_once().await?.profile().await })?;
     println!("OAuth succeeded. GroupMe accepted the token at GET /v3/users/me.");
     Ok(())
 }

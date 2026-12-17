@@ -55,8 +55,18 @@ fn main() -> iced::Result {
     };
     #[cfg(not(feature = "groupme"))]
     let connect: Option<Connect> = None;
+    // Builds that open signed out reopen a remembered GroupMe sign-in. Debug
+    // builds open the sample chats; their Sign in reuses the remembered token.
+    #[cfg(feature = "groupme")]
+    let reopen: Option<Reopen> = if cfg!(debug_assertions) || connect.is_none() {
+        None
+    } else {
+        Some(|| Box::pin(groupme_service::resume()))
+    };
+    #[cfg(not(feature = "groupme"))]
+    let reopen: Option<Reopen> = None;
     iced::daemon(
-        move || App::boot(account.clone(), list.clone(), connect),
+        move || App::boot_with(account.clone(), list.clone(), connect, reopen),
         App::update,
         App::view,
     )
