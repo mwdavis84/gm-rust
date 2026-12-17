@@ -20,6 +20,7 @@ mod trim;
 mod ui;
 mod viewer;
 mod virtual_list;
+mod zone;
 
 use app::*;
 

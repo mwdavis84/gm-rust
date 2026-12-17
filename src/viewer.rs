@@ -418,7 +418,10 @@ fn video_file(data: Bytes) -> Result<Arc<tempfile::TempPath>, String> {
         .tempfile()
         .map_err(|_| "Cannot prepare video")?;
     f.write_all(&data).map_err(|_| "Cannot write video")?;
-    Ok(Arc::new(f.into_temp_path()))
+    let path = f.into_temp_path();
+    // The default player opens this file, so tag it like a download.
+    crate::zone::mark(&path);
+    Ok(Arc::new(path))
 }
 fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
     Task::perform(
@@ -466,6 +469,7 @@ async fn save(service: Service, image: Media) -> Result<bool, String> {
     dest.write(&data)
         .await
         .map_err(|_| "Unable to save image.")?;
+    crate::zone::mark_async(dest.path().to_owned()).await;
     Ok(true)
 }
 

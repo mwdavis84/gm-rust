@@ -75,6 +75,16 @@ pub struct Entry {
     pub version: u64,
 }
 impl Entry {
+    /// The text "Copy message" places on the clipboard.
+    pub fn menu_text(&self) -> String {
+        if !self.body.is_empty() {
+            return self.body.clone();
+        }
+        match &self.media {
+            Some(Media::Remote(url) | Media::Video { url, .. }) => url.clone(),
+            _ => "Image".into(),
+        }
+    }
     pub fn from_message(m: Message, me: &str) -> Self {
         let mine = m.author.id == me;
         let (time, day) = DateTime::from_timestamp(m.timestamp, 0)
@@ -250,6 +260,10 @@ pub enum Msg {
     Previewed(u64, String, Option<chat_service::LinkPreview>),
     Copy(String),
     Menu(Id, String, String),
+    /// Open the context menu of the focused message row in a window.
+    KeyMenu(Id),
+    /// Open a message's context menu at a window-relative point.
+    MenuAt(Id, String, iced::Point),
     HideMenu,
     KeepHover,
     LeaveHover,
@@ -809,23 +823,7 @@ impl App {
                 Event::Window(window::Event::Rescaled(s)) => Some(Msg::Scale(id, s)),
                 Event::Window(window::Event::FileDropped(path)) => Some(Msg::Drop(id, path)),
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-                    match key.as_ref() {
-                        Key::Named(Named::ArrowUp) => Some(Msg::Suggest(id, true)),
-                        Key::Named(Named::ArrowDown) => Some(Msg::Suggest(id, false)),
-                        Key::Character("v")
-                            if modifiers.command() && status == iced::event::Status::Ignored =>
-                        {
-                            Some(Msg::View(viewer::Action::Paste(id)))
-                        }
-                        Key::Character("k") if modifiers.command() => Some(Msg::Find(id)),
-                        Key::Character("o") if modifiers.command() => Some(Msg::Pop),
-                        Key::Named(Named::Tab) if modifiers.command() => {
-                            Some(Msg::Next(modifiers.shift()))
-                        }
-                        Key::Named(Named::Tab) => Some(Msg::Tab(id, modifiers.shift())),
-                        Key::Named(Named::Escape) => Some(Msg::Escape(id)),
-                        _ => None,
-                    }
+                    shortcut(id, key.as_ref(), modifiers, status)
                 }
                 _ => None,
             }),
@@ -1166,6 +1164,25 @@ impl App {
                 self.fx.menu = None;
                 return iced::clipboard::write(body);
             }
+            Msg::KeyMenu(id) if self.fx.menu.is_none() => {
+                return crate::ui::tab::locate(id).map(move |(mid, at)| Msg::MenuAt(id, mid, at));
+            }
+            Msg::KeyMenu(_) => {}
+            Msg::MenuAt(id, mid, at) => {
+                let i = self.index(id);
+                let Some(body) = self
+                    .chats
+                    .get(i)
+                    .and_then(|c| c.entries.iter().find(|m| m.id == mid).map(Entry::menu_text))
+                else {
+                    return Task::none();
+                };
+                self.fx.hover = None;
+                self.fx.menu = Some((id, at, mid, body));
+                // Move focus into the menu; the row keeps its own focus for
+                // when the menu closes.
+                return crate::ui::tab::traverse(id, false);
+            }
             Msg::HideMenu => self.fx.menu = None,
             Msg::Escape(_) if self.fx.menu.is_some() => self.fx.menu = None,
             Msg::KeepHover => self.fx.hover_version += 1,
@@ -1278,6 +1295,7 @@ impl App {
             Msg::Escape(_) if self.picker.is_some() => return self.update(Msg::Dismiss),
             Msg::Escape(id) if self.desktop.seeking.remove(&id).is_some() => {}
             Msg::Picker(id, target) => {
+                self.fx.menu = None;
                 self.fx.picker_search.clear();
                 self.picker = Some((id, target));
                 if self.packs.is_empty() && !self.catalog_pending {
@@ -1553,6 +1571,7 @@ impl App {
                 return self.write(i, None);
             }
             Msg::React(i, message, icon) if self.active.caps.like => {
+                self.fx.menu = None;
                 let window = self
                     .picker
                     .as_ref()
@@ -1696,7 +1715,9 @@ impl App {
                         };
                         dest.write(&bytes)
                             .await
-                            .map_err(|_| String::from("Couldn’t save the file."))
+                            .map_err(|_| String::from("Couldn’t save the file."))?;
+                        crate::zone::mark_async(dest.path().to_owned()).await;
+                        Ok(())
                     },
                     move |r| Msg::FileSaved(epoch, i, r),
                 );
@@ -2137,5 +2158,30 @@ impl App {
             _ => {}
         }
         Task::none()
+    }
+}
+
+/// Map a key press to a window-level shortcut. Kept free of `self` so the
+/// subscription can call it and tests can check it.
+pub(crate) fn shortcut(
+    id: Id,
+    key: Key<&str>,
+    modifiers: keyboard::Modifiers,
+    status: iced::event::Status,
+) -> Option<Msg> {
+    match key {
+        Key::Named(Named::ArrowUp) => Some(Msg::Suggest(id, true)),
+        Key::Named(Named::ArrowDown) => Some(Msg::Suggest(id, false)),
+        Key::Character("v") if modifiers.command() && status == iced::event::Status::Ignored => {
+            Some(Msg::View(viewer::Action::Paste(id)))
+        }
+        Key::Character("k") if modifiers.command() => Some(Msg::Find(id)),
+        Key::Character("o") if modifiers.command() => Some(Msg::Pop),
+        Key::Named(Named::Tab) if modifiers.command() => Some(Msg::Next(modifiers.shift())),
+        Key::Named(Named::Tab) => Some(Msg::Tab(id, modifiers.shift())),
+        Key::Named(Named::Escape) => Some(Msg::Escape(id)),
+        Key::Named(Named::ContextMenu) => Some(Msg::KeyMenu(id)),
+        Key::Named(Named::F10) if modifiers.shift() => Some(Msg::KeyMenu(id)),
+        _ => None,
     }
 }

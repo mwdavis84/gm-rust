@@ -930,25 +930,17 @@ impl App {
                 .spacing(12),
             );
         }
-        mouse_area(
-            container(rows.push(body))
-                .clip(true)
-                .padding(iced::Padding::default().bottom(19))
-                .width(Fill),
-        )
-        .on_right_press(Msg::Menu(
-            id,
+        tab::row(
+            mouse_area(
+                container(rows.push(body))
+                    .clip(true)
+                    .padding(iced::Padding::default().bottom(19))
+                    .width(Fill),
+            )
+            .on_right_press(Msg::Menu(id, e.id.clone(), e.menu_text())),
             e.id.clone(),
-            if e.body.is_empty() {
-                match &e.media {
-                    Some(Media::Remote(url) | Media::Video { url, .. }) => url.clone(),
-                    _ => "Image".into(),
-                }
-            } else {
-                e.body.clone()
-            },
-        ))
-        .into()
+            Msg::KeyMenu(id),
+        )
     }
     fn timeline(&self, id: Id, i: usize, p: Colors) -> View<'_> {
         let c = &self.chats[i];
@@ -1600,16 +1592,36 @@ impl App {
             && *w == id
         {
             let i = self.index(id);
-            let mut items = column![
-                action("Reply", Msg::Desk(Cmd::Reply(id, i, mid.clone())), p),
-                action("Copy message", Msg::Copy(body.clone()), p)
-            ];
+            let mut items = column![action(
+                "Reply",
+                Msg::Desk(Cmd::Reply(id, i, mid.clone())),
+                p
+            )];
+            let mut count = 2;
+            // The hover tools are mouse-first; repeat them here for keyboard users.
+            if self.active.caps.like {
+                count += 2;
+                let c = &self.chats[i];
+                items = items
+                    .push(action(
+                        "React",
+                        Msg::React(i, mid.clone(), c.default_reaction.clone()),
+                        p,
+                    ))
+                    .push(action(
+                        "Add reaction",
+                        Msg::Picker(id, Some(mid.clone())),
+                        p,
+                    ));
+            }
+            items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
             if self.chats[i].can_delete()
                 && self.chats[i]
                     .entries
                     .iter()
                     .any(|m| m.id == *mid && m.mine && m.can_reply())
             {
+                count += 1;
                 items = items.push(action(
                     "Delete message",
                     Msg::Desk(Cmd::Delete(id, i, mid.clone())),
@@ -1622,7 +1634,7 @@ impl App {
                 .style(panel(p.field, 10.));
             let pinned = pin(opaque(menu))
                 .x(pt.x.min(bounds.width - 166.).max(0.))
-                .y(pt.y.min(bounds.height - 130.).max(0.));
+                .y(pt.y.min(bounds.height - 12. - 36. * count as f32).max(0.));
             scene = scene.push(tab::layer(
                 id,
                 opaque(

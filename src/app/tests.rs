@@ -1472,3 +1472,45 @@ async fn compression_requires_approval_and_only_affects_the_correct_draft() {
     assert!(bytes.len() <= chat_service::MAX_IMAGE_BYTES);
     assert_eq!(image::load_from_memory(&original).unwrap().width(), 10001);
 }
+
+#[test]
+fn context_menu_key_and_shift_f10_open_the_message_menu() {
+    use iced::event::Status::Ignored;
+    let id = Id::unique();
+    let none = keyboard::Modifiers::empty();
+    let key = |k, m| shortcut(id, Key::Named(k), m, Ignored);
+    assert!(matches!(key(Named::ContextMenu, none), Some(Msg::KeyMenu(w)) if w == id));
+    assert!(matches!(
+        key(Named::F10, keyboard::Modifiers::SHIFT),
+        Some(Msg::KeyMenu(w)) if w == id
+    ));
+    assert!(key(Named::F10, none).is_none());
+}
+
+#[tokio::test]
+async fn keyboard_menu_opens_at_the_focused_row_and_closes_on_reaction() {
+    let mut app = local().await;
+    let id = app.main;
+    let e = app.chats[0]
+        .entries
+        .iter()
+        .rev()
+        .find(|e| e.can_reply())
+        .unwrap();
+    let (mid, text) = (e.id.clone(), e.menu_text());
+    let at = iced::Point::new(58., 124.);
+    let _ = app.update(Msg::MenuAt(id, "missing".into(), at));
+    assert!(app.fx.menu.is_none());
+    let _ = app.update(Msg::MenuAt(id, mid.clone(), at));
+    assert_eq!(app.fx.menu, Some((id, at, mid.clone(), text)));
+    // A second key press while the menu is open leaves it where it is.
+    let _ = app.update(Msg::KeyMenu(id));
+    assert!(app.fx.menu.as_ref().is_some_and(|m| m.1 == at));
+    let _ = app.update(Msg::Escape(id));
+    assert!(app.fx.menu.is_none());
+    let _ = app.update(Msg::MenuAt(id, mid.clone(), at));
+    let icon = app.chats[0].default_reaction.clone();
+    let task = app.update(Msg::React(0, mid, icon));
+    assert!(app.fx.menu.is_none());
+    run(&mut app, task).await;
+}
