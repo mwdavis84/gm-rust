@@ -10,6 +10,7 @@ pub use body::{urls, web_url};
 use tab::button;
 mod attachments;
 use crate::app::*;
+use crate::branding;
 use crate::viewer::Action;
 use crate::virtual_list::List;
 use chat_service::{Icon, Media};
@@ -30,6 +31,18 @@ use iced::{
 };
 
 type View<'a> = Element<'a, Msg>;
+fn mascot(dark: bool, size: f32) -> View<'static> {
+    let data: &'static [u8] = if dark {
+        include_bytes!("../assets/branding/on-dark.svg")
+    } else {
+        include_bytes!("../assets/branding/on-light.svg")
+    };
+    svg(svg::Handle::from_memory(data))
+        .width(size)
+        .height(size)
+        .into()
+}
+
 pub fn font(bold: bool) -> Font {
     Font {
         weight: if bold {
@@ -378,17 +391,27 @@ impl App {
     }
 
     fn rail(&self, p: Colors) -> View<'_> {
-        let header = row![
+        let heading: View<'_> = if self.fx.pulling || self.fx.refreshing {
             text(if self.fx.pulling {
                 "Release to refresh"
-            } else if self.fx.refreshing {
-                "Refreshing…"
             } else {
-                "Chats"
+                "Refreshing…"
             })
-            .size(if self.fx.pulling { 17 } else { 27 })
+            .size(17)
             .font(font(true))
-            .color(p.ink),
+            .color(p.ink)
+            .into()
+        } else {
+            row![
+                mascot(self.dark, 34.),
+                text(branding::NAME).size(25).font(font(true)).color(p.ink),
+            ]
+            .spacing(8)
+            .align_y(Center)
+            .into()
+        };
+        let header = row![
+            heading,
             space().width(Fill),
             tool(
                 "M2 12l5 5L18 6M10 15l3 3L23 8",
@@ -1356,6 +1379,7 @@ impl App {
         } else {
             container(
                 column![
+                    mascot(self.dark, 88.),
                     text(format!(
                         "You look great today, {}",
                         self.active

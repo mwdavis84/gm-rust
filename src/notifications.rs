@@ -1,4 +1,5 @@
 //! The application owns delivery policy. Platform code only formats a notice.
+use crate::branding;
 use chat_service::Bytes;
 use std::{
     hash::{Hash, Hasher},
@@ -41,7 +42,7 @@ fn avatar(n: &Notice) -> Option<PathBuf> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
-        .join("gm-rust")
+        .join(branding::NAME)
         .join("notifications");
     std::fs::create_dir_all(&root).ok()?;
     let mut key = std::hash::DefaultHasher::new();
@@ -108,6 +109,7 @@ fn avatar(n: &Notice) -> Option<PathBuf> {
 #[cfg(windows)]
 mod platform {
     use super::*;
+    use branding::APP_ID as APP;
     use windows::{
         Data::Xml::Dom::XmlDocument,
         UI::Notifications::{
@@ -117,7 +119,6 @@ mod platform {
         core::HSTRING,
     };
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-    const APP: &str = "GmRust.Desktop";
     fn escape(s: &str) -> String {
         s.chars()
             .filter(|c| !c.is_control())
@@ -164,15 +165,27 @@ mod platform {
             .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP}"))
             .map_err(|_| "Could not register notifications")?
             .0;
-        key.set_value("DisplayName", &"gm-rust")
+        key.set_value("DisplayName", &branding::NAME)
             .map_err(|_| "Could not name notification sender")?;
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+            let icon = PathBuf::from(dir).join(branding::NAME).join("app-icon.png");
+            if icon.is_file()
+                || std::fs::write(&icon, include_bytes!("../assets/branding/app-icon-128.png"))
+                    .is_ok()
+            {
+                let _ = key.set_value("IconUri", &icon.as_os_str());
+            }
+        }
         let app = HSTRING::from(APP);
         let notifier =
             Manager::CreateToastNotifierWithId(&app).map_err(|e| format!("Create {e}"))?;
         if let Ok(setting) = notifier.Setting()
             && setting != NotificationSetting::Enabled
         {
-            return Err("Windows notifications are disabled for gm-rust".into());
+            return Err(format!(
+                "Windows notifications are disabled for {}",
+                branding::NAME
+            ));
         }
         let doc = XmlDocument::new().map_err(|e| e.to_string())?;
         doc.LoadXml(&HSTRING::from(template(n, path)))
@@ -210,7 +223,7 @@ mod platform {
         let _apt = Apartment::enter().unwrap();
         let n = Notice {
             title: "Blue Ridge Crew".into(),
-            preview: "Maya: This is a local gm-rust notification test.".into(),
+            preview: "Maya: This is a local notification test.".into(),
             photo: None,
         };
         let path = avatar(&n).unwrap();
@@ -247,7 +260,8 @@ mod platform {
     pub fn show(n: &Notice, path: Option<&Path>) -> Result<(), String> {
         let mut notification = notify_rust::Notification::new();
         notification
-            .appname("gm-rust")
+            .appname(branding::NAME)
+            .icon(branding::NAME)
             .summary(&n.title)
             .body(&n.preview);
         if let Some(src) = path.and_then(Path::to_str) {

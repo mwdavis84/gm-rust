@@ -2,6 +2,7 @@
 
 mod app;
 mod benchmark;
+mod branding;
 #[cfg(windows)]
 mod camera;
 mod compose;
@@ -22,6 +23,9 @@ mod virtual_list;
 use app::*;
 
 fn main() -> iced::Result {
+    #[cfg(windows)]
+    branding::set_app_id();
+
     // Composition root. No service implementation is referenced in app or ui.
     let service: chat_service::Service =
         std::sync::Arc::new(local_service::LocalService::default());

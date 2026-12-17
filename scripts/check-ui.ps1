@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     if (-not $SkipBuild) {
-        cargo build --locked --release --bin gm-rust --target-dir $TargetDir
+        cargo build --locked --release --bin CrabMe --target-dir $TargetDir
         if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     }
     $violations = @()
@@ -17,7 +17,7 @@ try {
         $arguments = @('--bench-ui')
         if ($scenario -eq 'large') { $arguments += '--large' }
         $started = Get-Date
-        $app = Start-Process -FilePath (Join-Path $TargetDir 'release\gm-rust.exe') -ArgumentList $arguments -Wait -PassThru
+        $app = Start-Process -FilePath (Join-Path $TargetDir 'release\CrabMe.exe') -ArgumentList $arguments -Wait -PassThru
         $report = Get-Item -LiteralPath '.\target\ui-benchmark.csv'
         if ($app.ExitCode -ne 0 -or $report.LastWriteTime -lt $started) {
             throw "Benchmark failed to complete for $scenario."

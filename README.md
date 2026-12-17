@@ -1,6 +1,14 @@
-# gm-rust
+# CrabMe
 
 An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by GroupMe for Windows 10. Windows is the first test platform.
+
+## Desktop builds
+
+- **Windows** — `cargo build --locked --release --bin CrabMe` creates `target/release/CrabMe.exe` with its icon and product metadata embedded.
+- **macOS** — Run `sh scripts/package-desktop.sh` on a Mac, then open `target/release/CrabMe.app` to use the bundled Dock icon.
+- **Linux** — Run `sh scripts/package-desktop.sh` on Linux. Install the staged `bin` and `share` trees from `target/release/CrabMe-linux` under a common prefix such as `~/.local`. The desktop session needs that prefix's `bin` on its PATH. The launcher, Wayland app ID and X11 window class all use `CrabMe`.
+
+[Branding assets](assets/branding) include the Windows ICO, macOS ICNS, editable SVGs, PNG exports, and light and dark versions of the mascot and wordmark. The wordmark SVGs use Segoe UI Bold. The in-app header uses native text.
 
 ## Responsiveness
 
@@ -68,7 +76,7 @@ The standard build starts with local data. It connects to GroupMe only after you
 
 Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation. Below 600 logical pixels the main window shows one pane at a time. The back arrow or Escape returns to chats.
 
-[Desktop notifications](src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. The OS may display previews on the lock screen. Windows registers the per-user application identity `HKCU\Software\Classes\AppUserModelId\GmRust.Desktop`. Avatar thumbnails are stored in `%LOCALAPPDATA%\gm-rust\notifications` and pruned after a week when new thumbnails are written. Signing out leaves these files and delivered notifications in place.
+[Desktop notifications](src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. The OS may display previews on the lock screen. Windows registers the per-user application identity `HKCU\Software\Classes\AppUserModelId\CrabMe.Desktop`. Avatar thumbnails are stored in `%LOCALAPPDATA%\CrabMe\notifications` and pruned after a week when new thumbnails are written. Signing out leaves these files and delivered notifications in place.
 
 The [live service](crates/groupme/src/api/push.rs) subscribes to the signed-in user's [GroupMe Faye channel](https://dev.groupme.com/tutorials/push) over WebSocket. It tries HTTP long-polling if the socket disconnects. If both transports fail, it periodically refreshes the group list and open chats while reconnecting. Read counts start from GroupMe's group summary. Reaching the newest messages in a focused chat saves a local marker for this account. This does not send read receipts to GroupMe. While reading older messages, use the bottom-right arrow to return to the latest messages. Blue indicates unread messages.
 
@@ -86,13 +94,13 @@ Hover a reaction count for an anchored list of participant names and avatars. Ho
 - Web links open in the default browser. The first link in a visible message gets a preview from GroupMe's `/v1/urls/preview` endpoint. Embedded HTML is discarded. GroupMe-hosted preview images load automatically. **Load image** contacts the indicated external host directly, which can reveal your IP address to that host.
 - On Windows 11 with Windows Camera installed, choose **+ → Camera** for native photo and video capture. Unpackaged builds use [the Windows App SDK picker protocol](https://github.com/microsoft/WindowsAppSDK/blob/main/dev/Interop/CameraCaptureUI/CameraCaptureUI/CameraCaptureUI.cpp) with scoped temporary JPEG and MP4 files. The protocol is an implementation detail and can change with Windows Camera updates. Accept the capture to add it to the draft. Cancel to return without attaching anything. When you press **Send**, the client waits for [GroupMe’s video service](https://groupme-js.github.io/GroupMeCommunityDocs/api/uploads/video/) to finish processing each video and return its poster before posting. Local-only mode keeps the original clip in memory.
 - Click a video in a draft, conversation or gallery. On Windows, [MediaPlayer](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer) decodes video on a worker thread. Direct3D frames are displayed inside the originating window at up to 1,280 pixels on the long side. The client hides duplicated GroupMe video URLs and their web previews in messages with a matching video attachment. Use the bottom controls to pause, seek and mute. Escape stops playback. If playback fails, a button offers the system player. Other platforms use the system player. The app downloads clips on demand into temporary MP4 files. It keeps up to four paths per session for replay and attempts cleanup when they are released. The video download limit is 350 MiB.
-- To test the embedded player on Windows, run `./scripts/make-video-fixture.ps1` in Windows PowerShell from the repo root, then `cargo test -p gm-rust plays_pauses_and_seeks -- --ignored`. It uses a silent six-second color clip. The separate `desktop_camera_handoff_without_capture` test checks picker availability, file grants and cleanup without opening the camera.
+- To test the embedded player on Windows, run `./scripts/make-video-fixture.ps1` in Windows PowerShell from the repo root, then `cargo test -p CrabMe plays_pauses_and_seeks -- --ignored`. It uses a silent six-second color clip. The separate `desktop_camera_handoff_without_capture` test checks picker availability, file grants and cleanup without opening the camera.
 
 ## Rendering and local data
 
 - The [list widget](src/virtual_list.rs) uses the current Iced viewport for both input and drawing. It stores a cumulative height index and keeps widget trees for the visible rows and a few neighbors. Main and pop-out widths have separate measurement slots. History is anchored at the bottom. Within two viewports of the top the app requests one earlier page, keyed by the oldest message ID. Failures show a retry control.
 - The [media pool](src/media.rs) shares a job, frame clock and texture handles across windows per resolved URL. Only visible surfaces request redraws. [GroupMe thumbnails](https://dev.groupme.com/docs/image_service) use 60 or 200 physical pixels for avatars and proportional 960 px variants for large stills on the legacy service. GIFs use originals. Newer media URLs can hand off to a GroupMe CDN. The app limits image downloads to 25 MiB, decoded frames to 192 MiB across the pool, and GIFs to 500 frames. Longer loops are truncated. GIF resolution decreases as needed to fit a 32 MiB frame budget.
-- The [cache](crates/groupme/src/cache.rs) stores account-specific data under `%LOCALAPPDATA%\gm-rust\cache-v1` on Windows. It contains plaintext profile, group, recent message and reaction data and downloaded images. File names and account directories are hashed. **Sign-out leaves the cache on disk.** Close the app and delete this directory to remove all cached accounts. The OAuth token stays in memory.
+- The [cache](crates/groupme/src/cache.rs) stores account-specific data under `%LOCALAPPDATA%\CrabMe\cache-v1` on Windows. When first opened, it moves the previous version's cache, including read markers, if no CrabMe cache exists. It contains plaintext profile, group, recent message and reaction data and downloaded images. File names and account directories are hashed. **Sign-out leaves the cache on disk.** Close the app and delete this directory to remove all cached accounts. The OAuth token stays in memory.
 - The cache has a 192 MiB limit per account. Group metadata is reused for two minutes, the PowerUp catalog for a day, and downloaded assets for up to three days. A chat can show its cached newest page immediately while refreshing. Messages and group previews expire after 24 hours. The last-read marker file persists until you delete the cache. Expired files are pruned on account open and writes. Successful writes invalidate the affected snapshots. The app always verifies the signed-in identity before opening its cache.
 
 ## OAuth setup
@@ -119,7 +127,7 @@ Returning users can receive an authorization code with matching state. The app s
 | [chat-service](crates/chat/src/lib.rs) | Async `ChatService` contract, data types and capabilities |
 | [local-service](crates/local/src/lib.rs) | Stateful fake account, group and direct chats, fixtures and mutations |
 | [groupme-service](crates/groupme/src/lib.rs) | Windows OAuth, HTTP requests, pagination and translation into shared models |
-| [gm-rust](src/main.rs) | Service selection, Iced state and native windows |
+| [CrabMe](src/main.rs) | Service selection, Iced state and native windows |
 
 Only the desktop entry point selects concrete services. To add one, implement `ChatService` in its own crate, return an `Arc<dyn ChatService>` and wire the factory in `src/main.rs`. Treat IDs as opaque strings and return history in chronological order. Advertise supported actions in `capabilities()`. Unsupported writes fail by default. Keep network payloads, credentials and fixture data out of the UI. Keep window state, drafts, search and presentation out of the services.
 
@@ -128,7 +136,7 @@ The [desktop tests](src/app/tests.rs) inject an additional read-only implementat
 ```powershell
 cargo test --locked -p local-service
 cargo test --locked -p groupme-service
-cargo test --locked -p gm-rust --no-default-features
+cargo test --locked -p CrabMe --no-default-features
 cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check

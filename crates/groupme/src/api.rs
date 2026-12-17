@@ -485,7 +485,7 @@ impl Session {
         let mut token = HeaderValue::from_str(token).map_err(|_| "Invalid access token")?;
         token.set_sensitive(true);
         let http = Client::builder()
-            .user_agent(concat!("gm-rust/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("CrabMe/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()

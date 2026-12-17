@@ -33,6 +33,19 @@ fn directory() -> Option<PathBuf> {
         env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|p| p.join(".cache")))
     }
 }
+fn cache_base(parent: &Path) -> PathBuf {
+    let base = parent.join("CrabMe/cache-v1");
+    // Move existing read markers with the cache. Never merge two caches or
+    // replace an existing CrabMe cache. Keep using the old path if it is busy.
+    let old = parent.join("gm-rust/cache-v1");
+    if !base.exists() && old.is_dir() {
+        let _ = fs::create_dir_all(parent.join("CrabMe"));
+        if fs::rename(&old, &base).is_err() && !base.exists() {
+            return old;
+        }
+    }
+    base
+}
 fn prune(root: &Path) {
     let Ok(items) = fs::read_dir(root) else {
         return;
@@ -66,9 +79,11 @@ fn prune(root: &Path) {
 }
 impl Cache {
     pub async fn open(id: &str) -> Option<Self> {
-        let base = directory()?.join("gm-rust/cache-v1");
-        let root = base.join(hash(id));
+        let parent = directory()?;
+        let account = hash(id);
         tokio::task::spawn_blocking(move || {
+            let base = cache_base(&parent);
+            let root = base.join(account);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::DirBuilderExt;
@@ -153,10 +168,26 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moves_legacy_read_markers_once_without_replacing_a_new_cache() {
+        let parent = std::env::temp_dir().join(format!("CrabMe-{}", getrandom::u64().unwrap()));
+        let old = parent.join("gm-rust/cache-v1");
+        let new = parent.join("CrabMe/cache-v1");
+        fs::create_dir_all(old.join("account")).unwrap();
+        fs::write(old.join("account/a.read"), b"first").unwrap();
+        assert_eq!(cache_base(&parent), new);
+        fs::create_dir_all(old.join("account")).unwrap();
+        fs::write(old.join("account/a.read"), b"second").unwrap();
+        assert_eq!(cache_base(&parent), new);
+        assert_eq!(fs::read(new.join("account/a.read")).unwrap(), b"first");
+        assert_eq!(fs::read(old.join("account/a.read")).unwrap(), b"second");
+        fs::remove_dir_all(parent).unwrap();
+    }
+
     #[tokio::test]
     async fn writes_are_isolated_expire_and_recover_from_corrupt_data() {
         let root = std::env::temp_dir().join(format!(
-            "gm-rust-{}-{}",
+            "CrabMe-{}-{}",
             std::process::id(),
             getrandom::u64().unwrap()
         ));

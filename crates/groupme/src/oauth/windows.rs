@@ -97,7 +97,7 @@ impl Login {
             (
                 "200 OK",
                 format!("Set-Cookie: {COOKIE}=; Max-Age=0; {flags}\r\n"),
-                "<!doctype html><meta charset=utf-8><title>gm-rust</title><script>history.replaceState(null,'','/done')</script><h2>Return to gm-rust</h2>You can close this tab. Check the app for the sign-in result.",
+                "<!doctype html><meta charset=utf-8><title>CrabMe</title><script>history.replaceState(null,'','/done')</script><h2>Return to CrabMe</h2>You can close this tab. Check the app for the sign-in result.",
             )
         } else {
             (

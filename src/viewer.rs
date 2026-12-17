@@ -413,7 +413,7 @@ fn video_file(data: Bytes) -> Result<Arc<tempfile::TempPath>, String> {
         return Err("This video format is unsupported.".into());
     }
     let mut f = tempfile::Builder::new()
-        .prefix("gm-rust-")
+        .prefix("CrabMe-")
         .suffix(".mp4")
         .tempfile()
         .map_err(|_| "Cannot prepare video")?;
@@ -456,7 +456,7 @@ async fn save(service: Service, image: Media) -> Result<bool, String> {
         }
     };
     let Some(dest) = rfd::AsyncFileDialog::new()
-        .set_file_name(format!("GroupMe.{ext}"))
+        .set_file_name(format!("{}.{ext}", crate::branding::NAME))
         .add_filter("Image", &[ext])
         .save_file()
         .await

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>CrabMe</title>
+
+  <g fill="#236399">
+    <path d="M34 95L23 98Q21 98.5 20 100L16 107Q15 109 16 111L18 116Q19 118 20 116L25 104.8 36 102Z M40 102L30 106Q29 106 28 108L25 114Q24.5 115 25 116L28 121Q29 122.5 30 120L33 112 46 108Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M34 95L23 98Q21 98.5 20 100L16 107Q15 109 16 111L18 116Q19 118 20 116L25 104.8 36 102Z M40 102L30 106Q29 106 28 108L25 114Q24.5 115 25 116L28 121Q29 122.5 30 120L33 112 46 108Z"/>
+  </g>
+  <g fill="#2778B9">
+    <path d="M18 69Q19 88 36 95L41 87Q31 81 29 68Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M18 69Q19 88 36 95L41 87Q31 81 29 68Z"/>
+  </g>
+  <g fill="#489BDC">
+    <path d="M35 45C23 42 10 55 12 69C14 82 28 81 36 70L26 64Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M35 45C23 42 10 55 12 69C14 82 28 81 36 70L26 64Z"/>
+  </g>
+  <g fill="none" stroke="#194E7E" stroke-width="10.5" stroke-linecap="round">
+    <path d="M60 15L49 62 M80 15L69 62 M43 29H90 M39 48H89"/>
+  </g>
+  <g fill="#489BDC">
+    <path d="M26 64L39.5 52Q42 50.5 42 53.5Q42 62 36 70L26 71L21 66Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M26 64L39.5 52Q42 50.5 42 53.5Q42 62 36 70L26 71L21 66Z"/>
+  </g>
+  <path fill="#2778B9" d="M31 95Q34 84 47 79L49 74Q49.7 72 51.5 73.3L56 76.5Q64 75 72 76.5L76.5 73.3Q78.3 72 79 74L81 79Q94 84 97 95C88 120 40 120 31 95Z"/>
+  <path fill="#7DC6F9" d="M39.195904 106.07C50 96 78 96 88.804096 106.07C75.675904 116.30999999999999 52.324096 116.30999999999999 39.195904 106.07Z"/>
+  <g fill="#FFFFFF">
+    <ellipse cx="52" cy="87.5" rx="3" ry="4.6"/>
+    <ellipse cx="76" cy="87.5" rx="3" ry="4.6"/>
+  </g>
+  <path d="M58.8 91Q64 97 69.2 91" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

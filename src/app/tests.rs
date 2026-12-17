@@ -2,6 +2,23 @@ use super::*;
 use iced::futures::StreamExt;
 use std::sync::Arc;
 
+#[tokio::test]
+async fn main_and_popout_windows_use_crabme_branding() {
+    let mut app = local().await;
+    assert_eq!(app.title(app.main), "CrabMe");
+    let _ = app.update(Msg::Pop);
+    let (&popout, &i) = app.windows.iter().next().unwrap();
+    assert_eq!(
+        app.title(popout),
+        format!("{}  ·  CrabMe", app.chats[i].name)
+    );
+    for main in [true, false] {
+        let (pixels, size) = settings(main).icon.unwrap().into_raw();
+        assert_eq!(size.width, size.height);
+        assert!(pixels.chunks_exact(4).any(|rgba| rgba[3] == 255));
+    }
+}
+
 #[test]
 fn sidebar_bounds_work_independently_of_conversation_count() {
     let mut sidebar = Sidebar {

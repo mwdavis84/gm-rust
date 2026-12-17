@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CrabMe
+GenericName=Group chat
+Comment=Unofficial desktop client for GroupMe
+Exec=CrabMe
+Icon=CrabMe
+StartupWMClass=CrabMe
+Terminal=false
+Categories=Network;InstantMessaging;Chat;

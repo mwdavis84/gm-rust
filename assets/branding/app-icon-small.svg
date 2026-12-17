@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>CrabMe</title>
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="0.32" y2="1">
+      <stop stop-color="#397DB3"/>
+      <stop offset=".63" stop-color="#235D92"/>
+      <stop offset="1" stop-color="#164879"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="28" fill="url(#sea)"/>
+  <g fill="#519FEB">
+    <path d="M40 92L21 100 15 115Q15 119 20 117L30 108 47 104Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M40 92L21 100 15 115Q15 119 20 117L30 108 47 104Z"/>
+  </g>
+  <g fill="#65B5FF">
+    <path d="M18 69Q19 88 36 95L41 87Q31 81 29 68Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M18 69Q19 88 36 95L41 87Q31 81 29 68Z"/>
+  </g>
+  <g fill="#C2E6FF">
+    <path d="M35 45C23 42 10 55 12 69C14 82 28 81 36 70L26 64Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M35 45C23 42 10 55 12 69C14 82 28 81 36 70L26 64Z"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round">
+    <path d="M58 14L49 62 M81 14L72 62 M42 27H91 M37 49H87"/>
+  </g>
+  <g fill="#C2E6FF">
+    <path d="M26 64L39.5 52Q42 50.5 42 53.5Q42 62 36 70L26 71L21 66Z"/>
+    <path transform="translate(128 0) scale(-1 1)" d="M26 64L39.5 52Q42 50.5 42 53.5Q42 62 36 70L26 71L21 66Z"/>
+  </g>
+  <path fill="#65B5FF" d="M31 95Q34 84 47 79L49 74Q49.7 72 51.5 73.3L56 76.5Q64 75 72 76.5L76.5 73.3Q78.3 72 79 74L81 79Q94 84 97 95C88 120 40 120 31 95Z"/>
+
+  <g fill="#092848">
+    <ellipse cx="52" cy="86" rx="4" ry="6"/>
+    <ellipse cx="76" cy="86" rx="4" ry="6"/>
+  </g>
+  <path d="M58.8 91Q64 97 69.2 91" fill="none" stroke="#092848" stroke-width="4.6" stroke-linecap="round"/>
+</svg>

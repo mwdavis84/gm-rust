@@ -8,7 +8,7 @@ pub mod activity;
 #[cfg(test)]
 mod tests;
 use crate::media::{Frames, Pool};
-use crate::{compose, viewer};
+use crate::{branding, compose, viewer};
 use chat_service::{Bytes, Icon, PAGE, Pack, Reaction, replace_reaction};
 use chat_service::{Capabilities, Conversation, Draft, Kind, Media, Message, Service, User};
 use chat_service::{MAX_IMAGES, Mention, track_edit};
@@ -364,6 +364,12 @@ impl Sidebar {
 
 fn settings(main: bool) -> window::Settings {
     window::Settings {
+        icon: Some(branding::icon()),
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: branding::NAME.into(),
+            ..Default::default()
+        },
         size: if main {
             (1080., 760.).into()
         } else {
@@ -501,7 +507,7 @@ impl App {
         let compact_header = initial.size.width < 805.;
         let wide = initial.size.width >= 1200.;
         let narrow = initial.size.width < 600.;
-        let (main, open) = window::open(initial);
+        let (main, open) = branding::open(initial);
         let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
         let show = (capture && !std::env::args().any(|s| s == "--empty"))
             || std::env::args().any(|s| s == "--bench-ui");
@@ -615,9 +621,9 @@ impl App {
     }
     pub fn title(&self, id: Id) -> String {
         if id == self.main {
-            "gm-rust".into()
+            branding::NAME.into()
         } else {
-            format!("{}  ·  gm-rust", self.chats[self.index(id)].name)
+            format!("{}  ·  {}", self.chats[self.index(id)].name, branding::NAME)
         }
     }
 
@@ -1274,7 +1280,7 @@ impl App {
                 if let Some((&id, _)) = self.windows.iter().find(|&(_, i)| *i == self.current) {
                     return window::gain_focus(id);
                 }
-                let (id, open) = window::open(settings(false));
+                let (id, open) = branding::open(settings(false));
                 self.windows.insert(id, self.current);
                 return open
                     .then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
