@@ -24,7 +24,7 @@ Open **Blue Ridge Crew** to try replies, reactions and polls. Resize the window 
 
 | Platform | Status | Release build |
 | --- | --- | --- |
-| [Windows](docs/windows.md) | Tested with local chats. GroupMe sign-in implemented, relay flow awaiting a live test | `cargo build --locked --release --bin CrabMe` |
+| [Windows](docs/windows.md) | Tested with local chats, GroupMe sign-in through the relay and remembered sign-in | `cargo build --locked --release --bin CrabMe` |
 | [macOS](docs/macos.md) | Unverified, local debug mode only. Sign-in links are not handled yet | `sh scripts/package-desktop.sh` |
 | [Linux](docs/linux.md) | Unverified. Sign-in implemented, needs the packaged desktop entry | `sh scripts/package-desktop.sh` |
 
@@ -34,13 +34,13 @@ Release builds start signed out and omit the sample chats. After the first brows
 
 GroupMe redirects only to HTTPS callbacks. CrabMe registers a small static [relay page](relay/README.md) as its callback. The page passes the result to the app through a `crabme://` link.
 
-1. Deploy the [relay](relay/README.md), for example to Firebase Hosting, and note its URL, such as `https://<project-id>.web.app/oauth/callback`.
+1. [Host the relay page](relay/README.md#host-the-relay) on any static HTTPS host that can set response headers, and note its URL. Firebase Hosting's free plan works, giving a URL such as `https://your-project.web.app/oauth/callback`.
 2. Review the [API license](https://dev.groupme.com/terms) and [register an application](https://dev.groupme.com/applications) with that exact callback URL.
 3. Save the public client ID in `.local/client-id` and the callback URL in `.local/callback-url` at the repository root, or set `GROUPME_CLIENT_ID` and `GROUPME_CALLBACK_URL`. The callback URL must use HTTPS.
 4. On Linux, install the [desktop entry](docs/linux.md#sign-in) so `crabme://` links open CrabMe. Windows registers the link handler for the current user when sign-in starts.
 5. Run `cargo run --locked`, choose **Sign in with GroupMe**, review the terms and finish in your browser. When the browser asks, allow it to open CrabMe.
 
-CrabMe keeps the access token in the OS credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). The next launch reopens your account without the browser. **Sign out** removes the stored token.
+CrabMe keeps the access token in the OS credential store (Windows Credential Manager, macOS Keychain or the Linux Secret Service). The next launch reopens your account without the browser. **Sign out** removes the stored token. If GroupMe rejects the token five times in a row within ten minutes, for example because you revoked CrabMe's access, CrabMe forgets the token and signs out.
 
 **Connected actions affect real chats.** Keep callback URLs and private screenshots out of issues. Signing out leaves cached messages and images on disk. See [sign-in and local data on Windows](docs/windows.md) for verification and cleanup.
 

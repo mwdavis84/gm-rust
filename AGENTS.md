@@ -105,6 +105,7 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p CrabMe --no-default-features
+cargo build --locked -p groupme-service --bins
 cargo build --locked --release --bin CrabMe
 ```
 

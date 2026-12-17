@@ -22,7 +22,7 @@ To isolate browser and relay problems, close any active sign-in flow and run thi
 cargo run --locked -p groupme-service --bin oauth-check
 ```
 
-After you type AGREE, the check opens the default browser, receives the callback through the relay and verifies the token with `GET /v3/users/me`. It neither reads nor saves the remembered sign-in, and never prints account details or tokens. While it runs, `crabme://` links open the check. The next sign-in from CrabMe points them back at CrabMe.
+After you type AGREE, the check opens the default browser, receives the callback through the relay and verifies the token with `GET /v3/users/me`. It neither reads nor saves the remembered sign-in, and never prints account details or tokens. Its last line says whether GroupMe returned the token directly or an authorization code, and whether state came back. While it runs, `crabme://` links open the check. The next sign-in from CrabMe points them back at CrabMe.
 
 Returning users can receive an authorization code with matching state. The app sends a PKCE S256 challenge and exchanges the code and verifier at GroupMe's HTTPS token endpoint. Both the initial direct-token path and the returning-user code path have been observed in Windows testing. Provider enforcement of PKCE has not been established.
 
@@ -30,7 +30,7 @@ Returning users can receive an authorization code with matching state. The app s
 
 ## Remembered sign-in
 
-After a browser sign-in, CrabMe verifies the token with `GET /v3/users/me` and stores it in Windows Credential Manager as a generic credential for the `CrabMe` service and `groupme-token` account. Credential Manager protects it with your Windows sign-in. At launch, release builds check the stored token with GroupMe before showing chats. A 401 or 403 removes the token and shows the welcome screen. If GroupMe can't be reached, the token is kept and **Sign in** tries it again without the browser. Debug builds start with sample chats, and **Sign in** reuses the stored token. **Sign out** removes the token but does not revoke the authorization at GroupMe. To revoke it, change your GroupMe password or remove CrabMe from your GroupMe account's connected apps.
+After a browser sign-in, CrabMe verifies the token with `GET /v3/users/me` and stores it in Windows Credential Manager as a generic credential for the `CrabMe` service and `groupme-token` account. Credential Manager protects it with your Windows sign-in. At launch, release builds check the stored token with GroupMe before showing chats. A 401 or 403 removes the token and shows the welcome screen. While you use CrabMe, five consecutive 401 responses within ten minutes to requests made with the token also remove it, stop live updates and return to the welcome screen with "GroupMe ended this session. Sign in again." A success resets the count. Other errors, including 403, which GroupMe also uses for permission denied on a group, don't count. If GroupMe can't be reached, the token is kept and **Sign in** tries it again without the browser. Debug builds start with sample chats, and **Sign in** reuses the stored token. **Sign out** removes the token but does not revoke the authorization at GroupMe. To revoke it, change your GroupMe password or remove CrabMe from your GroupMe account's connected apps.
 
 If the callback fails, check the registered URL character for character against `GROUPME_CALLBACK_URL`, open the relay URL to confirm it strips the query, and confirm that `HKCU\Software\Classes\crabme\shell\open\command` names the CrabMe executable you are running.
 
