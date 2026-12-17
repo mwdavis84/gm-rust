@@ -1,4 +1,5 @@
 mod body;
+use crate::app::organization::{Change, Filter, Folder};
 mod welcome;
 use welcome::policy_links;
 mod manage;
@@ -336,6 +337,15 @@ impl App {
                 )
             })
             .unwrap_or_else(|| "Open conversation".into());
+        let preview = if !c.draft.trim().is_empty() {
+            clip(c.draft.trim(), 26).replace(['\n', '\r'], " ")
+        } else if !c.attachments.is_empty() {
+            "Attachment".into()
+        } else if c.reply.is_some() {
+            "Reply".into()
+        } else {
+            preview
+        };
         let stamp = latest.map_or("", |m| {
             if m.day == "Today" {
                 m.time.as_str()
@@ -344,13 +354,22 @@ impl App {
             }
         });
         let mut bottom = row![
-            text(preview)
-                .font(font(c.unread > 0))
-                .wrapping(text::Wrapping::None)
-                .height(19)
-                .size(13)
-                .color(if c.unread > 0 { p.ink } else { p.muted })
-                .width(Fill)
+            text(format!(
+                "{}{}{}",
+                if self.layout().rank(c).is_some() {
+                    "Pinned · "
+                } else {
+                    ""
+                },
+                if c.has_draft() { "Draft · " } else { "" },
+                preview
+            ))
+            .font(font(c.unread > 0))
+            .wrapping(text::Wrapping::None)
+            .height(19)
+            .size(13)
+            .color(if c.unread > 0 { p.ink } else { p.muted })
+            .width(Fill)
         ]
         .align_y(Center);
         if c.unread > 0 {
@@ -390,20 +409,162 @@ impl App {
         ]
         .spacing(11)
         .align_y(Center);
-        button(
-            container(content)
-                .clip(true)
-                .padding(iced::Padding::default().right(12))
-                .center_y(ROW_HEIGHT - 3.),
-        )
-        .padding(0)
-        .width(Fill)
-        .on_press(Msg::Select(i))
-        .style(flat(
-            if selected { p.active } else { p.side },
-            if selected { p.active } else { p.field },
-            8.,
-        ))
+        row![
+            button(
+                container(content)
+                    .clip(true)
+                    .padding(iced::Padding::default().right(4))
+                    .center_y(ROW_HEIGHT - 3.),
+            )
+            .padding(0)
+            .width(Fill)
+            .on_press(Msg::Select(i))
+            .style(flat(
+                if selected { p.active } else { p.side },
+                if selected { p.active } else { p.field },
+                8.,
+            )),
+            button(text("…").size(18).color(p.muted))
+                .padding([5, 6])
+                .style(flat(Color::TRANSPARENT, p.field, 6.))
+                .on_press(Msg::Organize(Change::Menu(
+                    (self.organization.menu != Some(i)).then_some(i)
+                )))
+        ]
+        .align_y(Center)
+        .into()
+    }
+
+    fn inbox_controls(&self, p: Colors) -> View<'static> {
+        let chip = |label: String, change: Change, on: bool| {
+            button(
+                container(text(label).size(12).font(font(on)).color(if on {
+                    p.blue
+                } else {
+                    p.ink
+                }))
+                .center_x(Fill),
+            )
+            .padding([5, 1])
+            .width(Fill)
+            .style(flat(
+                if on { p.active } else { Color::TRANSPARENT },
+                p.field,
+                5.,
+            ))
+            .on_press(Msg::Organize(change))
+        };
+        let folder_row = |menu: Option<usize>| {
+            let mut folders = row![].spacing(2);
+            for (folder, name) in [
+                (Folder::Work, "Work"),
+                (Folder::Friends, "Friends"),
+                (Folder::Teams, "Teams"),
+            ] {
+                let (change, on) = if let Some(i) = menu {
+                    let on = self.layout().folder(&self.chats[i]) == folder;
+                    (Change::File(if on { Folder::None } else { folder }), on)
+                } else {
+                    (
+                        Change::Show(Filter::In(folder)),
+                        self.organization.filter == Filter::In(folder),
+                    )
+                };
+                folders = folders.push(chip(name.into(), change, on));
+            }
+            folders
+        };
+        if let Some(i) = self.organization.menu {
+            let c = &self.chats[i];
+            let pinned = self.layout().rank(c).is_some();
+            let mut actions = row![chip(
+                if pinned { "Unpin" } else { "Pin" }.into(),
+                Change::Pin,
+                false
+            )];
+            if pinned {
+                actions = actions
+                    .push(chip("Up".into(), Change::Move(true), false))
+                    .push(chip("Down".into(), Change::Move(false), false));
+            }
+            let archived = self.layout().matches(c, Filter::Archive);
+            return column![
+                row![
+                    text(clip(&c.name, 22))
+                        .size(13)
+                        .font(font(true))
+                        .color(p.ink)
+                        .width(Fill),
+                    tool(
+                        CLOSE,
+                        "Close chat options",
+                        Msg::Organize(Change::Menu(None)),
+                        p
+                    )
+                ]
+                .align_y(Center),
+                actions.push(chip(
+                    if archived { "Restore" } else { "Archive" }.into(),
+                    Change::Archive,
+                    false
+                )),
+                folder_row(Some(i)),
+                text("New messages restore archived chats.")
+                    .size(12)
+                    .color(p.muted)
+            ]
+            .spacing(3)
+            .into();
+        }
+        let mut tabs = row![].spacing(2);
+        let counts = self.inbox_counts();
+        for ((filter, name), count) in [
+            (Filter::All, "All"),
+            (Filter::Unread, "Unread"),
+            (Filter::Direct, "DMs"),
+            (Filter::Groups, "Groups"),
+        ]
+        .into_iter()
+        .zip(counts)
+        {
+            let on = self.organization.filter == filter;
+            let color = if on { p.blue } else { p.ink };
+            tabs = tabs.push(
+                button(
+                    container(
+                        column![
+                            text(count.to_string())
+                                .size(15)
+                                .font(font(true))
+                                .color(color),
+                            text(name).size(12).color(color)
+                        ]
+                        .align_x(Center),
+                    )
+                    .center_x(Fill),
+                )
+                .width(Fill)
+                .padding([4, 0])
+                .style(flat(
+                    if on { p.active } else { Color::TRANSPARENT },
+                    p.field,
+                    6.,
+                ))
+                .on_press(Msg::Organize(Change::Show(filter))),
+            );
+        }
+        column![
+            tabs,
+            folder_row(None).push(
+                chip(
+                    format!("Archive {}", counts[4]),
+                    Change::Show(Filter::Archive),
+                    self.organization.filter == Filter::Archive
+                )
+                .width(76)
+            )
+        ]
+        .spacing(3)
         .into()
     }
 
@@ -468,7 +629,8 @@ impl App {
         let top = container(
             column![
                 header,
-                container(search).padding([10, 12]).style(panel(p.base, 7.))
+                container(search).padding([10, 12]).style(panel(p.base, 7.)),
+                self.inbox_controls(p)
             ]
             .spacing(13),
         )
@@ -495,6 +657,9 @@ impl App {
                         self.dark,
                         c.revision,
                         c.unread,
+                        (&c.draft, !c.attachments.is_empty(), c.reply.is_some()),
+                        self.layout().rank(c).is_some(),
+                        self.organization.menu == Some(i),
                         self.desktop.open && self.current == i,
                         self.scale(self.main).to_bits(),
                     ))

@@ -155,6 +155,9 @@ impl App {
         c.bump = self.fx.sequence;
         c.entries
             .push_back(Entry::from_message(m, &self.active.me.id));
+        self.organization
+            .layout_mut(&self.active.me.id)
+            .check(&c.id, c.latest());
         if event {
             c.regroup()
         }
@@ -278,6 +281,9 @@ impl App {
         refresh.extend(self.windows.values().copied());
         for row in rows {
             let fresh = Chat::from_info(row, &self.active.me.id);
+            self.organization
+                .layout_mut(&self.active.me.id)
+                .check(&fresh.id, fresh.latest());
             if let Some((i, c)) = self
                 .chats
                 .iter_mut()

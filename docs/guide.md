@@ -4,6 +4,8 @@
 
 Run `cargo run --locked --no-default-features` from the repository root. The local account, conversations, history, sent messages, images and likes live in memory and reset on restart. There are 72 conversations. Blue Ridge Crew has 2,005 messages for paging tests. Drag a PNG, JPEG, WebP or animated GIF into a conversation, or use the system file chooser. The local emoji picker has a two-image test pack. Send `https://example.com/` in local mode to exercise the sample link card without making a network request. Drafts and messages are shared with pop-out windows.
 
+Choose All, Unread, DMs, Groups or a folder below search. Counts reflect the search text. Ctrl+Tab and Ctrl+Shift+Tab cycle through matches. Use … beside a chat to pin it, move it up or down among visible pins, or choose a folder. Choose the highlighted folder again to remove it. Archive hides a chat locally until a new message arrives. To bring it back sooner, open Archive and choose … then Restore. Pins, folders and archives survive a normal restart. Drafts do not.
+
 [Resize the window](screenshots.md) to change layouts. In one column the back arrow or Escape returns to chats. Use the theme button to switch between light and dark.
 
 ## Shortcuts

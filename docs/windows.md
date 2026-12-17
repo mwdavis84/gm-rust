@@ -36,6 +36,8 @@ If the callback fails, check the registered URL character for character against 
 
 ## What stays on disk
 
+Local inbox settings survive sign-out. Close CrabMe and remove `%LOCALAPPDATA%\CrabMe\inbox.json` to clear all accounts’ pins, folders and archives. This file contains account and conversation IDs, folder assignments, pin order and archived message IDs and timestamps in plain text. It excludes draft text and message bodies.
+
 The [cache](../crates/groupme/src/cache.rs) stores account-specific data under `%LOCALAPPDATA%\CrabMe\cache-v1` on Windows. When first opened, it moves the previous version's cache, including read markers, if no CrabMe cache exists. It contains plaintext profile, group, recent message and reaction data and downloaded images. File names and account directories are hashed. **Sign-out leaves the cache on disk.** Close the app and delete this directory to remove all cached accounts. The OAuth token stays in memory and Credential Manager, never in the cache.
 
 The cache has a 192 MiB limit per account. Group metadata is reused for two minutes, the PowerUp catalog for a day, and downloaded assets for up to three days. A chat can show its cached newest page immediately while refreshing. Messages and group previews expire after 24 hours. The last-read marker file persists until you delete the cache. Expired files are pruned on account open and writes. Successful writes invalidate the affected snapshots. The app always verifies the signed-in identity before opening its cache.
