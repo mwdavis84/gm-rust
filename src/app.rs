@@ -197,18 +197,6 @@ pub struct Chat {
     updated: Option<std::time::Instant>,
 }
 impl Chat {
-    fn set_boundary(&mut self, mid: Option<String>) {
-        if self.boundary == mid {
-            return;
-        }
-        for m in self.boundary.iter().chain(mid.iter()) {
-            if let Some(e) = self.entries.iter().find(|e| &e.id == m) {
-                e.height.set([None, None]);
-            }
-        }
-        self.boundary = mid;
-        self.revision += 1;
-    }
     fn latest(&self) -> Option<&Entry> {
         match &self.inbox_head {
             InboxHead::Timeline => self.entries.back(),
@@ -226,6 +214,18 @@ impl Chat {
             })
     }
 
+    fn set_boundary(&mut self, mid: Option<String>) {
+        if self.boundary == mid {
+            return;
+        }
+        for m in self.boundary.iter().chain(mid.iter()) {
+            if let Some(e) = self.entries.iter().find(|e| &e.id == m) {
+                e.height.set([None, None]);
+            }
+        }
+        self.boundary = mid;
+        self.revision += 1;
+    }
     fn from_info(c: Conversation, me: &str) -> Self {
         let subtitle = match c.kind {
             Kind::Direct => "Direct message".into(),
@@ -677,12 +677,6 @@ impl App {
             epoch: 0,
             previous: None,
         };
-        if capture && std::env::args().any(|a| a == "--catch-up") && !app.chats.is_empty() {
-            app.chats[0].unread = 3;
-            app.desktop
-                .seeking
-                .insert(main, (0, desktop::Target::Unread));
-        }
         let task = open.then(move |id| {
             if capture {
                 Task::perform(
@@ -701,6 +695,12 @@ impl App {
                 window::scale_factor(id).map(move |s| Msg::Scale(id, s))
             }
         });
+        if capture && std::env::args().any(|a| a == "--catch-up") && !app.chats.is_empty() {
+            app.chats[0].unread = 3;
+            app.desktop
+                .seeking
+                .insert(main, (0, desktop::Target::Unread));
+        }
         let load = if !app.desktop.open {
             Task::none()
         } else {
