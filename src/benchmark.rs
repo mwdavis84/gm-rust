@@ -19,7 +19,7 @@ const NAMES: [&str; 5] = ["select", "focus", "search", "sidebar", "timeline"];
 
 impl Benchmark {
     pub fn configure(chats: &mut Vec<Conversation>) -> Option<Self> {
-        if !std::env::args().any(|s| s == "--bench-ui") {
+        if !cfg!(debug_assertions) || !std::env::args().any(|s| s == "--bench-ui") {
             return None;
         }
         // Exercise a large sidebar without creating any extra service traffic.

@@ -90,6 +90,36 @@ async fn local() -> App {
     app
 }
 
+#[tokio::test]
+async fn empty_start_requires_consent_and_returns_to_welcome() {
+    let account = Account::open(Arc::new(local_service::SignedOut))
+        .await
+        .unwrap();
+    let list = account.service.conversations().await.unwrap();
+    assert!(list.is_empty());
+    let (mut app, task) = App::boot(
+        account,
+        list,
+        Some(|| Box::pin(async { Ok(Arc::new(AnotherService) as Service) })),
+    );
+    run(&mut app, task).await;
+    assert!(app.welcome);
+    let _ = app.view(app.main);
+    for policy in [Policy::Privacy, Policy::Terms] {
+        dispatch(&mut app, Msg::Legal(Some(policy))).await;
+        let _ = app.view(app.main);
+        dispatch(&mut app, Msg::Legal(None)).await;
+    }
+    dispatch(&mut app, Msg::Login).await;
+    assert!(app.welcome && app.previous.is_none());
+    dispatch(&mut app, Msg::Agree(true)).await;
+    dispatch(&mut app, Msg::Login).await;
+    assert!(!app.welcome && app.previous.is_some());
+    dispatch(&mut app, Msg::Logout).await;
+    assert!(app.welcome && !app.agreed && app.chats.is_empty());
+    let _ = app.view(app.main);
+}
+
 struct AnotherService;
 
 #[async_trait::async_trait]
@@ -139,6 +169,10 @@ async fn swap_services_and_drop_late_responses() {
     let mut app = local().await;
     let _ = app.update(Msg::Draft(0, "local draft".into()));
     app.connect = Some(|| Box::pin(async { Ok(Arc::new(AnotherService) as Service) }));
+    app.welcome = true;
+    let _ = app.update(Msg::Login);
+    assert!(!app.busy);
+    let _ = app.update(Msg::Agree(true));
     let login = app.update(Msg::Login);
     run(&mut app, login).await;
 
@@ -155,6 +189,7 @@ async fn swap_services_and_drop_late_responses() {
     run(&mut app, logout).await;
     let _ = app.update(Msg::History(old, 0, Err("stale".into())));
     assert!(app.chats[0].notice.is_empty());
+    assert!(app.welcome);
     assert_eq!(app.chats[0].draft, "local draft");
 }
 

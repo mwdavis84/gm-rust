@@ -26,6 +26,28 @@ fn user(name: &str) -> User {
     }
 }
 
+/// Inert service for the signed-out shell. Never constructs a fixture or grants chat capabilities.
+pub struct SignedOut;
+
+#[async_trait]
+impl ChatService for SignedOut {
+    async fn profile(&self) -> Result<User> {
+        Ok(User {
+            id: String::new(),
+            name: String::new(),
+            photo: None,
+        })
+    }
+
+    async fn conversations(&self) -> Result<Vec<Conversation>> {
+        Ok(Vec::new())
+    }
+
+    async fn history(&self, _: &str) -> Result<Vec<Message>> {
+        Err("Sign in to read messages".into())
+    }
+}
+
 impl Default for LocalService {
     fn default() -> Self {
         let me = user("Jamie Taylor");

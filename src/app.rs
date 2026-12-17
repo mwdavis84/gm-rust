@@ -22,6 +22,12 @@ use iced::{
 use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf, pin::Pin};
 
+#[derive(Clone, Copy, Debug)]
+pub enum Policy {
+    Terms,
+    Privacy,
+}
+
 pub type Connect = fn() -> Pin<Box<dyn Future<Output = Result<Service, String>> + Send>>;
 
 #[derive(Clone)]
@@ -295,6 +301,9 @@ pub enum Msg {
     Expand(usize, String),
     Suggest(Id, bool),
     View(viewer::Action),
+    Welcome(bool),
+    Legal(Option<Policy>),
+    Agree(bool),
     Login,
     Auth(Result<Account, String>),
     LoadGroups,
@@ -308,6 +317,9 @@ pub enum Msg {
 }
 
 pub struct App {
+    pub welcome: bool,
+    pub legal: Option<Policy>,
+    pub agreed: bool,
     pub desktop: Desktop,
     pub fx: activity::Activity,
     pub layers: viewer::Layers,
@@ -514,6 +526,9 @@ impl App {
         let show = (capture && !std::env::args().any(|s| s == "--empty"))
             || std::env::args().any(|s| s == "--bench-ui");
         let mut app = Self {
+            welcome: active.me.id.is_empty(),
+            legal: None,
+            agreed: false,
             desktop: Desktop {
                 open: show && !list.is_empty(),
                 narrow,
@@ -621,7 +636,7 @@ impl App {
         self.windows.get(&id).copied().unwrap_or(self.current)
     }
     pub fn title(&self, id: Id) -> String {
-        if id == self.main {
+        if id == self.main || self.welcome || !self.windows.contains_key(&id) {
             branding::NAME.into()
         } else {
             format!("{}  ·  {}", self.chats[self.index(id)].name, branding::NAME)
@@ -831,7 +846,43 @@ impl App {
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        // No chat shortcuts, dropped files or delayed chat actions on the sign-in screen.
+        if self.welcome
+            && !matches!(
+                &msg,
+                Msg::Welcome(_)
+                    | Msg::Legal(_)
+                    | Msg::Agree(_)
+                    | Msg::Login
+                    | Msg::Auth(_)
+                    | Msg::Groups(_)
+                    | Msg::LoadGroups
+                    | Msg::Logout
+                    | Msg::Url(_)
+                    | Msg::Closed(_)
+                    | Msg::Desk(Command::Size(..))
+                    | Msg::Tab(..)
+                    | Msg::Escape(_)
+                    | Msg::Scale(..)
+            )
+        {
+            return Task::none();
+        }
         match msg {
+            Msg::Legal(policy) => self.legal = policy,
+            Msg::Escape(id) if id == self.main && self.legal.is_some() => self.legal = None,
+            Msg::Escape(_) if self.welcome => {}
+            Msg::Welcome(show)
+                if cfg!(debug_assertions)
+                    && !self.busy
+                    && self.previous.is_none()
+                    && self.pending.is_none() =>
+            {
+                self.welcome = show;
+                self.agreed = false;
+                self.status.clear();
+            }
+            Msg::Agree(value) if self.welcome && !self.busy => self.agreed = value,
             Msg::Review(op) => return self.review_action(op),
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
                 return self.review_action(uploads::Op::Cancel);
@@ -1608,7 +1659,13 @@ impl App {
                     c.notice.clear();
                 }
             }
-            Msg::Login if !self.busy && self.previous.is_none() => {
+            Msg::Login
+                if self.welcome
+                    && self.agreed
+                    && self.pending.is_none()
+                    && !self.busy
+                    && self.previous.is_none() =>
+            {
                 if let Some(connect) = self.connect {
                     self.status = "Finish sign-in in your browser.".into();
                     self.busy = true;
@@ -1648,6 +1705,8 @@ impl App {
                             .into_iter()
                             .map(|c| Chat::from_info(c, &account.me.id))
                             .collect();
+                        self.welcome = false;
+                        self.agreed = false;
                         self.previous = Some((
                             std::mem::replace(&mut self.active, account),
                             std::mem::replace(&mut self.chats, chats),
@@ -1894,6 +1953,9 @@ impl App {
                 }
             }
             Msg::Logout if !self.busy => {
+                self.welcome = true;
+                self.legal = None;
+                self.agreed = false;
                 self.pending = None;
                 self.status.clear();
                 if let Some((account, chats)) = self.previous.take() {

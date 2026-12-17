@@ -129,7 +129,7 @@ impl Desktop {
 impl App {
     pub fn showing(&self, id: Id, i: usize) -> bool {
         if id == self.main {
-            self.desktop.open && self.current == i
+            !self.welcome && self.legal.is_none() && self.desktop.open && self.current == i
         } else {
             self.windows.get(&id) == Some(&i)
         }

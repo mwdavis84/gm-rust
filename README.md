@@ -2,6 +2,14 @@
 
 An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by GroupMe for Windows 10. Windows is the first test platform.
 
+CrabMe is powered by GroupMe®. GroupMe and Microsoft did not build or endorse it.
+
+[Privacy Policy](PRIVACY.md) · [Terms and Conditions](TERMS.md) · [MIT License](LICENSE) · [GroupMe Terms](https://groupme.com/terms)
+
+The desktop client embeds both Markdown policies at build time. Open **Terms** or **Privacy** on the welcome screen or in the sidebar. The MIT license covers original project work. Dependencies and third-party assets retain their own terms. It grants no GroupMe API access, credentials, content or trademark rights. Register your own app and review the [GroupMe API License Agreement](https://dev.groupme.com/terms) before connecting a build.
+
+**Sign-in currently requires Windows and the OAuth setup below.** Release builds start signed out, without sample data. On other platforms use a debug build for local testing. Do not put credentials, callback URLs, chat content or private screenshots in public issues.
+
 ## Desktop builds
 
 - **Windows** — `cargo build --locked --release --bin CrabMe` creates `target/release/CrabMe.exe` with its icon and product metadata embedded.
@@ -14,9 +22,9 @@ An unofficial desktop chat prototype in Rust and Iced. The layout is inspired by
 
 Keep local interaction within one display refresh whenever possible. Chat selection, search, typing and shortcuts should respond immediately, including when a service is slow. Run network calls and image decoding off the UI thread. Cache unchanged rows and message views, invalidate them on data changes, and limit list layout to the viewport plus a small overscan region. The desktop uses GPU rendering with a software fallback.
 
-Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds the release binary, runs the standard fixture and a larger case with 500 chat previews and 2,005 messages loaded in one conversation, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
+Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds an optimized ui-bench binary with debug assertions and sample data enabled, runs the standard fixture and a larger case with 500 chat previews and 2,005 messages loaded in one conversation, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
 
-The benchmark drives chat switches, alternating search and composer focus, incremental queries, sidebar scrolling and timeline scrolling through the normal update loop. Each scroll sequence includes a large scrollbar jump. It discards 40 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --release -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
+The benchmark drives chat switches, alternating search and composer focus, incremental queries, sidebar scrolling and timeline scrolling through the normal update loop. Each scroll sequence includes a large scrollbar jump. It discards 40 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --profile ui-bench -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
 
 ## Run locally
 
@@ -28,7 +36,7 @@ cargo run --locked --no-default-features
 
 This builds the desktop app without the GroupMe adapter. The local account, conversations, history, sent messages, images and likes live in memory and reset on restart. There are 72 conversations. Blue Ridge Crew has 2,005 messages for paging tests. Drag a PNG, JPEG, WebP or animated GIF into a conversation, or use the system file chooser. The local emoji picker has a two-image test pack. Send `https://example.com/` in local mode to exercise the sample link card without making a network request. Drafts and messages are shared with pop-out windows.
 
-`cargo run --locked -- --local` also disables sign-in at runtime in a full build. Append `--light` to the application arguments for light mode. The theme button switches immediately.
+`cargo run --locked -- --local` disables sign-in in debug builds. Release builds ignore --local and --bench-ui. Append `--light` to the application arguments for light mode. The theme button switches immediately.
 
 | Shortcut | Action |
 | --- | --- |
@@ -72,7 +80,7 @@ Click a chat title to open the details pane. Click outside it or press Escape to
 
 ## Windows OAuth development
 
-The standard build starts with local data. It connects to GroupMe only after you select **Sign in with GroupMe**. After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the local account.
+Debug builds start with local data. Select **Sign in with GroupMe** to open the welcome screen. Release builds open there directly. Review the policies and agree to the terms before starting browser sign-in. After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the welcome screen. Only debug builds offer **Back to local chats**.
 
 Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation. Below 600 logical pixels the main window shows one pane at a time. The back arrow or Escape returns to chats.
 
@@ -114,7 +122,7 @@ Hover a reaction count for an anchored list of participant names and avatars. Ho
 cargo run --locked -p groupme-service --bin oauth-check
 ```
 
-The check opens the default browser, receives the callback on IPv4 or IPv6 loopback and verifies the token with `GET /v3/users/me`. It never prints account details or tokens. The Windows listener uses Schannel and the current user's certificate store. No private key export is needed.
+After you type AGREE, the check opens the default browser, receives the callback on IPv4 or IPv6 loopback and verifies the token with `GET /v3/users/me`. It never prints account details or tokens. The Windows listener uses Schannel and the current user's certificate store. No private key export is needed.
 
 Returning users can receive an authorization code with matching state. The app sends a PKCE S256 challenge and exchanges the code and verifier at GroupMe's HTTPS token endpoint. Both the initial direct-token path and the returning-user code path have been observed in Windows testing. Provider enforcement of PKCE has not been established.
 

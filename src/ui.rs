@@ -1,4 +1,6 @@
 mod body;
+mod welcome;
+use welcome::policy_links;
 mod manage;
 mod people;
 mod plans;
@@ -490,7 +492,7 @@ impl App {
                 prefetch: None,
             })
         };
-        let mut footer = column![].spacing(5);
+        let mut footer = column![policy_links(p)].spacing(5);
         if self.fx.reconnecting {
             footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
         }
@@ -515,7 +517,7 @@ impl App {
             ]
             .align_y(Center);
             if self.connect.is_some() {
-                actions = actions.push(action("Sign in with GroupMe", Msg::Login, p));
+                actions = actions.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
             }
             footer = footer
                 .push(actions)
@@ -1371,6 +1373,9 @@ impl App {
 
     pub fn view(&self, id: Id) -> View<'_> {
         let p = Colors::new(self.dark);
+        if self.welcome || (id == self.main && self.legal.is_some()) {
+            return tab::layer(id, self.welcome_view(p), true);
+        }
         let d = &self.desktop;
         let active = (id != self.main || d.open || d.transition.is_some())
             && self.index(id) < self.chats.len();

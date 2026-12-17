@@ -27,8 +27,11 @@ fn main() -> iced::Result {
     branding::set_app_id();
 
     // Composition root. No service implementation is referenced in app or ui.
-    let service: chat_service::Service =
-        std::sync::Arc::new(local_service::LocalService::default());
+    let service: chat_service::Service = if cfg!(debug_assertions) {
+        std::sync::Arc::new(local_service::LocalService::default())
+    } else {
+        std::sync::Arc::new(local_service::SignedOut)
+    };
     let (account, list) = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
@@ -42,7 +45,8 @@ fn main() -> iced::Result {
             (account, list)
         });
     #[cfg(feature = "groupme")]
-    let connect: Option<Connect> = if std::env::args().any(|s| s == "--local" || s == "--bench-ui")
+    let connect: Option<Connect> = if cfg!(debug_assertions)
+        && std::env::args().any(|s| s == "--local" || s == "--bench-ui")
     {
         None
     } else {
