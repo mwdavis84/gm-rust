@@ -44,6 +44,8 @@ jobs:
             command: cargo test --locked --workspace
           - check: Local-only tests
             command: cargo test --locked -p CrabMe --no-default-features
+          - check: Standalone crate builds
+            command: cargo build --locked -p chat-service && cargo build --locked -p local-service && cargo build --locked -p groupme-service --bins && cargo test --locked -p groupme-service --no-run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

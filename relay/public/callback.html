@@ -7,9 +7,10 @@
 <!-- Forwards only access_token, code, state and error to CrabMe, then removes
      them from the address bar. Nothing is stored or sent anywhere else. The
      script and style are single lines so firebase.json's CSP hashes hold. -->
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#182332}a{color:#006ea9;font-weight:600}</style>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#182332}.open{display:inline-block;margin:.5rem 0 1rem;padding:.6rem 1.4rem;border-radius:6px;background:#006ea9;color:#fff;font-weight:600;text-decoration:none}.open:focus-visible{outline:3px solid #182332;outline-offset:2px}</style>
 <h1>Return to CrabMe</h1>
-<p>Your browser should offer to open CrabMe. If nothing happens, <a id="open" href="crabme://oauth/callback">open CrabMe</a>.</p>
+<p>Your browser should ask to open CrabMe. If it doesn't, or you closed the prompt, select the button.</p>
+<p><a id="open" class="open" href="crabme://oauth/callback">Open CrabMe</a></p>
 <p>You can close this tab once CrabMe shows your chats.</p>
 <script>(function(){var keep=["access_token","code","state","error"],query=new URLSearchParams(location.search),forward=new URLSearchParams();keep.forEach(function(key){var value=query.get(key);if(value!==null)forward.set(key,value)});history.replaceState(null,"",location.pathname);var target="crabme://oauth/callback?"+forward.toString();document.getElementById("open").href=target;location.replace(target)})();</script>
 </html>
