@@ -5,7 +5,7 @@ mod oauth;
 mod store;
 use async_trait::async_trait;
 use chat_service::*;
-pub use oauth::{CALLBACK, forward};
+pub use oauth::{CALLBACK, Received, forward};
 use std::sync::Arc;
 use store::Store;
 
@@ -29,8 +29,9 @@ pub async fn connect() -> Result<Service> {
 
 /// Browser sign-in that ignores and leaves alone the remembered token. Used by
 /// `oauth-check` to test the callback on its own.
-pub async fn sign_in_once() -> Result<Service> {
-    Ok(Arc::new(api::Session::new(&oauth::login().await?)?))
+pub async fn sign_in_once() -> Result<(Service, Received)> {
+    let (token, received) = oauth::login_received().await?;
+    Ok((Arc::new(api::Session::new(&token)?), received))
 }
 
 async fn remember(store: Store, mut session: api::Session, token: String) -> Result<Service> {

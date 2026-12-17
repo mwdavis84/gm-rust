@@ -22,7 +22,25 @@ fn main() -> Result<(), String> {
         return Err("Sign-in cancelled".into());
     }
     let runtime = tokio::runtime::Runtime::new().map_err(|_| "Runtime unavailable")?;
-    runtime.block_on(async { groupme_service::sign_in_once().await?.profile().await })?;
+    let received = runtime.block_on(async {
+        let (service, received) = groupme_service::sign_in_once().await?;
+        service.profile().await?;
+        Ok::<_, String>(received)
+    })?;
     println!("OAuth succeeded. GroupMe accepted the token at GET /v3/users/me.");
+    // Shapes only: never the token, code, state or callback URL.
+    println!(
+        "Callback: {}; state {}.",
+        if received.code {
+            "authorization code, exchanged with PKCE"
+        } else {
+            "access token returned directly"
+        },
+        if received.state {
+            "returned and matched"
+        } else {
+            "not returned"
+        }
+    );
     Ok(())
 }

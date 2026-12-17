@@ -84,7 +84,22 @@ fn authorize(id: &str, state: &str, verifier: &str) -> String {
 }
 
 /// Run browser sign-in and return GroupMe's access token.
+/// What a sign-in callback carried, without any of its values. For
+/// `oauth-check` diagnostics only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Received {
+    /// The callback returned `state`. It is only accepted when it matches.
+    pub state: bool,
+    /// GroupMe sent an authorization code, which was exchanged, rather than a
+    /// token directly.
+    pub code: bool,
+}
+
 pub async fn login() -> Result<String, String> {
+    login_received().await.map(|(token, _)| token)
+}
+
+pub async fn login_received() -> Result<(String, Received), String> {
     let config = Config::load()?;
     let state = nonce()?;
     let verifier = nonce()?;
@@ -95,22 +110,30 @@ pub async fn login() -> Result<String, String> {
         .map_err(|_| "Could not start browser")?;
     let expected = state.clone();
     let grant = tokio::task::spawn_blocking(move || {
-        waiter.wait(WAIT).map(|url| parse_callback(&url, &expected))
+        waiter
+            .wait(WAIT)
+            .map(|url| parse_callback(&url, &expected).map(|grant| (grant, has_state(&url))))
     })
     .await
     .map_err(|_| "Login failed")??;
-    match grant? {
-        Grant::Token(token) => Ok(token),
-        Grant::Code(code) => {
-            exchange(
-                "https://oauth.groupme.com/oauth/token",
-                &config,
-                &code,
-                &verifier,
-            )
-            .await
-        }
+    let (grant, state) = grant?;
+    match grant {
+        Grant::Token(token) => Ok((token, Received { state, code: false })),
+        Grant::Code(code) => exchange(
+            "https://oauth.groupme.com/oauth/token",
+            &config,
+            &code,
+            &verifier,
+        )
+        .await
+        .map(|token| (token, Received { state, code: true })),
     }
+}
+
+/// Whether an accepted callback carried `state`. `parse_callback` has already
+/// rejected any value that did not match.
+fn has_state(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| url.query_pairs().any(|(key, _)| key == "state"))
 }
 
 fn challenge(verifier: &str) -> String {
@@ -207,6 +230,14 @@ fn parse_callback(url: &str, state: &str) -> Result<Grant, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notes_whether_state_came_back() {
+        assert!(has_state(
+            "crabme://oauth/callback?access_token=a&state=abc"
+        ));
+        assert!(!has_state("crabme://oauth/callback?access_token=a"));
+        assert!(!has_state("crabme://oauth/callback?access_token=state"));
+    }
     #[test]
     fn first_and_returning_login() {
         for query in ["access_token=a%2Bb&state=abc", "access_token=a%2Bb"] {
