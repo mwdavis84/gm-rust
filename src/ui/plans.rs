@@ -42,21 +42,6 @@ fn path(section: Section) -> &'static str {
 fn caption(s: impl Into<String>, p: Colors) -> View<'static> {
     text(s.into()).size(13).color(p.muted).into()
 }
-fn chip(s: &str, on: bool, press: Option<Msg>, p: Colors) -> View<'static> {
-    button(
-        container(text(s.to_owned()).size(13).font(font(on)).color(if on {
-            p.blue
-        } else {
-            p.ink
-        }))
-        .center_x(Fill),
-    )
-    .padding([8, 4])
-    .width(Fill)
-    .style(flat(if on { p.active } else { p.field }, p.rule, 8.))
-    .on_press_maybe(press)
-    .into()
-}
 fn option(label: &str, on: bool, t: Toggle, p: Colors) -> View<'static> {
     button(
         row![

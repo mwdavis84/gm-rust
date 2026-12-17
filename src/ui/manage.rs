@@ -425,9 +425,17 @@ impl App {
         let f = &self.desktop.manage;
         let c = &self.chats[i];
         let uid = &self.active.me.id;
+        let title = match f.page {
+            Page::Settings => "Group settings",
+            Page::Personal => "My group profile",
+            Page::People | Page::Former | Page::Banned => "Members",
+            Page::Invite => "Add members",
+            Page::Transfer => "Transfer ownership",
+            Page::Actions => "Manage member",
+        };
         if c.admin_busy || c.loading_members && c.details.is_none() {
             return (
-                "Group",
+                title,
                 text(if c.admin_busy {
                     "Saving changes…"
                 } else {
@@ -439,7 +447,7 @@ impl App {
         }
         let Some(g) = &c.details else {
             return (
-                "Group",
+                title,
                 text(if c.notice.is_empty() {
                     "Group details unavailable".to_owned()
                 } else {
@@ -452,27 +460,25 @@ impl App {
         if let Some(change) = &f.confirm {
             return ("Confirm change", confirm(change, g, p));
         }
-        let title = match f.page {
-            Page::Settings => "Group settings",
-            Page::Personal => "My group profile",
-            Page::People => "Members",
-            Page::Invite => "Add members",
-            Page::Transfer => "Transfer ownership",
-            Page::Actions => "Manage member",
-            Page::Former => "Former members",
-            Page::Banned => "Banned members",
-        };
         let mut body = column![].spacing(10).width(Fill);
-        if !f.error.is_empty() {
+        if f.page.roster() && g.admin(uid) {
+            let mut tabs = row![].spacing(5);
+            for (page, label) in [
+                (Page::People, "Current"),
+                (Page::Former, "Former"),
+                (Page::Banned, "Banned"),
+            ] {
+                tabs = tabs.push(chip(label, f.page == page, Some(go(page)), p));
+            }
+            body = body.push(tabs);
+        }
+        if !f.page.roster() && !f.error.is_empty() {
             body = body.push(text(f.error.clone()).color(p.ink).size(13))
         }
         if matches!(f.page, Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))
         }
-        if matches!(
-            f.page,
-            Page::Actions | Page::Former | Page::Banned | Page::Invite
-        ) {
+        if matches!(f.page, Page::Actions | Page::Invite) {
             body = body.push(action("‹  Members", go(Page::People), p))
         }
         if f.loading {
@@ -499,20 +505,6 @@ impl App {
                 }
             }
             return (title, body.into());
-        }
-        if f.page == Page::People {
-            let mut tabs = row![].spacing(2);
-            if g.manage(uid) {
-                tabs = tabs.push(action("+ Add", go(Page::Invite), p))
-            }
-            if g.admin(uid) {
-                tabs = tabs
-                    .push(action("Former", go(Page::Former), p))
-                    .push(action("Banned", go(Page::Banned), p))
-            }
-            if g.manage(uid) {
-                body = body.push(tabs)
-            }
         }
         let query = f.query.trim().to_lowercase();
         let matches = |u: &User| query.is_empty() || u.name.to_lowercase().contains(&query);
@@ -592,17 +584,39 @@ impl App {
                     .height(37),
             );
         }
-        if rows.is_empty() {
+        if f.page.inactive() && f.loading_former {
             body = body.push(
-                container(text("No matching people").size(14).color(p.muted))
+                container(text("Loading members…").size(14).color(p.muted))
+                    .center_x(Fill)
+                    .padding(16),
+            );
+        } else if f.page.roster() && !f.error.is_empty() {
+            body = body.push(
+                column![
+                    text(&f.error).size(14).color(p.ink),
+                    action("Try again", go(f.page), p)
+                ]
+                .align_x(Center)
+                .width(Fill)
+                .spacing(6),
+            );
+        } else if rows.is_empty() {
+            let message = match f.page {
+                Page::Former if query.is_empty() => "No former members",
+                Page::Banned if query.is_empty() => "No banned members",
+                _ => "No matching people",
+            };
+            body = body.push(
+                container(text(message).size(14).color(p.muted))
                     .center_x(Fill)
                     .padding(16),
             );
         } else {
-            let n = rows.len();
+            // Share the filtered roster between the virtual list's key and row callbacks.
+            let rows = std::rc::Rc::new(rows);
             let keys = rows.clone();
             let list = Element::new(List {
-                len: n,
+                len: rows.len(),
                 seek: None,
                 measure: None,
                 fixed: Some(54.),
@@ -622,13 +636,12 @@ impl App {
                 }),
                 build: Box::new(move |j| self.member_line(id, rows[j].0, rows[j].1, g, p)),
             });
-            body = body.push(scrollable(list).id("people").style(rail_style).height(
-                if f.page == Page::Invite {
-                    if f.selected.is_empty() { 172 } else { 125 }
-                } else {
-                    218
-                },
-            ));
+            let list = scrollable(list).id("people").style(rail_style);
+            body = body.push(match f.page {
+                Page::Invite => list.height(if f.selected.is_empty() { 172 } else { 125 }),
+                Page::Transfer => list.height(218),
+                _ => list.height(Fill),
+            });
         }
         if f.page == Page::Invite {
             let count = f.selected.len();
