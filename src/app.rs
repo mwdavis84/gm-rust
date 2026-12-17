@@ -1,6 +1,7 @@
 pub mod desktop;
 mod events;
 pub mod manage;
+pub mod organization;
 pub mod planning;
 pub mod uploads;
 use desktop::{Command, Desktop, Inbox};
@@ -195,6 +196,9 @@ pub struct Chat {
     updated: Option<std::time::Instant>,
 }
 impl Chat {
+    pub fn matches_search(&self, term: &str) -> bool {
+        term.is_empty() || self.search_key.contains(term)
+    }
     fn latest(&self) -> Option<&Entry> {
         match &self.inbox_head {
             InboxHead::Timeline => self.entries.back(),
@@ -241,6 +245,7 @@ impl Chat {
 
 #[derive(Clone)]
 pub enum Msg {
+    Organize(organization::Change),
     Plan(Box<planning::Op>),
     Manage(manage::Edit),
     Desk(Command),
@@ -338,6 +343,7 @@ pub enum Msg {
 }
 
 pub struct App {
+    pub organization: organization::Organization,
     preferences: Option<crate::preferences::Preferences>,
     pub confirm_logout: bool,
     pub welcome: bool,
@@ -559,6 +565,7 @@ impl App {
             self.catalog_pending = false;
             self.active = account;
             self.chats = chats;
+            self.organization.activate(&self.active.me.id, &self.chats);
             self.current = 0;
             self.search.clear();
             for c in &mut self.chats {
@@ -649,6 +656,7 @@ impl App {
                 .as_ref()
                 .and_then(|p| p.dark)
                 .unwrap_or_else(|| !std::env::args().any(|s| s == "--light")),
+            organization: organization::Organization::load(preferences.is_some()),
             preferences,
             chats: list
                 .into_iter()
@@ -663,6 +671,18 @@ impl App {
             epoch: 0,
             previous: None,
         };
+        app.organization.activate(&app.active.me.id, &app.chats);
+        if capture && std::env::args().any(|s| s == "--inbox") && app.chats.len() > 4 {
+            use organization::Change;
+            app.chats[4].draft = "See you tomorrow".into();
+            for (i, change) in [(4, Change::Pin), (1, Change::Archive), (0, Change::Pin)] {
+                app.organization.menu = Some(i);
+                let _ = app.organize(change);
+            }
+            if std::env::args().any(|s| s == "--options") {
+                app.organization.menu = Some(0);
+            }
+        }
         let task = open.then(move |id| {
             if capture {
                 Task::perform(
@@ -752,12 +772,14 @@ impl App {
             .iter()
             .enumerate()
             .filter_map(|(i, c)| {
-                (!c.archived && (term.is_empty() || c.search_key.contains(&term))).then_some(i)
+                (self.layout().matches(c, self.organization.filter) && c.matches_search(&term))
+                    .then_some(i)
             })
             .collect();
         list.sort_by_key(|i| {
             let c = &self.chats[*i];
             std::cmp::Reverse((
+                self.layout().rank(c).map(std::cmp::Reverse),
                 c.pending
                     .as_ref()
                     .map(|v| &v.entry)
@@ -836,7 +858,7 @@ impl App {
 
     fn refresh(&mut self, i: usize) -> Task<Msg> {
         let c = &mut self.chats[i];
-        if c.loading || c.writing {
+        if c.archived || c.loading || c.writing {
             return Task::none();
         }
         c.loading = true;
@@ -1347,6 +1369,7 @@ impl App {
                     if let Some(p) = &mut self.preferences {
                         p.dark = Some(self.dark);
                         p.save();
+                        self.organization.save();
                     }
                     return iced::exit();
                 }
@@ -1363,6 +1386,8 @@ impl App {
                 self.windows.remove(&id);
             }
             Msg::Escape(id) if id != self.main => return window::close(id),
+            Msg::Organize(change) => return self.organize(change),
+            Msg::Escape(_) if self.organization.menu.is_some() => self.organization.menu = None,
             Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {
                 return self.desktop_action(Command::Back);
             }
@@ -1380,6 +1405,7 @@ impl App {
             }
             Msg::Select(i) if i < self.chats.len() && !self.chats[i].archived => {
                 self.active.service.check_live();
+                self.organization.menu = None;
                 self.desktop.set_open(true);
                 self.desktop.seeking.remove(&self.main);
                 self.desktop.panel = None;
@@ -1407,6 +1433,7 @@ impl App {
                 ]);
             }
             Msg::Search(s) => {
+                self.organization.menu = None;
                 self.search = s;
                 return self.sidebar.jump(0.);
             }
@@ -1453,7 +1480,7 @@ impl App {
                                 (p + 1) % list.len()
                             }
                         })
-                        .unwrap_or(0);
+                        .unwrap_or(if backward { list.len() - 1 } else { 0 });
                     return Task::batch([
                         self.sidebar.reveal(index),
                         self.update(Msg::Select(list[index])),
@@ -1899,6 +1926,7 @@ impl App {
                         self.catalog_pending = false;
                         self.current = 0;
                         self.search.clear();
+                        self.organization.activate(&self.active.me.id, &self.chats);
                         self.status = inbox.warning;
                         return Task::batch([self.sidebar.jump(0.), self.close_popouts()]);
                     }
@@ -1980,6 +2008,9 @@ impl App {
                             }
                         }
                         c.regroup();
+                        self.organization
+                            .layout_mut(&self.active.me.id)
+                            .check(&c.id, c.latest());
                         if was_loaded && c.entries.back().map(|m| &m.id) != old_head.as_ref() {
                             c.tail += 1;
                         }

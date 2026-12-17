@@ -16,7 +16,7 @@ pub struct Preferences {
     scale: Option<f32>,
 }
 
-fn path() -> Option<PathBuf> {
+pub(crate) fn path() -> Option<PathBuf> {
     let env = |k: &str| {
         std::env::var_os(k)
             .map(PathBuf::from)
@@ -134,13 +134,17 @@ impl Preferences {
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
-        let parent = path.parent().unwrap();
-        fs::create_dir_all(parent)?;
-        let file = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(file.as_file(), self)?;
-        file.persist(path)?;
-        Ok(())
+        write_json(path, self)
     }
+}
+
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let file = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(file.as_file(), value)?;
+    file.persist(path)?;
+    Ok(())
 }
 
 #[test]

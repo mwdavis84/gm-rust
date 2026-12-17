@@ -78,7 +78,7 @@ async fn run(app: &mut App, task: Task<Msg>) {
         }
     }
 }
-async fn local() -> App {
+pub(super) async fn local() -> App {
     let account = Account::open(Arc::new(local_service::LocalService::default()))
         .await
         .unwrap();

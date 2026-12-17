@@ -22,6 +22,8 @@ Sign-in lives in [groupme-service](../crates/groupme/src/oauth.rs). Release buil
 3. [Message updates](../src/app/events.rs) change the timeline. For example, deleting a known message clears its content and attachments in place. Invalidating an entry increments its version and clears both cached height measurements.
 4. [The view](../src/ui.rs) renders the current state. Scrolling toward the top requests older messages. The [media pool](media.md) shares decoded assets between windows.
 
+The [inbox layout](../src/app/organization.rs) keeps local archive markers, folder membership and pin order separate from service membership. Search and keyboard navigation share the filtered list. An incoming message or refreshed summary with a different message ID at the same or a later time clears the local archive marker. Leaving a group still blocks posting. The desktop reads inbox settings at startup and saves them atomically on normal exit.
+
 ## Live updates and unread state
 
 The [live service](../crates/groupme/src/api/push.rs) subscribes to the signed-in user's [GroupMe Faye channel](https://dev.groupme.com/tutorials/push) over WebSocket. It tries HTTP long-polling if the socket disconnects. If both transports fail, it periodically refreshes the group list and open chats while reconnecting. Read counts start from GroupMe's group summary. Reaching the newest messages in a focused chat saves a local marker for this account. This does not send read receipts to GroupMe. While reading older messages, use the bottom-right arrow to return to the latest messages. Blue indicates unread messages.
