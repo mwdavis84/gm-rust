@@ -310,8 +310,8 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
         };
         let playing = session.PlaybackState()? == MediaPlaybackState::Playing;
         let muted = player.IsMuted()?;
-        let elapsed = session.Position()?.Duration.max(0) as u64 / 10000;
-        let length = session.NaturalDuration()?.Duration.max(0) as u64 / 10000;
+        let elapsed = session.Position()?.duration.max(0) as u64 / 10000;
+        let length = session.NaturalDuration()?.duration.max(0) as u64 / 10000;
         // Keep at most one native seek in flight. Some codecs omit the event
         // on a no-op seek, so allow the next target through after a timeout.
         if seeking.is_some_and(|t| {
@@ -358,7 +358,7 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
                 seek_done.store(false, Ordering::Release);
                 seeking = Some(Instant::now());
                 session.SetPosition(TimeSpan {
-                    Duration: target.min(length) as i64 * 10000,
+                    duration: target.min(length) as i64 * 10000,
                 })?;
             }
         } else if resume && seeking.is_none() && length > 0 {
@@ -366,7 +366,7 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
                 && !(start..end).contains(&still.unwrap_or(elapsed))
             {
                 session.SetPosition(TimeSpan {
-                    Duration: start as i64 * 10000,
+                    duration: start as i64 * 10000,
                 })?;
             }
             player.Play()?;
@@ -395,7 +395,7 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
             Ok(Control::Toggle) => resume = true,
             Ok(Control::Mute) => player.SetIsMuted(!muted)?,
             Ok(Control::Seek(ms)) => session.SetPosition(TimeSpan {
-                Duration: ms.min(length) as i64 * 10000,
+                duration: ms.min(length) as i64 * 10000,
             })?,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,

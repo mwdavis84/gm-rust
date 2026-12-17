@@ -299,10 +299,10 @@ mod platform {
                 let mut found = (0, 0);
                 for i in 0..list.Size().unwrap() {
                     let toast = list.GetAt(i).unwrap();
-                    let name = toast.Group().unwrap().to_string();
+                    let name = toast.Group().unwrap().to_string_lossy();
                     if name == group {
                         found.0 += 1;
-                        let xml = toast.Content().unwrap().GetXml().unwrap().to_string();
+                        let xml = toast.Content().unwrap().GetXml().unwrap().to_string_lossy();
                         assert!(
                             xml.contains(&n.title)
                                 && xml.contains(&n.preview)
