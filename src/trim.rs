@@ -51,7 +51,7 @@ fn metadata(path: &Path) -> WinResult<(u64, u32, u32)> {
     let clip = open(path)?;
     let props = clip.GetVideoEncodingProperties()?;
     Ok((
-        (clip.OriginalDuration()?.Duration.max(0) as u64) / 10000,
+        (clip.OriginalDuration()?.duration.max(0) as u64) / 10000,
         props.Width()?,
         props.Height()?,
     ))
@@ -132,10 +132,10 @@ impl Cut {
     fn render(&self, path: &Path, attempt: i32) -> WinResult<TranscodeFailureReason> {
         let source = open(&self.path)?;
         source.SetTrimTimeFromStart(TimeSpan {
-            Duration: self.start as i64 * 10000,
+            duration: self.start as i64 * 10000,
         })?;
         source.SetTrimTimeFromEnd(TimeSpan {
-            Duration: (self.duration - self.end) as i64 * 10000,
+            duration: (self.duration - self.end) as i64 * 10000,
         })?;
         let composition = MediaComposition::new()?;
         composition.Clips()?.Append(&source)?;
