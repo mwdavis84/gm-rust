@@ -32,6 +32,83 @@ pub(super) fn layer<'a>(id: Id, content: View<'a>, active: bool) -> View<'a> {
         kind: Kind::Layer(active.then(|| widget::Id::from(format!("active-{id:?}")))),
     })
 }
+/// Wrap a message row so Tab can stop on it. Enter or Space publishes `action`;
+/// [`locate`] reports the row's key when it, or a control inside it, has focus.
+pub(super) fn row<'a>(content: impl Into<View<'a>>, key: String, action: Msg) -> View<'a> {
+    iced::Element::new(Control {
+        child: content.into(),
+        kind: Kind::Row(Box::new(action), key),
+    })
+}
+/// Find the message row that holds keyboard focus in the active layer of `id`,
+/// with a window-relative point for anchoring its context menu.
+pub fn locate(id: Id) -> Task<(String, iced::Point)> {
+    widget::operate(operation::scope(
+        widget::Id::from(format!("active-{id:?}")),
+        Locate::default(),
+    ))
+}
+/// Row keys reach the operation through `custom`, so other operations ignore
+/// them. Scroll translations accumulate per traversal level, because a
+/// scrollable reports untranslated child bounds.
+#[derive(Default)]
+pub(super) struct Locate {
+    offset: iced::Vector,
+    scroll: Option<iced::Vector>,
+    row: Option<(String, Rectangle)>,
+    pending: Option<(String, Rectangle)>,
+    found: Option<(String, iced::Point)>,
+}
+pub(super) struct RowKey(pub String);
+impl Locate {
+    fn anchor(&self, (key, b): &(String, Rectangle)) -> (String, iced::Point) {
+        // Open beside the avatar and just below the row's top edge.
+        let at = iced::Point::new(b.x + 48., b.y + 24.) - self.offset;
+        (key.clone(), at)
+    }
+}
+impl Operation<(String, iced::Point)> for Locate {
+    fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<(String, iced::Point)>)) {
+        if self.found.is_some() {
+            return;
+        }
+        let saved = (self.offset, self.row.clone());
+        if let Some(t) = self.scroll.take() {
+            self.offset += t;
+        }
+        if let Some(row) = self.pending.take() {
+            self.row = Some(row);
+        }
+        f(self);
+        (self.offset, self.row) = saved;
+    }
+    fn scrollable(
+        &mut self,
+        _: Option<&widget::Id>,
+        _: Rectangle,
+        _: Rectangle,
+        translation: iced::Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        self.scroll = Some(translation);
+    }
+    fn custom(&mut self, _: Option<&widget::Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(RowKey(key)) = state.downcast_ref::<RowKey>() {
+            self.pending = Some((key.clone(), bounds));
+        }
+    }
+    fn focusable(&mut self, _: Option<&widget::Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if self.found.is_none() && state.is_focused() {
+            let row = self.pending.as_ref().or(self.row.as_ref());
+            self.found = row.map(|r| self.anchor(r));
+        }
+    }
+    fn finish(&self) -> operation::Outcome<(String, iced::Point)> {
+        self.found
+            .clone()
+            .map_or(operation::Outcome::None, operation::Outcome::Some)
+    }
+}
 pub(super) struct KeyButton<'a> {
     inner: Button<'a, Msg>,
     action: Option<Msg>,
@@ -97,6 +174,7 @@ impl Focusable for Focus {
 enum Kind {
     Layer(Option<widget::Id>),
     Button(Box<Msg>),
+    Row(Box<Msg>, String),
 }
 struct Control<'a> {
     child: View<'a>,
@@ -134,6 +212,15 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
                 })
             }
             Kind::Button(_) => op.focusable(None, l.bounds(), t.state.downcast_mut::<Focus>()),
+            Kind::Row(_, key) => {
+                op.custom(None, l.bounds(), &mut RowKey(key.clone()));
+                op.focusable(None, l.bounds(), t.state.downcast_mut::<Focus>());
+                op.traverse(&mut |op| {
+                    self.child
+                        .as_widget_mut()
+                        .operate(&mut t.children[0], l, r, op)
+                })
+            }
         }
     }
     fn update(
@@ -164,7 +251,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
                     repeat: false,
                     ..
                 }) if !shell.is_event_captured() => {
-                    if let Kind::Button(msg) = &self.kind {
+                    if let Kind::Button(msg) | Kind::Row(msg, _) = &self.kind {
                         shell.capture_event();
                         shell.publish(*msg.clone());
                         return;
@@ -194,10 +281,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             r.fill_quad(
                 renderer::Quad {
                     bounds: l.bounds(),
-                    border: Border::default()
-                        .rounded(6)
-                        .width(2)
-                        .color(Color::from_rgb8(40, 164, 243)),
+                    border: Border::default().rounded(6).width(2).color(Color::from_rgb8(40, 164, 243)),
                     ..Default::default()
                 },
                 Color::TRANSPARENT,
@@ -249,4 +333,67 @@ pub fn anchor(id: Id, i: usize) -> Task<Msg> {
     }
     widget::operate(Find(widget::Id::from(format!("add-{id:?}")), None))
         .map(move |pt| Msg::Desk(super::Cmd::Anchor(id, i, pt)))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Point, Vector};
+    struct Focused(bool);
+    impl Focusable for Focused {
+        fn is_focused(&self) -> bool {
+            self.0
+        }
+        fn focus(&mut self) {}
+        fn unfocus(&mut self) {}
+    }
+    struct Scroll;
+    impl operation::Scrollable for Scroll {
+        fn snap_to(&mut self, _: operation::scrollable::RelativeOffset<Option<f32>>) {}
+        fn scroll_to(&mut self, _: operation::scrollable::AbsoluteOffset<Option<f32>>) {}
+        fn scroll_by(
+            &mut self,
+            _: operation::scrollable::AbsoluteOffset,
+            _: Rectangle,
+            _: Rectangle,
+        ) {
+        }
+    }
+    type Op<'a> = &'a mut dyn Operation<(String, Point)>;
+    fn row(op: Op<'_>, key: &str, y: f32, own: bool, child: bool) {
+        let b = Rectangle::new(Point::new(10., y), Size::new(300., 60.));
+        op.custom(None, b, &mut RowKey(key.into()));
+        op.focusable(None, b, &mut Focused(own));
+        op.traverse(&mut |op| {
+            let tool = Rectangle::new(Point::new(260., y + 4.), Size::new(20., 20.));
+            op.focusable(None, tool, &mut Focused(child));
+        });
+    }
+    /// Mimic a timeline scrolled by 500px: two rows, where focus is on the
+    /// second row itself or on a control inside it.
+    fn locate_in(row_focused: bool, child_focused: bool) -> Option<(String, Point)> {
+        let mut op = Locate::default();
+        op.traverse(&mut |op| {
+            // A sidebar control that is not focused and lies outside any row.
+            op.focusable(None, Rectangle::default(), &mut Focused(false));
+            let (b, content) = (Rectangle::default(), Rectangle::default());
+            op.scrollable(None, b, content, Vector::new(0., 500.), &mut Scroll);
+            op.traverse(&mut |op| {
+                row(op, "a", 520., false, false);
+                row(op, "b", 600., row_focused, child_focused);
+            });
+            // After the scrollable, offsets no longer apply.
+            op.focusable(None, Rectangle::default(), &mut Focused(false));
+        });
+        match op.finish() {
+            operation::Outcome::Some(found) => Some(found),
+            _ => None,
+        }
+    }
+    #[test]
+    fn locate_reports_the_focused_row_in_window_coordinates() {
+        let expected = Some(("b".to_string(), Point::new(58., 124.)));
+        assert_eq!(locate_in(true, false), expected);
+        assert_eq!(locate_in(false, true), expected);
+        assert_eq!(locate_in(false, false), None);
+    }
 }

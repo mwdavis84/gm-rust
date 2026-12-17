@@ -11,6 +11,7 @@ Run `cargo run --locked --no-default-features` from the repository root. The loc
 | Shortcut | Action |
 | --- | --- |
 | Tab / Shift+Tab | Move focus within the active window or dialog. Space or Enter activates a focused button |
+| Menu key / Shift+F10 | Open the actions menu (reply, react, add reaction, copy, delete) for the message that has focus. Tab reaches each message in the loaded part of the timeline, and Enter or Space on a message also opens its menu. Tab moves through the menu and Escape closes it, returning focus to the message |
 | Ctrl+K | Focus chat search |
 | Enter | Open the first search result or send a message |
 | Shift+Enter | Insert a line break. The composer wraps, grows to four lines, then scrolls vertically |
@@ -25,7 +26,7 @@ Run `cargo run --locked --no-default-features` from the repository root. The loc
 
 After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the welcome screen. GroupMe may reject a direct message or deletion. Failed sends restore the draft.
 
-Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
+Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply, or focus it with Tab and press the Menu key or Shift+F10. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
 
 ## Mentions and reactions
 
