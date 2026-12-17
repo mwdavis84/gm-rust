@@ -15,7 +15,7 @@ async fn main_and_popout_windows_use_crabme_branding() {
     for main in [true, false] {
         let (pixels, size) = settings(main).icon.unwrap().into_raw();
         assert_eq!(size.width, size.height);
-        assert!(pixels.chunks_exact(4).any(|rgba| rgba[3] == 255));
+        assert!(pixels.as_chunks::<4>().0.iter().any(|rgba| rgba[3] == 255));
     }
 }
 
