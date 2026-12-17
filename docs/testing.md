@@ -17,11 +17,13 @@ For visual checks, [regenerate the fixture screenshots](screenshots.md) and comp
 
 ## Windows integration tests
 
-The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional Windows certificate test binds both loopback addresses on port 47831. It never contacts GroupMe.
+The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional credential store test saves, reads and deletes a test token in the current user's store, restoring any remembered sign-in. It never contacts GroupMe.
 
 ```powershell
-cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
+cargo test --locked -p groupme-service keychain_round_trip -- --ignored
 ```
+
+The sign-in hand-off tests run by default. They open a uniquely named per-user channel (a named pipe on Windows, a socket elsewhere) and never register the `crabme://` handler.
 
 To test the embedded player on Windows, run `./scripts/make-video-fixture.ps1` in Windows PowerShell from the repo root, then `cargo test -p CrabMe plays_pauses_and_seeks -- --ignored`. It uses a silent six-second color clip. The separate `desktop_camera_handoff_without_capture` test checks picker availability, file grants and cleanup without opening the camera.
 

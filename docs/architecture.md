@@ -8,10 +8,12 @@ A single Iced daemon owns the main window and conversation pop-outs. Both use th
 | --- | --- |
 | [chat-service](../crates/chat/src/lib.rs) | Async `ChatService` contract, data types and capabilities |
 | [local-service](../crates/local/src/lib.rs) | Stateful fake account, group and direct chats, fixtures and mutations |
-| [groupme-service](../crates/groupme/src/lib.rs) | Windows OAuth, HTTP requests, pagination and translation into shared models |
+| [groupme-service](../crates/groupme/src/lib.rs) | Browser sign-in, remembered tokens, HTTP requests, pagination and translation into shared models |
 | [CrabMe](../src/main.rs) | Service selection, Iced state and native windows |
 
 [Startup](../src/main.rs) opens an account and loads its conversation list before starting Iced. Debug builds use LocalService. Release builds use SignedOut until login. The default `groupme` feature supplies a connection factory. Debug flags `--local` and `--bench-ui` disable that factory.
+
+Sign-in lives in [groupme-service](../crates/groupme/src/oauth.rs). Release builds first call `resume()`, which reads the token from the [OS credential store](../crates/groupme/src/store.rs) and checks it with `GET /users/me`. The UI receives a `Resume` result: an open service, signed out (a 401 or 403 also forgets the token), or offline (the token is kept). Browser sign-in opens GroupMe with state and a PKCE challenge, then waits on a [per-user hand-off channel](../crates/groupme/src/oauth/handoff.rs). GroupMe redirects to the HTTPS [relay page](../relay/README.md), which opens `crabme://oauth/callback`. The OS starts a second CrabMe process for that link. [Startup](../src/main.rs) passes the link to the waiting process before Iced starts and exits. `ChatService::sign_out` lets the service forget the token without the UI knowing where it is kept.
 
 ## Following a conversation through the app
 
