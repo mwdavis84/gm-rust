@@ -190,6 +190,7 @@ impl Session {
         Ok(bytes.into())
     }
 }
+#[cfg(test)]
 #[tokio::test]
 async fn request_body_reports_chunks_before_confirmation() {
     let progress = Progress::new(1);
