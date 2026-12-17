@@ -210,6 +210,20 @@ impl Default for LocalService {
                 };
                 line(name,start+n*11,body)
             }).collect();
+            if i < 2 {
+                for (offset, file) in [(43, "route"), (57, "packing"), (66, "expired")] {
+                    let n = past.len() - offset;
+                    past[n].media = Some(Media::File {
+                        source: FileSource::Remote(file.into()),
+                        name: "Attachment".into(),
+                        size: 0,
+                    });
+                }
+                if i == 1 {
+                    past[10].media =
+                        Some(Media::Illustration(include_bytes!("../assets/trail.svg")));
+                }
+            }
             if i == 0 {
                 for (n, m) in past.iter_mut().enumerate().step_by(18) {
                     m.media = Some(Media::Illustration(if n % 36 == 0 {
@@ -632,6 +646,32 @@ impl ChatService for LocalService {
         };
         Ok(())
     }
+    async fn file_details(&self, chat: &str, ids: &[String]) -> Vec<(String, String, u64)> {
+        let mut details = vec![];
+        for id in ids {
+            if let Ok(bytes) = self.download_file(chat, id).await {
+                let name = if id == "route" {
+                    "Blue Ridge route.txt"
+                } else {
+                    "Packing list.txt"
+                };
+                details.push((id.clone(), name.into(), bytes.len() as u64));
+            }
+        }
+        details
+    }
+    async fn download_file(&self, chat: &str, file: &str) -> Result<Bytes> {
+        self.with_thread(chat, |t| {
+            if t.messages.iter().any(|m| matches!(&m.media, Some(Media::File{source:FileSource::Remote(id),..}) if id==file)) {
+                match file {
+                    "route"=>return Ok(Bytes::from_static(b"Trailhead to the overlook, 4 miles round trip.")),
+                    "packing"=>return Ok(Bytes::from_static(b"Water, snacks, rain jacket.")),
+                    _=>{}
+                }
+            }
+            Err("File unavailable".into())
+        })
+    }
     async fn gallery(&self, id: &str, before: Option<&str>) -> Result<GalleryPage> {
         self.with_thread(id, |t| {
             let end = match before {
@@ -646,9 +686,6 @@ impl ChatService for LocalService {
             let mut cursor = None;
             for m in t.messages[..end].iter().rev() {
                 for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
-                    if matches!(image, Media::File { .. }) {
-                        continue;
-                    }
                     items.push(GalleryItem {
                         message: Some(std::sync::Arc::new(m.clone())),
                         id: format!("{}/{j}", m.id),

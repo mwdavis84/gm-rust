@@ -545,6 +545,14 @@ fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
     )
 }
 
+fn suggested_document_name(name: String) -> String {
+    if chat_service::valid_document(&name) && !matches!(name.trim(), "." | "..") {
+        name
+    } else {
+        "attachment.download".into()
+    }
+}
+
 impl App {
     /// Sign out of every open account, forgetting remembered sign-ins, and
     /// return to the welcome screen.
@@ -751,7 +759,18 @@ impl App {
         } else if capture && std::env::args().any(|s| s == "--emoji") {
             app.update(Msg::Draft(0, ":gm_0_0:".into()))
         } else if capture && std::env::args().any(|s| s == "--gallery") {
-            app.update(Msg::View(viewer::Action::Gallery(main)))
+            let task = app.update(Msg::View(viewer::Action::Gallery(main)));
+            if std::env::args().any(|s| s == "--files") {
+                let _ = app.update(Msg::View(viewer::Action::Files(
+                    main,
+                    Some(if std::env::args().any(|s| s == "--filtered") {
+                        "route".into()
+                    } else {
+                        String::new()
+                    }),
+                )));
+            }
+            task
         } else if capture && std::env::args().any(|s| s == "--cards") {
             if let Some(art) = app.chats[0].avatar {
                 app.chats[0].attachments = vec![Media::Illustration(art); 3]
@@ -1768,16 +1787,16 @@ impl App {
                 });
             }
             Msg::SaveFile(i, Media::File { name, source, .. }) => {
+                let c = &mut self.chats[i];
+                if c.gallery.save_error.take().as_ref() == Some(&c.notice) {
+                    c.notice.clear();
+                }
                 let service = self.active.service.clone();
                 let chat = self.chats[i].id.clone();
                 let epoch = self.epoch;
                 return Task::perform(
                     async move {
-                        let suggested = if chat_service::valid_document(&name) {
-                            name
-                        } else {
-                            "attachment.download".into()
-                        };
+                        let suggested = suggested_document_name(name);
                         let Some(dest) = rfd::AsyncFileDialog::new()
                             .set_file_name(suggested)
                             .save_file()
@@ -1800,8 +1819,12 @@ impl App {
                     move |r| Msg::FileSaved(epoch, i, r),
                 );
             }
-            Msg::FileSaved(epoch, i, Err(error)) if epoch == self.epoch => {
-                self.chats[i].notice = error
+            Msg::FileSaved(epoch, i, result) if epoch == self.epoch => {
+                let c = &mut self.chats[i];
+                c.gallery.save_error = result.err();
+                if let Some(error) = &c.gallery.save_error {
+                    c.notice.clone_from(error);
+                }
             }
             Msg::Documents(i) if self.active.caps.images => {
                 self.desktop.panel = None;

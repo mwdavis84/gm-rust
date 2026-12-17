@@ -421,8 +421,131 @@ impl App {
         ]
         .align_y(Center)
         .spacing(13);
-        let mut grid = column![].spacing(8);
-        if !gallery.items.is_empty() {
+        let filter = self.layers.file_filters.get(&id);
+        let tab = |title: &'static str, files: bool| {
+            button(
+                text(title)
+                    .size(14)
+                    .font(font(true))
+                    .color(if filter.is_some() == files {
+                        p.blue
+                    } else {
+                        p.muted
+                    }),
+            )
+            .style(flat(
+                if filter.is_some() == files {
+                    p.active
+                } else {
+                    Color::TRANSPARENT
+                },
+                p.active,
+                7.,
+            ))
+            .padding([8, 16])
+            .on_press(Msg::View(Action::Files(id, files.then(String::new))))
+        };
+        let mut grid = column![
+            row![tab("Media", false), tab("Files", true)]
+                .spacing(6)
+                .align_y(Center)
+        ]
+        .spacing(10);
+        if let Some(query) = filter {
+            let rows = gallery.matching_files(query);
+            grid = grid.push(
+                text_input("Filter loaded files by name", query)
+                    .padding(10)
+                    .size(14)
+                    .style(input(p))
+                    .on_input(move |q| Msg::View(Action::Files(id, Some(q)))),
+            );
+            if rows.is_empty() {
+                grid = grid.push(
+                    container(
+                        text(if query.trim().is_empty() {
+                            "No files on loaded pages"
+                        } else {
+                            "No matching files on loaded pages"
+                        })
+                        .size(14)
+                        .color(p.muted),
+                    )
+                    .center(Fill),
+                );
+            } else {
+                let list = iced::widget::Column::with_children(rows.into_iter().map(|item| {
+                    let Media::File { name, size, .. } = &item.image else {
+                        unreachable!()
+                    };
+                    let info = if *size == 0 {
+                        "Details unavailable".to_owned()
+                    } else if *size < 1024 {
+                        format!("{size} bytes")
+                    } else {
+                        format!("{:.1} KiB", *size as f64 / 1024.)
+                    };
+                    let mut line = row![
+                        icon(DOCUMENT, p.blue, 24., false),
+                        tooltip(
+                            container(
+                                column![
+                                    text(name.clone())
+                                        .wrapping(text::Wrapping::None)
+                                        .size(15)
+                                        .font(font(true))
+                                        .color(p.ink),
+                                    text(info).size(12).color(p.muted)
+                                ]
+                                .spacing(4)
+                                .width(Fill)
+                            )
+                            .width(Fill)
+                            .clip(true),
+                            container(text(name.clone()).size(13).color(p.ink))
+                                .padding(8)
+                                .max_width(260)
+                                .style(panel(p.base, 6.)),
+                            tooltip::Position::FollowCursor
+                        )
+                        .gap(10),
+                        tool(
+                            DOWNLOAD,
+                            "Save file",
+                            Msg::SaveFile(i, item.image.clone()),
+                            p
+                        )
+                    ]
+                    .spacing(8)
+                    .align_y(Center);
+                    if let Some(m) = &item.message
+                        && !m.id.is_empty()
+                    {
+                        line = line.push(action(
+                            "Message",
+                            Msg::View(Action::Jump(id, m.id.clone())),
+                            p,
+                        ));
+                    }
+                    container(line)
+                        .padding(10)
+                        .width(Fill)
+                        .height(68)
+                        .align_y(Center)
+                        .style(panel(p.field, 9.))
+                        .into()
+                }))
+                .spacing(8)
+                .padding([0, 10]);
+                grid = grid.push(
+                    scrollable(list)
+                        .height(Fill)
+                        .width(Fill)
+                        .direction(rail_direction())
+                        .style(rail_style),
+                );
+            }
+        } else if !gallery.items.is_empty() {
             grid = grid.push(responsive(move |size| {
                 scrollable(self.gallery_grid(id, i, size.width, p))
                     .height(Fill)
@@ -444,20 +567,33 @@ impl App {
             )
         } else if gallery.loading {
             text("Loading gallery…").color(p.muted).size(13).into()
-        } else if gallery.items.is_empty() && !gallery.done {
+        } else if (filter.is_some() || gallery.items.is_empty()) && !gallery.done {
             action(
-                "Load earlier media",
+                if filter.is_some() {
+                    "Load older files"
+                } else {
+                    "Load earlier media"
+                },
                 Msg::View(Action::More(self.epoch, i)),
                 p,
             )
-        } else if !c.notice.is_empty() {
+        } else if filter.is_none() && !c.notice.is_empty() {
             text(c.notice.clone()).size(13).color(p.muted).into()
         } else {
-            text(format!("{} items", gallery.items.len()))
-                .color(p.muted)
-                .size(13)
-                .into()
+            text(if filter.is_some() {
+                format!("{} files", gallery.files.len())
+            } else {
+                format!("{} items", gallery.items.len())
+            })
+            .color(p.muted)
+            .size(13)
+            .into()
         };
+        if filter.is_some()
+            && let Some(error) = &gallery.save_error
+        {
+            grid = grid.push(text(error).size(13).color(p.muted));
+        }
         grid = grid.push(container(status).height(32).align_y(Center));
         let dialog = container(column![header, line(p), grid].spacing(13))
             .padding(18)

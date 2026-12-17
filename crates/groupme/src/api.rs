@@ -779,9 +779,6 @@ impl Session {
         for m in self.convert(id, page.messages) {
             let m = Arc::new(m);
             for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
-                if matches!(image, Media::File { .. }) {
-                    continue;
-                }
                 items.push(GalleryItem {
                     id: format!("{}/{j}", m.id),
                     image: image.clone(),

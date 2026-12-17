@@ -31,9 +31,9 @@ impl App {
             .filter_map(|media| match media {
                 Media::File {
                     source: chat_service::FileSource::Remote(id),
-                    size: 0,
-                    ..
-                } => Some(id.clone()),
+                    size,
+                    name,
+                } if *size == 0 || name == "Attachment" => Some(id.clone()),
                 _ => None,
             })
             .collect();
@@ -124,6 +124,7 @@ impl App {
         if let Op::Metadata(epoch, i, details) = op {
             if epoch == self.epoch && !details.is_empty() {
                 let chat = &mut self.chats[i];
+                crate::viewer::hydrate_files(&mut chat.gallery.files, &details);
                 for entry in &mut chat.entries {
                     for media in entry.media.iter_mut().chain(&mut entry.extra_images) {
                         if let Media::File {
