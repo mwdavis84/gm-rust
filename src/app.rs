@@ -1637,7 +1637,9 @@ impl App {
                         };
                         dest.write(&bytes)
                             .await
-                            .map_err(|_| String::from("Couldn’t save the file."))
+                            .map_err(|_| String::from("Couldn’t save the file."))?;
+                        crate::zone::mark_async(dest.path().to_owned()).await;
+                        Ok(())
                     },
                     move |r| Msg::FileSaved(epoch, i, r),
                 );

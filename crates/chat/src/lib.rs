@@ -64,8 +64,16 @@ pub const MAX_VIDEO_BYTES: usize = 350 * 1024 * 1024;
 pub const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
+/// Whether a file name may be uploaded, or suggested when saving an
+/// attachment. Unsafe names are saved as `attachment.download` instead.
+///
+/// The list blocks programs, scripts, installers, shortcuts, add-ins and disk
+/// images that run code or carry other files past Mark-of-the-Web when opened.
+/// Documents that can hold macros or markup (`docm`, `xlsm`, `html`, `one`, `svg`)
+/// stay allowed: people share them routinely, and saved copies are tagged as
+/// Internet content on Windows so Office and browsers open them restricted.
 pub fn valid_document(name: &str) -> bool {
-    const BLOCKED: &str = "action apk app application bash bat bin cer chm cmd com command cpl csh der dmg exe gadget hta inx ipa isu jar job js jse ksh lnk msc msh msh1 msh1xml msh2 msh2xml mshxml msi msp mst osx out pif prg ps1 ps1xml ps2 ps2xml psc1 psc2 py reg rgs run scf scr sfx sh vb vbe vbs ws wsc wsf wsh zsh";
+    const BLOCKED: &str = "action apk app application appref-ms appx appxbundle bash bat bin cer chm cmd com command cpl csh der diagcab dmg exe gadget hta img inx ipa iso isu jar job js jse ksh library-ms lnk msc msh msh1 msh1xml msh2 msh2xml mshxml msi msix msixbundle msp mst osx out pif ppam prg ps1 ps1xml ps2 ps2xml psc1 psc2 py reg rgs run scf scr search-ms searchconnector-ms settingcontent-ms sfx sh url vb vbe vbs vhd vhdx website ws wsc wsf wsh xlam xll zsh";
     !name.trim().is_empty()
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
@@ -464,5 +472,59 @@ impl Message {
         self.extra_images.clear();
         self.reactions.clear();
         self.mentions.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_document;
+
+    #[test]
+    fn programs_shortcuts_add_ins_and_disk_images_are_blocked() {
+        for name in [
+            "setup.exe",
+            "site.URL",
+            "deploy.appref-ms",
+            "package.msixbundle",
+            "app.Appx",
+            "fix.diagcab",
+            "folder.library-ms",
+            "query.search-ms",
+            "source.searchconnector-ms",
+            "panel.settingcontent-ms",
+            "pinned.website",
+            "addin.xll",
+            "addin.xlam",
+            "addin.ppam",
+            "photos.ISO",
+            "disk.img",
+            "drive.vhd",
+            "drive.VHDX",
+            // Windows drops trailing dots and spaces when it creates a file.
+            "invoice.pdf.iso. .",
+            "shortcut.url ",
+        ] {
+            assert!(!valid_document(name), "{name} should be blocked");
+        }
+    }
+
+    #[test]
+    fn common_documents_remain_allowed() {
+        for name in [
+            "notes.pdf",
+            "budget.xlsx",
+            "budget.xlsm",
+            "letter.docm",
+            "deck.pptx",
+            "page.html",
+            "diagram.svg",
+            "photos.zip",
+            "README",
+            "image.jpeg",
+            // An extension only counts after the last dot.
+            "iso.standards.pdf",
+        ] {
+            assert!(valid_document(name), "{name} should be allowed");
+        }
     }
 }
