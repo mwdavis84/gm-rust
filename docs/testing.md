@@ -1,0 +1,34 @@
+# Testing and benchmarks
+
+## Offline checks
+
+The [desktop tests](../src/app/tests.rs) inject an additional read-only implementation. The [HTTP tests](../crates/groupme/src/api/tests.rs) run the real GroupMe adapter against a local fixture with synthetic credentials. Neither requires a GroupMe account. Run the package commands for focused checks or the workspace command for the full suite.
+
+```powershell
+cargo test --locked -p local-service
+cargo test --locked -p groupme-service
+cargo test --locked -p CrabMe --no-default-features
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+```
+
+For visual checks, [regenerate the fixture screenshots](screenshots.md) and compare the same viewport and theme. For manual checks, try the [fixture walkthrough](guide.md).
+
+## Windows integration tests
+
+The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional Windows certificate test binds both loopback addresses on port 47831. It never contacts GroupMe.
+
+```powershell
+cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
+```
+
+To test the embedded player on Windows, run `./scripts/make-video-fixture.ps1` in Windows PowerShell from the repo root, then `cargo test -p CrabMe plays_pauses_and_seeks -- --ignored`. It uses a silent six-second color clip. The separate `desktop_camera_handoff_without_capture` test checks picker availability, file grants and cleanup without opening the camera.
+
+## Responsiveness
+
+Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these paths. It builds an optimized ui-bench binary with debug assertions and sample data enabled, runs the standard fixture and a larger case with 500 chat previews and 2,005 messages loaded in one conversation, and fails if any action exceeds 25 ms at the 95th percentile. This is a regression threshold for a roughly 60 Hz display. Compare like hardware, display settings and power mode. Use `-BudgetMs` to specify a threshold for another display.
+
+The benchmark drives chat switches, alternating search and composer focus, incremental queries, sidebar scrolling and timeline scrolling through the normal update loop. Each scroll sequence includes a large scrollbar jump. It discards 40 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --profile ui-bench -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
+
+See the [benchmark driver](../src/benchmark.rs) and [PowerShell runner](../scripts/check-ui.ps1) for the actions and thresholds.

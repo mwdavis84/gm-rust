@@ -1,0 +1,41 @@
+# CrabMe architecture
+
+A single Iced daemon owns the main window and conversation pop-outs. Both use the same account and chat state. The desktop talks to an asynchronous service interface so the same UI can run against in-memory fixtures or a live account.
+
+## Workspace
+
+| Package | Responsibility |
+| --- | --- |
+| [chat-service](../crates/chat/src/lib.rs) | Async `ChatService` contract, data types and capabilities |
+| [local-service](../crates/local/src/lib.rs) | Stateful fake account, group and direct chats, fixtures and mutations |
+| [groupme-service](../crates/groupme/src/lib.rs) | Windows OAuth, HTTP requests, pagination and translation into shared models |
+| [CrabMe](../src/main.rs) | Service selection, Iced state and native windows |
+
+[Startup](../src/main.rs) opens an account and loads its conversation list before starting Iced. Debug builds use LocalService. Release builds use SignedOut until login. The default `groupme` feature supplies a connection factory. Debug flags `--local` and `--bench-ui` disable that factory.
+
+## Following a conversation through the app
+
+1. [Window handling](../src/app/desktop.rs) tracks the layout and focus of each window. [UI widgets](../src/ui.rs) produce messages for [App::update](../src/app.rs). A pop-out has its own window ID but shares the chat’s draft and history.
+2. On first load, `App::refresh` asks for cached history before fetching the latest page. The results arrive as `Msg::Cached` and `Msg::History`. The account epoch travels with the task so a result from an earlier session can be ignored.
+3. [Message updates](../src/app/events.rs) change the timeline. For example, deleting a known message clears its content and attachments in place. Invalidating an entry increments its version and clears both cached height measurements.
+4. [The view](../src/ui.rs) renders the current state. Scrolling toward the top requests older messages. The [media pool](media.md) shares decoded assets between windows.
+
+## Live updates and unread state
+
+The [live service](../crates/groupme/src/api/push.rs) subscribes to the signed-in user's [GroupMe Faye channel](https://dev.groupme.com/tutorials/push) over WebSocket. It tries HTTP long-polling if the socket disconnects. If both transports fail, it periodically refreshes the group list and open chats while reconnecting. Read counts start from GroupMe's group summary. Reaching the newest messages in a focused chat saves a local marker for this account. This does not send read receipts to GroupMe. While reading older messages, use the bottom-right arrow to return to the latest messages. Blue indicates unread messages.
+
+[Desktop notifications](../src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. Reading the latest message clears that conversation’s desktop alerts. **Mark all read** clears alerts for the current account’s chats. See [Windows storage and notifications](windows.md) for what survives sign-out.
+
+## Rendering
+
+The [list widget](../src/virtual_list.rs) uses the current Iced viewport for both input and drawing. It stores a cumulative height index and keeps widget trees for the visible rows and a few neighbors. Main and pop-out widths have separate measurement slots. History is anchored at the bottom. Within two viewports of the top the app requests one earlier page, keyed by the oldest message ID. Failures show a retry control.
+
+Keep local interaction within one display refresh whenever possible. Chat selection, search, typing and shortcuts should respond immediately, including when a service is slow. Run network calls and image decoding off the UI thread. Cache unchanged rows and message views, invalidate them on data changes, and limit list layout to the viewport plus a small overscan region. The desktop uses GPU rendering with a software fallback. See [performance checks](testing.md) for the benchmark workload.
+
+[Branding assets](../assets/branding) include the Windows ICO, macOS ICNS, editable SVGs, PNG exports, and light and dark versions of the mascot and wordmark. The wordmark SVGs use Segoe UI Bold. The in-app header uses native text.
+
+## Adding a service
+
+Only the desktop entry point selects concrete services. To add one, implement `ChatService` in its own crate, return an `Arc<dyn ChatService>` and wire the factory in `src/main.rs`. Treat IDs as opaque strings and return history in chronological order. Advertise supported actions in `capabilities()`. Unsupported writes fail by default. Keep network payloads, credentials and fixture data out of the UI. Keep window state, drafts, search and presentation out of the services.
+
+The [desktop tests](../src/app/tests.rs) inject an additional read-only implementation. The [HTTP tests](../crates/groupme/src/api/tests.rs) run the real GroupMe adapter against a local fixture with synthetic credentials. Neither requires a GroupMe account.

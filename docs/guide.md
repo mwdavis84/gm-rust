@@ -1,0 +1,63 @@
+# Using CrabMe
+
+## Try the local fixtures
+
+Run `cargo run --locked --no-default-features` from the repository root. The local account, conversations, history, sent messages, images and likes live in memory and reset on restart. There are 72 conversations. Blue Ridge Crew has 2,005 messages for paging tests. Drag a PNG, JPEG, WebP or animated GIF into a conversation, or use the system file chooser. The local emoji picker has a two-image test pack. Send `https://example.com/` in local mode to exercise the sample link card without making a network request. Drafts and messages are shared with pop-out windows.
+
+[Resize the window](screenshots.md) to change layouts. In one column the back arrow or Escape returns to chats. Use the theme button to switch between light and dark.
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Tab / Shift+Tab | Move focus within the active window or dialog. Space or Enter activates a focused button |
+| Ctrl+K | Focus chat search |
+| Enter | Open the first search result or send a message |
+| Shift+Enter | Insert a line break. The composer wraps, grows to four lines, then scrolls vertically |
+| Ctrl+C / Cmd+C | Copy the selected message text. Right-click a message to copy the whole message |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle through matching chats |
+| Ctrl+V / Cmd+V | Paste a bitmap or text into the composer |
+| Up / Down, Enter | Select and insert a suggested mention |
+| Ctrl+O | Open or focus the selected conversation in its own window |
+| Esc | Close the image, gallery, picker, or mention suggestions, then clear search or close a pop-out |
+
+## Connected chats
+
+After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the welcome screen. GroupMe may reject a direct message or deletion. Failed sends restore the draft.
+
+Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
+
+## Mentions and reactions
+
+Opening a group fetches its roster asynchronously. Type `@` to search the roster. Select a name by click or keyboard. Sent and received [mention attachments](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/attachments/) use IDs and text ranges. Mentions appear in bold in history. Edits inside a name unlink it.
+
+Hover a reaction count for an anchored list of participant names and avatars. Hover a message to use the group’s default reaction or open the smiley picker. Click a reaction count to join it, click your reaction again to remove it, or choose another to replace it. Each person can have [one reaction per message](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/reactions/). The composer smiley adds Unicode emoji and [GroupMe PowerUps](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/emoji/). Search across the catalog or jump between packs using the bottom strip. Pack icons use the contrasting half of each two-theme image. The composer picker stays open for multiple selections. Messages containing only PowerUps display as larger stickers. Backspace removes one at a time. The editor keeps the wire conversion separate from the on-screen graphemes.
+
+See [Attachments and media](media.md) for files, videos, links and the gallery.
+
+## Group management
+
+Open **Settings** in the chat header. The timeline and composer share an 800-pixel maximum width. Your own successful sends return to the bottom. Consecutive join, leave or removal notices on the same day can be expanded. Deletion events replace known originals in place. If history omits the original entirely, the app suppresses the deletion notice without guessing its position.
+
+In local mode, **Blue Ridge Crew** gives you the owner role. Try changing the group name, topic and picture, or select **My profile in this group** to change your nickname and picture for this group alone. In **Members**, search the list or use the menu beside a person. **Add** supports selecting multiple contacts across searches. **Former** lists past members and **Banned** shows blocked memberships. All changes require confirmation. Local edits reset when you restart the app.
+
+The [shared permission rules](../crates/chat/src/groups.rs) reflect [Microsoft's permission options](https://support.microsoft.com/en-us/groupme/what-are-group-permissions-in-groupme) and the [GroupMe web client](https://web.groupme.com/). The [GroupMe adapter](../crates/groupme/src/api/management.rs) reads the current group before each write. The server makes the final decision.
+
+| Operation | Who can do it |
+| --- | --- |
+| Edit your group profile | Active members |
+| Change group details, add people, remove regular members | Owners, admins and members in groups that allow everyone to manage the roster |
+| See inactive memberships and ban a member who left | Owners and admins |
+| Promote or demote admins, remove an admin, transfer ownership, delete the group | Owner |
+| Leave | Members other than the owner |
+
+GroupMe uses [membership IDs for removal](https://dev.groupme.com/docs/v3) and [user IDs for ownership transfer](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/). The app pages through [GroupMe contacts](https://groupme-js.github.io/GroupMeCommunityDocs/api/account/contacts/) on demand. **Live invitations may require the official app.** The [community member API notes](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/members/) describe additional verification on member additions. The client uses the current OAuth session and checks asynchronous results for each selected user. It reports rejected, pending or partial results without retrying the write.
+
+## Calendar and polls
+
+Click a chat title to open the details pane. Click outside it or press Escape to dismiss it. At 1,200 logical pixels and above the pane stays beside the conversation. Open **Calendar** or **Polls** there, or use **+** in the composer to attach media and files or create an event or poll. In two columns, the group avatar also opens details. Select the larger avatar there to view it. The **Blue Ridge Crew** sample includes both types a few messages above the bottom.
+
+- [Group polls](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/polls/) support public or anonymous ballots with single or multiple answers. A choice records your vote immediately. Select a checked multiple-choice option again to clear it. Results appear after voting or at the end. Anonymous ballots discard voter IDs. [Poll limits](https://support.microsoft.com/en-us/groupme/troubleshooting-polls-in-groupme) include 2–10 choices and a deadline within 14 days. The creator can end voting early after confirmation. [Published choices are fixed](https://support.microsoft.com/en-us/groupme/how-do-i-add-a-poll-to-a-groupme-chat).
+- [Calendar events](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/calendar/) follow the system locale and Windows regional preferences. Type a date or time or use the adjacent picker. An all-day event includes the end date shown in the form. The wire format uses an exclusive end. You can add a location, photo, description, links, two reminders, a scheduled call and a daily, weekly, monthly or yearly repeat. Nonrecurring group events can have capacity limits and waitlists. Choose Going, Maybe or Can’t go inline. Select your answer again to withdraw. Details show attendees and creator controls. For series, changes to RSVPs and confirmed cancellations default to a single occurrence.
+- The calendar requests a year of history plus upcoming events, following up to ten pages of 100. Older cards load independently. The Cancelled tab can show only items returned by the service or retained in this session. GroupMe may omit removed items. The app uses the v4 RSVP endpoint and v3 event and poll endpoints. Local tests cover these requests with synthetic credentials. Availability on individual OAuth accounts is unverified.
+- In a connected session, creating a poll or event immediately posts it in the chat. Votes, RSVPs and confirmed changes affect the real group.
