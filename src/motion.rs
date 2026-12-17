@@ -18,6 +18,9 @@ pub struct Thread<'a> {
     pub epoch: u64,
     pub tail: u64,
     pub pointers: crate::app::activity::Pointers,
+    pub offsets: crate::app::activity::Offsets,
+    pub restore: Option<f32>,
+    pub return_offset: Option<Rc<Cell<f32>>>,
     pub jump: Option<(u64, Option<Rc<Cell<f32>>>)>,
 }
 #[derive(Default)]
@@ -104,8 +107,18 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
                 key,
                 ..State::default()
             };
-            set = Some(0.);
+            set = Some(
+                self.offsets
+                    .borrow()
+                    .get(&(self.id, self.chat))
+                    .copied()
+                    .unwrap_or_default(),
+            );
         } else if self.tail != s.tail && height > s.height {
+            // Appending changes distances from the bottom. Prepending does not.
+            if let Some(saved) = &self.return_offset {
+                saved.set((saved.get() + height - s.height).min(op.max));
+            }
             let from = (op.offset + height - s.height).min(op.max);
             if op.offset <= 2. || s.animation.is_some_and(|(_, _, target)| target == 0.) {
                 s.animation = Some((Instant::now(), from, 0.))
@@ -118,7 +131,12 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
             && s.jump != *serial
         {
             s.jump = *serial;
-            if let Some(distance) = to {
+            // Even a jump inside a short conversation must report its settled position.
+            s.reported = (true, true);
+            if let Some(offset) = self.restore {
+                s.animation = None;
+                set = Some(offset);
+            } else if let Some(distance) = to {
                 let target = (distance.get() - node.size().height * 0.8).clamp(0., op.max);
                 s.animation = Some((Instant::now(), op.offset, target));
             } else {
@@ -180,11 +198,14 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
             .update(&mut t.children[0], e, l, cursor, r, clip, shell, vp);
         let op = self.scroll(t, l, r, None);
         let s = t.state.downcast_mut::<State>();
+        self.offsets
+            .borrow_mut()
+            .insert((self.id, self.chat), op.offset);
         let next = (
             op.offset > 2.,
             s.animation.is_some_and(|(_, _, target)| target == 0.),
         );
-        if next != s.reported {
+        if next != s.reported && (s.animation.is_none() || next.0) {
             s.reported = next;
             shell.publish(Msg::Scrolled(self.id, self.chat, next.0, next.1));
         }

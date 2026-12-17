@@ -177,6 +177,8 @@ pub struct Chat {
     pub entries: std::collections::VecDeque<Entry>,
     pub known: std::collections::HashSet<String>,
     pub unread: u32,
+    pub boundary: Option<String>,
+    pub reminder: Option<String>,
     pub draft: String,
     pub attachments: Vec<Media>,
     pub preparing: usize,
@@ -195,6 +197,18 @@ pub struct Chat {
     updated: Option<std::time::Instant>,
 }
 impl Chat {
+    fn set_boundary(&mut self, mid: Option<String>) {
+        if self.boundary == mid {
+            return;
+        }
+        for m in self.boundary.iter().chain(mid.iter()) {
+            if let Some(e) = self.entries.iter().find(|e| &e.id == m) {
+                e.height.set([None, None]);
+            }
+        }
+        self.boundary = mid;
+        self.revision += 1;
+    }
     fn latest(&self) -> Option<&Entry> {
         match &self.inbox_head {
             InboxHead::Timeline => self.entries.back(),
@@ -663,6 +677,12 @@ impl App {
             epoch: 0,
             previous: None,
         };
+        if capture && std::env::args().any(|a| a == "--catch-up") && !app.chats.is_empty() {
+            app.chats[0].unread = 3;
+            app.desktop
+                .seeking
+                .insert(main, (0, desktop::Target::Unread));
+        }
         let task = open.then(move |id| {
             if capture {
                 Task::perform(
@@ -1091,13 +1111,17 @@ impl App {
                         |msg| msg,
                     );
                 }
-                if !away {
+                if !moving && self.fx.awaiting_bottom.remove(&id) && !away {
+                    self.chats[i].reminder = None;
+                }
+                if !away && !moving {
                     return self.read(i);
                 }
             }
             Msg::Bottom(id) => {
                 self.desktop.seeking.remove(&id);
-                self.fx.jump(id, None)
+                self.fx.jump(id, None);
+                self.fx.awaiting_bottom.insert(id);
             }
             Msg::Pull(pulling) => self.fx.pulling = pulling,
             Msg::Sync => return self.sync_list(),
@@ -1293,7 +1317,14 @@ impl App {
                 self.chats[i].query = None;
             }
             Msg::Escape(_) if self.picker.is_some() => return self.update(Msg::Dismiss),
-            Msg::Escape(id) if self.desktop.seeking.remove(&id).is_some() => {}
+            Msg::Escape(id) if self.desktop.seeking.contains_key(&id) => {
+                if matches!(
+                    self.desktop.seeking.remove(&id),
+                    Some((_, desktop::Target::Unread))
+                ) {
+                    self.fx.cancelled_unread.insert(id);
+                }
+            }
             Msg::Picker(id, target) => {
                 self.fx.menu = None;
                 self.fx.picker_search.clear();
@@ -1357,6 +1388,7 @@ impl App {
                 }
                 self.fx.clear(id);
                 self.fx.unfocused.remove(&id);
+                self.fx.offsets.borrow_mut().retain(|(w, _), _| *w != id);
                 self.fx.pointers.borrow_mut().remove(&id);
                 self.scales.remove(&id);
                 self.picker = None;
@@ -1388,7 +1420,19 @@ impl App {
                 self.fx.clear(self.main);
                 self.current = i;
                 self.show_review(i);
-                self.chats[i].unread = 0;
+                if self.chats[i].unread > 0 || self.chats[i].reminder.is_some() {
+                    self.desktop
+                        .seeking
+                        .insert(self.main, (i, desktop::Target::Unread));
+                } else if self
+                    .fx
+                    .offsets
+                    .borrow()
+                    .get(&(self.main, i))
+                    .is_some_and(|y| *y > 2.)
+                {
+                    self.fx.away.insert(self.main);
+                }
                 let load = if !self.chats[i].loaded
                     || self.chats[i]
                         .updated
@@ -1402,8 +1446,8 @@ impl App {
                     load,
                     self.roster(i),
                     self.read(i),
+                    self.seek(i),
                     operation::focus("compose"),
-                    operation::scroll_to("thread", AbsoluteOffset { x: 0., y: 0. }),
                 ]);
             }
             Msg::Search(s) => {
@@ -1474,8 +1518,15 @@ impl App {
                 }
                 let (id, open) = branding::open(settings(false));
                 self.windows.insert(id, self.current);
-                return open
-                    .then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
+                let open =
+                    open.then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
+                if self.chats[self.current].unread > 0 {
+                    return Task::batch([
+                        open,
+                        self.desktop_action(Command::CatchUp(id, self.current)),
+                    ]);
+                }
+                return open;
             }
             Msg::Draft(i, value) if self.active.caps.send => {
                 let c = &mut self.chats[i];
@@ -2085,7 +2136,8 @@ impl App {
                     }
                     Err(e) => {
                         c.arrivals.clear();
-                        c.notice = e
+                        c.notice = e;
+                        return self.seek(i);
                     }
                 }
             }
@@ -2108,7 +2160,7 @@ impl App {
                 let c = &mut self.chats[i];
                 c.paging = false;
                 if c.entries.front().is_none_or(|e| e.id != cursor) {
-                    return Task::none();
+                    return self.seek(i);
                 }
                 match r {
                     Ok(rows) => {
@@ -2126,7 +2178,10 @@ impl App {
                         c.snapshot += 1;
                         return Task::batch([self.seek(i), self.request_details(i, 0..count)]);
                     }
-                    Err(_) => c.page_error = true,
+                    Err(_) => {
+                        c.page_error = true;
+                        return self.seek(i);
+                    }
                 }
             }
             Msg::Logout if !self.busy && (self.pending.is_some() || self.previous.is_some()) => {

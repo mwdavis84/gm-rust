@@ -28,6 +28,8 @@ The [live service](../crates/groupme/src/api/push.rs) subscribes to the signed-i
 
 [Desktop notifications](../src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. Reading the latest message clears that conversation’s desktop alerts. **Mark all read** clears alerts for the current account’s chats. See [Windows storage and notifications](windows.md) for what survives sign-out.
 
+The desktop keeps a bottom-relative scroll offset for each window and chat during the session. Quoted replies, gallery posts and the first unread marker share a cancellable paging loop. Return restores the saved offset, adjusted for new arrivals. Explicit unread reminders stay local until Latest or Mark all read. The [community v4 lookup](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/messages/#show-a-specific-message) resolves group quote previews. The adapter checks the returned ID and falls back to verified history for missing or unsupported lookups. DMs use history directly. Only synthetic HTTP fixtures have verified the v4 response shape here.
+
 ## Cache and platform boundaries
 
 The [GroupMe adapter](../crates/groupme/src/lib.rs) exposes cached history through `ChatService`. Its [disk cache](../crates/groupme/src/cache.rs) belongs to the verified account. Successful writes invalidate affected snapshots. The desktop separately caches row measurements and shares decoded images across windows. Changing a message can require both invalidating the stored page and updating the visible row. See [disk retention and sign-out](windows.md#what-stays-on-disk) and [image memory and caching](media.md#image-memory-and-caching).

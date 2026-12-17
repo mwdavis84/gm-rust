@@ -6,12 +6,14 @@ Run `cargo run --locked --no-default-features` from the repository root. The loc
 
 [Resize the window](screenshots.md) to change layouts. In one column the back arrow or Escape returns to chats. Use the theme button to switch between light and dark.
 
+Opening an unread conversation takes you to its first unread post. Choose **First unread** to revisit the divider or **Latest** to go to the bottom. Use **Mark unread** in a message menu for a reminder during this session. Follow a quote or a gallery photo’s **Jump to message** to see the original in context. Escape cancels the search for older pages. **Return** goes back to your previous position.
+
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
 | Tab / Shift+Tab | Move focus within the active window or dialog. Space or Enter activates a focused button |
-| Menu key / Shift+F10 | Open the actions menu (reply, react, add reaction, copy, delete) for the message that has focus. Tab reaches each message in the loaded part of the timeline, and Enter or Space on a message also opens its menu. Tab moves through the menu and Escape closes it, returning focus to the message |
+| Menu key / Shift+F10 | Open the actions menu (reply, react, add reaction, mark unread, copy, delete) for the message that has focus. Tab reaches each message in the loaded part of the timeline, and Enter or Space on a message also opens its menu. Tab moves through the menu and Escape closes it, returning focus to the message |
 | Ctrl+K | Focus chat search |
 | Enter | Open the first search result or send a message |
 | Shift+Enter | Insert a line break. The composer wraps, grows to four lines, then scrolls vertically |

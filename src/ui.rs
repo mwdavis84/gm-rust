@@ -1008,11 +1008,33 @@ impl App {
                     &e.id,
                     e.version,
                     day(j),
+                    c.boundary.as_ref() == Some(&e.id),
                     self.dark,
                     self.scale(id).to_bits(),
                 ))
             }),
-            build: Box::new(move |j| self.entry(id, i, j, p)),
+            build: Box::new(move |j| {
+                let entry = self.entry(id, i, j, p);
+                if c.boundary.as_ref() == Some(&c.entries[j].id) {
+                    column![
+                        row![
+                            line(p),
+                            text("Unread messages")
+                                .size(12)
+                                .font(font(true))
+                                .color(p.blue),
+                            line(p)
+                        ]
+                        .align_y(Center)
+                        .spacing(8),
+                        entry
+                    ]
+                    .spacing(6)
+                    .into()
+                } else {
+                    entry
+                }
+            }),
             from_bottom: false,
             prefetch: (c.more && !c.paging && !c.loading && !c.page_error)
                 .then_some(Msg::Older(self.epoch, i)),
@@ -1056,6 +1078,9 @@ impl App {
             epoch: self.epoch,
             tail: c.tail,
             pointers: self.fx.pointers.clone(),
+            offsets: self.fx.offsets.clone(),
+            restore: self.fx.restore.get(&id).copied(),
+            return_offset: self.fx.returns.get(&id).cloned(),
             jump,
         });
         let mut view = stack![track];
@@ -1351,6 +1376,22 @@ impl App {
                     .size(13)
                     .color(p.muted),
             )
+        } else {
+            if let Some(error) = self.fx.jump_error.get(&id) {
+                footer = footer.push(text(*error).size(13).color(p.muted));
+            }
+            let mut nav = row![].align_y(Center);
+            if self.fx.returns.contains_key(&id) {
+                nav = nav.push(action("Return", Msg::Desk(Cmd::Return(id)), p));
+            }
+            if c.unread > 0 || c.reminder.is_some() {
+                nav = nav
+                    .push(action("First unread", Msg::Desk(Cmd::CatchUp(id, i)), p))
+                    .push(action("Latest", Msg::Bottom(id), p));
+            }
+            if c.unread > 0 || c.reminder.is_some() || self.fx.returns.contains_key(&id) {
+                footer = footer.push(nav);
+            }
         }
         if !c.notice.is_empty() {
             footer = footer.push(text(&c.notice).size(14).color(p.muted));
@@ -1597,7 +1638,7 @@ impl App {
                 Msg::Desk(Cmd::Reply(id, i, mid.clone())),
                 p
             )];
-            let mut count = 2;
+            let mut count = 3;
             // The hover tools are mouse-first; repeat them here for keyboard users.
             if self.active.caps.like {
                 count += 2;
@@ -1614,6 +1655,11 @@ impl App {
                         p,
                     ));
             }
+            items = items.push(action(
+                "Mark unread",
+                Msg::Desk(Cmd::MarkUnread(id, i, mid.clone())),
+                p,
+            ));
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
             if self.chats[i].can_delete()
                 && self.chats[i]

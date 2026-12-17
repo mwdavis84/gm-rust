@@ -309,7 +309,7 @@ async fn search_selects_first_match_and_cycles_in_both_directions() {
     assert!(app.search.is_empty());
     let _ = app.update(Msg::Next(true));
     assert_eq!(app.current, 1);
-    assert_eq!(app.chats[1].unread, 0);
+    assert_eq!(app.chats[1].unread, 2);
     let _ = app.update(Msg::Next(false));
     assert_eq!(app.current, 2);
     let _ = app.update(Msg::Search("no such chat".into()));
@@ -628,7 +628,7 @@ async fn repeated_powerups_insert_at_caret_without_closing_search() {
 }
 
 #[tokio::test]
-async fn gallery_jump_only_for_loaded_messages() {
+async fn gallery_jump_uses_cancellable_history_navigation() {
     let mut app = local().await;
     let id = app.main;
     let open = app.update(Msg::View(viewer::Action::Gallery(id)));
@@ -647,7 +647,8 @@ async fn gallery_jump_only_for_loaded_messages() {
     let _ = app.update(Msg::View(viewer::Action::Toggle(id)));
     assert!(!app.layers.images[&id].caption);
     let _ = app.update(Msg::View(viewer::Action::Jump(id, "missing".into())));
-    assert!(app.layers.open(id));
+    assert!(!app.layers.open(id));
+    let _ = app.update(Msg::Escape(id));
     let _ = app.update(Msg::View(viewer::Action::Jump(id, mid.clone())));
     assert!(!app.layers.open(id));
     assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
@@ -762,6 +763,9 @@ async fn notifications_clear_only_after_read_and_ignore_late_avatars() {
     assert_eq!(*sink.visible.lock().unwrap(), [other]);
     let late = app.update(event(&app, 1, "avatar loading"));
     dispatch(&mut app, Msg::Select(1)).await;
+    assert!(!sink.visible.lock().unwrap().is_empty());
+    dispatch(&mut app, Msg::Bottom(id)).await;
+    dispatch(&mut app, Msg::Scrolled(id, 1, false, false)).await;
     dispatch(&mut app, Msg::Select(0)).await;
     assert!(sink.visible.lock().unwrap().is_empty());
     let next = event(&app, 1, "new unread");
@@ -885,6 +889,80 @@ async fn quote_jump_and_delete_require_ownership_and_confirmation() {
             .any(|m| m.id == mid && m.kind == chat_service::MessageKind::Deleted)
     )
 }
+#[tokio::test]
+async fn jump_cancel_late_page_return_and_deleted_target_preserve_unread() {
+    let mut app = local().await;
+    let id = app.main;
+    let chat = app.chats[0].id.clone();
+    let mut mid = app.chats[0].entries[0].id.clone();
+    for _ in 0..3 {
+        mid = app.active.service.older(&chat, &mid).await.unwrap()[0]
+            .id
+            .clone();
+    }
+    app.fx.offsets.borrow_mut().insert((id, 0), 312.);
+    app.fx.away.insert(id);
+    app.chats[0].unread = 4;
+    let jump = || Msg::Desk(Command::Jump(id, 0, mid.clone()));
+    let request = app.update(jump());
+    assert!(app.desktop.seeking.contains_key(&id));
+    let _ = app.update(Msg::Escape(id));
+    run(&mut app, request).await;
+    assert!(!app.fx.jumps.contains_key(&id));
+    assert_eq!(app.chats[0].entries.len(), PAGE * 2);
+    dispatch(&mut app, jump()).await;
+    assert_eq!(app.chats[0].entries.len(), PAGE * 4);
+    assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
+    dispatch(&mut app, Msg::Desk(Command::Return(id))).await;
+    assert_eq!(app.fx.restore[&id], 312.);
+    app.chats[0].deleted(&mid);
+    dispatch(&mut app, jump()).await;
+    assert!(app.fx.jump_error[&id].contains("deleted"));
+    let late = app
+        .active
+        .service
+        .history(&chat)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    dispatch(
+        &mut app,
+        Msg::Desk(Command::Quote(0, 0, mid.clone(), Some(Box::new(late)))),
+    )
+    .await;
+    assert_eq!(app.chats[0].quotes[&mid].text, "Message deleted");
+    assert_eq!(app.chats[0].unread, 4);
+}
+
+#[tokio::test]
+async fn unread_boundary_pages_and_local_reminder_survives_reselection() {
+    let mut app = local().await;
+    let id = app.main;
+    app.chats[0].unread = (PAGE + 5) as u32;
+    dispatch(&mut app, Msg::Select(0)).await;
+    let c = &app.chats[0];
+    assert_eq!(c.boundary.as_ref(), Some(&c.entries[PAGE - 5].id));
+    assert_eq!(c.unread, (PAGE + 5) as u32);
+    let mid = c.entries[PAGE].id.clone();
+    let _ = app.update(Msg::Pop);
+    let pop = *app.windows.keys().next().unwrap();
+    assert!(app.fx.away.contains(&pop));
+    assert_eq!(app.fx.jumps[&pop].1, app.chats[0].boundary);
+    dispatch(&mut app, Msg::Desk(Command::MarkUnread(id, 0, mid.clone()))).await;
+    dispatch(&mut app, Msg::Select(2)).await;
+    dispatch(&mut app, Msg::Select(0)).await;
+    assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
+    dispatch(&mut app, Msg::Bottom(id)).await;
+    dispatch(&mut app, Msg::Scrolled(id, 0, true, true)).await;
+    dispatch(&mut app, Msg::Scrolled(id, 0, true, false)).await;
+    assert!(app.chats[0].reminder.is_some());
+    dispatch(&mut app, Msg::Bottom(id)).await;
+    dispatch(&mut app, Msg::Scrolled(id, 0, false, false)).await;
+    assert_eq!(app.chats[0].unread, 0);
+    assert!(app.chats[0].boundary.is_none());
+}
+
 #[tokio::test]
 async fn quote_jump_pages_until_the_original_is_loaded() {
     let mut app = local().await;

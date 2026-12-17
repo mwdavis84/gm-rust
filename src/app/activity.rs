@@ -8,6 +8,7 @@ use std::{
     time::Instant,
 };
 
+pub type Offsets = Rc<RefCell<HashMap<(Id, usize), f32>>>;
 pub type Pointers = Rc<RefCell<HashMap<Id, (Point, Rectangle)>>>;
 #[derive(Default)]
 pub struct Activity {
@@ -16,6 +17,12 @@ pub struct Activity {
     pub away: HashSet<Id>,
     pub moving: HashSet<Id>,
     pub unfocused: HashSet<Id>,
+    pub offsets: Offsets,
+    pub awaiting_bottom: HashSet<Id>,
+    pub cancelled_unread: HashSet<Id>,
+    pub returns: HashMap<Id, Rc<std::cell::Cell<f32>>>,
+    pub restore: HashMap<Id, f32>,
+    pub jump_error: HashMap<Id, &'static str>,
     pub jumps: HashMap<Id, (u64, Option<String>)>,
     pub menu: Option<(Id, Point, String, String)>,
     pub hover_version: u64,
@@ -30,6 +37,13 @@ pub struct Activity {
 impl Activity {
     pub fn jump(&mut self, id: Id, to: Option<String>) {
         self.sequence += 1;
+        self.awaiting_bottom.remove(&id);
+        self.cancelled_unread.remove(&id);
+        self.restore.remove(&id);
+        self.jump_error.remove(&id);
+        if to.is_none() {
+            self.returns.remove(&id);
+        }
         self.jumps.insert(id, (self.sequence, to));
     }
     pub fn point(&self, id: Id) -> Point {
@@ -50,7 +64,12 @@ impl Activity {
     pub fn clear(&mut self, id: Id) {
         self.away.remove(&id);
         self.moving.remove(&id);
+        self.awaiting_bottom.remove(&id);
+        self.cancelled_unread.remove(&id);
         self.jumps.remove(&id);
+        self.restore.remove(&id);
+        self.returns.remove(&id);
+        self.jump_error.remove(&id);
         self.menu = None;
         self.hover = None;
         self.burst = None;
@@ -91,11 +110,16 @@ impl App {
                 self.showing(id, i)
                     && !self.fx.unfocused.contains(&id)
                     && !self.layers.open(id)
-                    && (!self.fx.away.contains(&id) || self.fx.moving.contains(&id))
+                    && !self.desktop.seeking.contains_key(&id)
+                    && !self.fx.returns.contains_key(&id)
+                    && !self.fx.awaiting_bottom.contains(&id)
+                    && !self.fx.cancelled_unread.contains(&id)
+                    && !self.fx.away.contains(&id)
+                    && !self.fx.moving.contains(&id)
             })
     }
     pub(crate) fn read(&mut self, i: usize) -> Task<Msg> {
-        if !self.viewing(i) {
+        if !self.viewing(i) || self.chats[i].reminder.is_some() {
             return Task::none();
         }
         let c = &self.chats[i];
@@ -106,6 +130,7 @@ impl App {
         let dismiss = self.dismiss_notices(std::iter::once(i));
         let c = &mut self.chats[i];
         c.unread = 0;
+        c.set_boundary(None);
         let Some(last) = c.entries.back().map(|m| m.id.clone()) else {
             return dismiss;
         };
@@ -146,6 +171,9 @@ impl App {
             c.entries.clear();
         }
         if !duplicate && m.author.id != self.active.me.id && !visible {
+            if c.unread == 0 {
+                c.set_boundary(Some(m.id.clone()));
+            }
             c.unread = c.unread.saturating_add(1)
         }
         if m.media.is_some() {
@@ -300,7 +328,10 @@ impl App {
                     .is_some_and(|h| old.is_none_or(|o| o.timestamp <= h.timestamp && h.id != o.id))
                 {
                     c.updated = None;
-                    c.unread = fresh.unread;
+                    if c.reminder.is_none() {
+                        c.set_boundary(None);
+                        c.unread = fresh.unread;
+                    }
                     if !refresh.contains(&i) {
                         c.loaded = false;
                         c.inbox_head = InboxHead::Timeline;
@@ -309,7 +340,10 @@ impl App {
                     }
                 } else if head.map(|h| &h.id) == old.map(|o| &o.id)
                     && c.last_read.as_ref() != head.map(|h| &h.id)
+                    && c.reminder.is_none()
+                    && c.unread != fresh.unread
                 {
+                    c.set_boundary(None);
                     c.unread = fresh.unread;
                 }
             } else {
