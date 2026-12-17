@@ -812,6 +812,37 @@ async fn a_reaction_popover_remains_anchored_on_reentry() {
     assert_eq!(app.fx.hover.unwrap().1, start);
 }
 #[tokio::test]
+async fn roster_orders_roles_then_names_without_reordering_mentions() {
+    use chat_service::Role::{Admin, Member, Owner};
+    let mut app = local().await;
+    let mut group = app.chats[0].details.clone().unwrap();
+    let input = [
+        (Member, "Zoe"),
+        (Admin, "Sam"),
+        (Owner, "Taylor"),
+        (Member, "ben"),
+        (Admin, "alex"),
+    ];
+    group.members.truncate(input.len());
+    for (member, (role, name)) in group.members.iter_mut().zip(input) {
+        member.role = role;
+        member.user.name = name.into();
+    }
+    let msg = Msg::Members(app.epoch, 0, Ok(Box::new(group)));
+    dispatch(&mut app, msg).await;
+    let chat = &app.chats[0];
+    let roster = &chat.details.as_ref().unwrap().members;
+    assert_eq!(
+        roster
+            .iter()
+            .map(|m| m.user.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Taylor", "alex", "Sam", "ben", "Zoe"]
+    );
+    assert_eq!(chat.members.as_ref().unwrap()[0].name, "Zoe");
+}
+
+#[tokio::test]
 async fn member_tabs_keep_the_panel_search_and_one_in_flight_request() {
     use manage::{Edit, Field, Page};
     let mut app = local().await;
