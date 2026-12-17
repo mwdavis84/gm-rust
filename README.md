@@ -1,4 +1,4 @@
-# CrabMe
+# CrabMe [![CI](https://github.com/mwdavis84/gm-rust/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mwdavis84/gm-rust/actions/workflows/ci.yml)
 
 CrabMe is an unofficial GroupMe desktop client built with Rust and Iced, inspired by GroupMe for Windows 10. Keep a group chat open beside your work, pop a DM into its own window, or widen the app to browse photos, polls and events alongside the conversation.
 
