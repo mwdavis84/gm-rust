@@ -5,6 +5,7 @@ mod oauth;
 mod store;
 use async_trait::async_trait;
 use chat_service::*;
+pub use oauth::{CALLBACK, forward};
 use std::sync::Arc;
 use store::Store;
 

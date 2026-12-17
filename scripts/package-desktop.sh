@@ -45,4 +45,6 @@ else
     install -Dm644 "$assets/app-icon-512.png" "$icons/512x512/apps/CrabMe.png"
     install -Dm644 "$assets/app-icon-small-16.png" "$icons/16x16/apps/CrabMe.png"
     echo "$prefix"
+    echo 'To route GroupMe sign-in links to CrabMe after installing the desktop entry, run:' >&2
+    echo '  xdg-mime default CrabMe.desktop x-scheme-handler/crabme' >&2
 fi

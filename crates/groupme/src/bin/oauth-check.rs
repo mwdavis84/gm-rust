@@ -1,4 +1,12 @@
 fn main() -> Result<(), String> {
+    // Sign-in registers this executable for crabme:// links while it runs,
+    // so the browser's hand-off arrives as a second copy of this check.
+    if let Some(link) = std::env::args().nth(1)
+        && link.starts_with(groupme_service::CALLBACK)
+    {
+        groupme_service::forward(&link);
+        return Ok(());
+    }
     println!(
         "CrabMe is an independent client powered by GroupMe®. GroupMe did not build or endorse it."
     );
