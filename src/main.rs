@@ -12,6 +12,7 @@ mod motion;
 mod notifications;
 #[cfg(windows)]
 mod player;
+mod preferences;
 mod prepare;
 mod regional;
 #[cfg(windows)]

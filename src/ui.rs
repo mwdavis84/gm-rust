@@ -507,7 +507,7 @@ impl App {
                 prefetch: None,
             })
         };
-        let mut footer = column![policy_links(p)].spacing(5);
+        let mut footer = column![].spacing(4);
         if self.fx.reconnecting {
             footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
         }
@@ -517,14 +517,28 @@ impl App {
         if self.pending.is_some() || self.previous.is_some() {
             let user = &self.pending.as_ref().unwrap_or(&self.active).me;
             footer = footer.push(
-                text(clip(&user.name, 30))
-                    .color(p.ink)
-                    .font(font(true))
-                    .size(14),
+                row![
+                    self.face(self.main, &user.name, 34., user.photo.as_deref(), false),
+                    container(
+                        text(&user.name)
+                            .color(p.ink)
+                            .font(font(true))
+                            .size(15)
+                            .wrapping(text::Wrapping::None)
+                    )
+                    .clip(true)
+                    .width(Fill),
+                ]
+                .align_y(Center)
+                .spacing(10),
             );
+            let mut links = row![].align_y(Center);
             if !self.busy {
-                footer = footer.push(action("Sign out", Msg::Logout, p));
+                links = links.push(action("Sign out", Msg::Logout, p));
             }
+            footer = footer
+                .push(links.push(policy_links(p)))
+                .push(text("powered by GroupMe®").size(11).color(p.muted));
         } else if !self.busy {
             let mut actions = row![
                 text("Local only").size(14).color(p.muted),
@@ -535,11 +549,9 @@ impl App {
                 actions = actions.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
             }
             footer = footer
+                .push(policy_links(p))
                 .push(actions)
                 .push(text(&self.active.me.name).size(12).color(p.muted));
-        }
-        if self.previous.is_some() || self.pending.is_some() {
-            footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
         }
         container(column![
             top,
@@ -1388,15 +1400,19 @@ impl App {
 
     pub fn view(&self, id: Id) -> View<'_> {
         let p = Colors::new(self.dark);
+        let confirm = id == self.main && self.confirm_logout;
         if self.welcome || (id == self.main && self.legal.is_some()) {
-            return tab::layer(id, self.welcome_view(p), true);
+            let base = tab::layer(id, self.welcome_view(p), !confirm);
+            return if confirm {
+                stack![base, welcome::sign_out(id, p)].into()
+            } else {
+                base
+            };
         }
         let d = &self.desktop;
         let active = (id != self.main || d.open || d.transition.is_some())
             && self.index(id) < self.chats.len();
-        let content = if active {
-            self.conversation(id, p)
-        } else {
+        let empty = || -> View<'_> {
             container(
                 column![
                     mascot(self.dark, 88.),
@@ -1426,50 +1442,57 @@ impl App {
             .style(panel(p.base, 0.))
             .into()
         };
-        let chat = stack![content];
+        let chat = || self.conversation(id, p);
         let base: View<'_> = if id == self.main && d.narrow {
-            let progress = d.transition.map_or(1., |t| {
-                1. - (1. - (t.elapsed().as_secs_f32() / 0.21).min(1.)).powi(3)
-            });
-            let x = if d.open { 1. - progress } else { progress };
             let mut scene = stack![if d.open && d.transition.is_none() {
                 View::from(space().width(Fill).height(Fill))
             } else {
                 self.rail(p)
             }];
             if active {
-                scene = scene.push(crate::motion::slide(opaque(chat), x))
+                scene = scene.push(crate::motion::slide(opaque(chat()), d.slide_offset()))
             }
             scene.into()
         } else if id == self.main {
-            let mut panes = row![
-                self.rail(p),
+            let divider = || {
                 container(space())
                     .height(Fill)
                     .width(1)
-                    .style(panel(p.rule, 0.)),
-                chat
-            ];
-            if d.wide && active {
-                panes = panes
-                    .push(
-                        container(space())
-                            .width(1)
-                            .height(Fill)
-                            .style(panel(p.rule, 0.)),
-                    )
-                    .push(self.info_rail(id, self.current, p))
+                    .style(panel(p.rule, 0.))
+            };
+            // Keep the advancing edge behind the fixed chat rail. The details
+            // pane travels with the timeline, so neither has to reflow.
+            let mut scene = stack![if active && d.transition.is_none() {
+                View::from(space().width(Fill).height(Fill))
+            } else {
+                empty()
+            }]
+            .clip(true);
+            if active {
+                let mut panes = row![chat()].width(Fill).height(Fill);
+                if d.wide {
+                    panes = panes
+                        .push(divider())
+                        .push(self.info_rail(id, self.current, p));
+                }
+                scene = scene.push(crate::motion::slide(opaque(panes), d.slide_offset()));
             }
-            panes.into()
+            row![self.rail(p), divider(), scene].into()
+        } else if active {
+            chat()
         } else {
-            chat.into()
+            empty()
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
-        let modal = self.layers.open(id)
+        let modal = confirm
+            || self.layers.open(id)
             || dialog
             || self.picker.as_ref().is_some_and(|x| x.0 == id)
             || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
         let mut scene = stack![tab::layer(id, base, !modal)];
+        if confirm {
+            return scene.push(welcome::sign_out(id, p)).into();
+        }
         if let Some((window, target)) = &self.picker
             && id == *window
         {

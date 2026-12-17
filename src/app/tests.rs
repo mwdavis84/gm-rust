@@ -115,7 +115,18 @@ async fn empty_start_requires_consent_and_returns_to_welcome() {
     dispatch(&mut app, Msg::Agree(true)).await;
     dispatch(&mut app, Msg::Login).await;
     assert!(!app.welcome && app.previous.is_some());
+    let main = app.main;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
+    assert!(!app.welcome);
     dispatch(&mut app, Msg::Logout).await;
+    assert!(app.confirm_logout && app.previous.is_some());
+    dispatch(&mut app, Msg::Escape(main)).await;
+    assert!(!app.confirm_logout && !app.welcome);
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(false)).await;
+    assert!(!app.confirm_logout && app.previous.is_some());
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
     assert!(app.welcome && !app.agreed && app.chats.is_empty());
     let _ = app.view(app.main);
 }
@@ -185,7 +196,8 @@ async fn swap_services_and_drop_late_responses() {
     let _ = app.update(Msg::Draft(0, "blocked".into()));
     assert!(app.chats[0].draft.is_empty());
     let old = app.epoch;
-    let logout = app.update(Msg::Logout);
+    dispatch(&mut app, Msg::Logout).await;
+    let logout = app.update(Msg::ConfirmLogout(true));
     run(&mut app, logout).await;
     let _ = app.update(Msg::History(old, 0, Err("stale".into())));
     assert!(app.chats[0].notice.is_empty());
@@ -691,6 +703,38 @@ async fn notifications_clear_only_after_read_and_ignore_late_avatars() {
     assert_eq!(sink.visible.lock().unwrap().len(), 1);
     dispatch(&mut app, Msg::Desk(Command::MarkAll)).await;
     assert!(sink.visible.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_slide_only_runs_when_opening_or_closing_the_chat_area() {
+    for width in [950., 1280.] {
+        let mut app = local().await;
+        let main = app.main;
+        let _ = app.update(Msg::Desk(Command::Size(main, width)));
+        let back = || Msg::Desk(Command::Back);
+        let _ = app.update(back());
+        assert!(!app.desktop.open);
+        assert_eq!(app.desktop.transition.unwrap().1, 0.);
+        let _ = app.view(main);
+        app.desktop.transition.as_mut().unwrap().0 -= std::time::Duration::from_secs(1);
+        assert_eq!(app.desktop.slide_offset(), -1.);
+        let _ = app.update(Msg::Tick);
+        assert!(app.desktop.transition.is_none());
+        let _ = app.update(Msg::Select(0));
+        assert_eq!(app.desktop.transition.unwrap().1, 1.);
+        assert!(app.desktop.open);
+        let _ = app.view(main);
+        let _ = app.update(Msg::Select(1));
+        assert_eq!(app.current, 1);
+        assert_eq!(app.desktop.slide_offset(), 0.);
+        assert!(app.desktop.transition.is_none());
+        let _ = app.update(back());
+        app.desktop.transition.as_mut().unwrap().0 -= std::time::Duration::from_millis(35);
+        let before = app.desktop.slide_offset();
+        let _ = app.update(Msg::Select(1));
+        let from = app.desktop.transition.unwrap().1;
+        assert!(before < 0. && from >= -before && from <= 1.);
+    }
 }
 
 #[tokio::test]
