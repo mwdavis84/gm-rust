@@ -1,25 +1,65 @@
-//! The application owns delivery policy. Platform code only formats a notice.
+//! The application decides when a conversation is read. One worker serializes
+//! native calls so a slow delivery cannot finish after its dismissal.
 use crate::branding;
 use chat_service::Bytes;
 use std::{
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    sync::mpsc,
 };
+use tokio::sync::oneshot;
+
+// Keep raw account, chat and message identifiers out of notification metadata.
+// Windows accepts a 16-character group and tag.
+pub fn key(value: impl Hash) -> String {
+    let mut hash = std::hash::DefaultHasher::new();
+    value.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
 
 #[derive(Clone)]
 pub struct Notice {
+    pub group: String,
+    #[cfg(windows)]
+    pub tag: String,
     pub title: String,
     pub preview: String,
     pub photo: Option<Bytes>,
 }
-pub trait Notifier: Send + Sync {
-    fn show(&self, notice: Notice) -> Result<(), String>;
+pub trait Notifier: Send {
+    fn show(&mut self, notice: Notice) -> Result<(), String>;
+    fn clear(&mut self, groups: &[String]) -> Result<(), String>;
 }
-pub struct Native;
-impl Notifier for Native {
-    fn show(&self, n: Notice) -> Result<(), String> {
-        let path = avatar(&n);
-        platform::show(&n, path.as_deref())
+pub use platform::Native;
+
+pub enum Request {
+    Show(Notice),
+    Clear(Vec<String>),
+}
+type Completion = oneshot::Sender<Result<(), String>>;
+pub struct Queue(mpsc::Sender<(Request, Completion)>);
+impl Queue {
+    pub fn new(mut native: impl Notifier + 'static) -> Self {
+        let (tx, rx) = mpsc::channel::<(Request, Completion)>();
+        std::thread::spawn(move || {
+            for (request, done) in rx {
+                let result = match request {
+                    Request::Show(notice) => native.show(notice),
+                    Request::Clear(groups) => native.clear(&groups),
+                };
+                let _ = done.send(result);
+            }
+        });
+        Self(tx)
+    }
+    pub fn submit(&self, request: Request) -> impl Future<Output = Result<(), String>> + use<> {
+        let (done, received) = oneshot::channel();
+        let _ = self.0.send((request, done));
+        async move {
+            received
+                .await
+                .unwrap_or_else(|_| Err("Notification worker stopped".into()))
+        }
     }
 }
 
@@ -160,7 +200,7 @@ mod platform {
         }
     }
 
-    fn deliver(n: &Notice, path: Option<&Path>, tag: Option<&str>) -> Result<(), String> {
+    fn deliver(n: &Notice, path: Option<&Path>) -> Result<(), String> {
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey(format!(r"Software\Classes\AppUserModelId\{APP}"))
             .map_err(|_| "Could not register notifications")?
@@ -191,20 +231,39 @@ mod platform {
         doc.LoadXml(&HSTRING::from(template(n, path)))
             .map_err(|e| e.to_string())?;
         let toast = ToastNotification::CreateToastNotification(&doc).map_err(|e| e.to_string())?;
-        if let Some(tag) = tag {
-            toast.SetTag(&tag.into()).map_err(|e| e.to_string())?;
-            toast.SetGroup(&"tests".into()).map_err(|e| e.to_string())?;
-        }
+        toast
+            .SetTag(&n.tag.as_str().into())
+            .map_err(|e| e.to_string())?;
+        toast
+            .SetGroup(&n.group.as_str().into())
+            .map_err(|e| e.to_string())?;
         notifier.Show(&toast).map_err(|e| format!("Show {e}"))
     }
-    pub fn show(n: &Notice, path: Option<&Path>) -> Result<(), String> {
-        let _apt = Apartment::enter().map_err(|e| e.to_string())?;
-        deliver(n, path, None)
+    #[derive(Default)]
+    pub struct Native {}
+    impl Notifier for Native {
+        fn show(&mut self, n: Notice) -> Result<(), String> {
+            let _apt = Apartment::enter().map_err(|e| e.to_string())?;
+            deliver(&n, avatar(&n).as_deref())
+        }
+        fn clear(&mut self, groups: &[String]) -> Result<(), String> {
+            let _apt = Apartment::enter().map_err(|e| e.to_string())?;
+            let history = Manager::History().map_err(|e| e.to_string())?;
+            let app = HSTRING::from(APP);
+            for group in groups {
+                history
+                    .RemoveGroupWithId(&group.as_str().into(), &app)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
     }
     #[test]
     fn escapes_chat_text_and_limits_the_preview() {
         let xml = template(
             &Notice {
+                group: key("test"),
+                tag: key("example"),
                 title: "A & B".into(),
                 preview: "<img/>".into(),
                 photo: None,
@@ -218,55 +277,108 @@ mod platform {
         );
     }
     #[test]
-    #[ignore = "Displays a synthetic Windows notification and verifies it in Action Center"]
+    #[ignore = "Displays three synthetic Windows notifications and verifies selective dismissal"]
     fn windows_toast_roundtrip() {
         let _apt = Apartment::enter().unwrap();
+        let mut native = Native::default();
+        let group = key(("test", std::process::id()));
+        let other = key(("other", std::process::id()));
         let n = Notice {
+            group: group.clone(),
+            tag: key("first"),
             title: "Blue Ridge Crew".into(),
             preview: "Maya: This is a local notification test.".into(),
             photo: None,
         };
-        let path = avatar(&n).unwrap();
-        let tag = HSTRING::from(format!("test{}", std::process::id()));
         let app = HSTRING::from(APP);
-        deliver(&n, Some(&path), Some(&tag.to_string())).unwrap();
         let history = Manager::History().unwrap();
-        for _ in 0..30 {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let list = history.GetHistoryWithId(&app).unwrap();
-            for i in 0..list.Size().unwrap() {
-                let toast = list.GetAt(i).unwrap();
-                if toast.Tag().unwrap() == tag {
-                    let xml = toast.Content().unwrap().GetXml().unwrap().to_string();
-                    history
-                        .RemoveGroupedTagWithId(&tag, &"tests".into(), &app)
-                        .unwrap();
-                    assert!(
-                        xml.contains(&n.title)
-                            && xml.contains(&n.preview)
-                            && xml.contains("appLogoOverride")
-                    );
-                    return;
+        let wait_for = |expected: (usize, usize)| {
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let list = history.GetHistoryWithId(&app).unwrap();
+                let mut found = (0, 0);
+                for i in 0..list.Size().unwrap() {
+                    let toast = list.GetAt(i).unwrap();
+                    let name = toast.Group().unwrap().to_string();
+                    if name == group {
+                        found.0 += 1;
+                        let xml = toast.Content().unwrap().GetXml().unwrap().to_string();
+                        assert!(
+                            xml.contains(&n.title)
+                                && xml.contains(&n.preview)
+                                && xml.contains("appLogoOverride")
+                        );
+                    } else if name == other {
+                        found.1 += 1;
+                    }
+                }
+                if found == expected {
+                    return true;
                 }
             }
-        }
-        panic!("Windows accepted the toast but it did not reach notification history")
+            false
+        };
+        native.show(n.clone()).unwrap();
+        native
+            .show(Notice {
+                tag: key("second"),
+                ..n.clone()
+            })
+            .unwrap();
+        native
+            .show(Notice {
+                group: other.clone(),
+                ..n.clone()
+            })
+            .unwrap();
+        let delivered = wait_for((2, 1));
+        native.clear(std::slice::from_ref(&group)).unwrap();
+        let isolated = wait_for((0, 1));
+        native.clear(std::slice::from_ref(&other)).unwrap();
+        assert!(delivered && isolated && wait_for((0, 0)));
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod platform {
     use super::*;
-    pub fn show(n: &Notice, path: Option<&Path>) -> Result<(), String> {
-        let mut notification = notify_rust::Notification::new();
-        notification
-            .appname(branding::NAME)
-            .icon(branding::NAME)
-            .summary(&n.title)
-            .body(&n.preview);
-        if let Some(src) = path.and_then(Path::to_str) {
-            notification.image_path(src);
+    #[derive(Default)]
+    pub struct Native {
+        handles: std::collections::HashMap<String, Vec<notify_rust::NotificationHandle>>,
+        #[cfg(target_os = "macos")]
+        authorized: bool,
+    }
+    impl Notifier for Native {
+        fn show(&mut self, n: Notice) -> Result<(), String> {
+            #[cfg(target_os = "macos")]
+            if !self.authorized {
+                self.authorized =
+                    notify_rust::request_auth_blocking().map_err(|e| e.to_string())?;
+                if !self.authorized {
+                    return Err("Notifications are disabled in System Settings".into());
+                }
+            }
+            let path = avatar(&n);
+            let mut notification = notify_rust::Notification::new();
+            notification
+                .appname(branding::NAME)
+                .icon(branding::NAME)
+                .summary(&n.title)
+                .body(&n.preview);
+            if let Some(src) = path.as_deref().and_then(Path::to_str) {
+                notification.image_path(src);
+            }
+            let handle = notification.show().map_err(|e| e.to_string())?;
+            self.handles.entry(n.group).or_default().push(handle);
+            Ok(())
         }
-        notification.show().map(|_| ()).map_err(|e| e.to_string())
+        fn clear(&mut self, groups: &[String]) -> Result<(), String> {
+            for group in groups {
+                for handle in self.handles.remove(group).into_iter().flatten() {
+                    handle.close();
+                }
+            }
+            Ok(())
+        }
     }
 }

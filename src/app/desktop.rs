@@ -1,5 +1,5 @@
 use super::*;
-use crate::notifications::{Notice, Notifier, snippet};
+use crate::notifications::{Notice, Queue, Request, key, snippet};
 use chat_service::{Reply, SharedGroup};
 use std::time::Instant;
 
@@ -43,7 +43,7 @@ pub struct Desktop {
     pub panel: Option<(Id, Panel, Instant)>,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
     pub seeking: HashMap<Id, (usize, String)>,
-    pub notifier: Option<Arc<dyn Notifier>>,
+    pub notifier: Option<Queue>,
     pub pending_events: Vec<(String, Message)>,
 }
 #[derive(Clone)]
@@ -70,7 +70,7 @@ pub enum Command {
     Delete(Id, usize, String),
     Confirm,
     Deleted(u64, usize, String, Result<(), String>),
-    Ready(u64, usize, Notice),
+    Ready(u64, usize, u64, Notice),
     Delivery(u64, Result<(), String>),
 }
 impl Entry {
@@ -139,7 +139,36 @@ impl App {
             .chain(self.windows.keys().copied())
             .any(|id| self.showing(id, i) && !self.fx.unfocused.contains(&id))
     }
-    pub(super) fn alert(&self, i: usize, m: &Message) -> Task<Msg> {
+    fn notify_desktop(&self, request: Request) -> Task<Msg> {
+        let Some(queue) = &self.desktop.notifier else {
+            return Task::none();
+        };
+        let epoch = self.epoch;
+        Task::perform(queue.submit(request), move |r| {
+            Msg::Desk(Command::Delivery(epoch, r))
+        })
+    }
+    pub(super) fn dismiss_notices(&mut self, indices: impl Iterator<Item = usize>) -> Task<Msg> {
+        if self.desktop.notifier.is_none() {
+            return Task::none();
+        }
+        let mut groups = Vec::new();
+        for i in indices {
+            let c = &mut self.chats[i];
+            // Include older deliveries on the first read after signing in.
+            if c.has_notices || c.notice_generation == 0 {
+                c.has_notices = false;
+                c.notice_generation += 1;
+                groups.push(key((&self.active.me.id, &c.id)));
+            }
+        }
+        if groups.is_empty() {
+            Task::none()
+        } else {
+            self.notify_desktop(Request::Clear(groups))
+        }
+    }
+    pub(super) fn alert(&mut self, i: usize, m: &Message) -> Task<Msg> {
         if self.desktop.notifier.is_none()
             || self.quiet(i)
             || m.author.id == self.active.me.id
@@ -150,7 +179,12 @@ impl App {
         {
             return Task::none();
         }
-        let c = &self.chats[i];
+        let c = &mut self.chats[i];
+        c.has_notices = true;
+        let generation = c.notice_generation;
+        let group = key((&self.active.me.id, &c.id));
+        #[cfg(windows)]
+        let tag = key(&m.id);
         let title = snippet(&c.name);
         let content = if m.body.trim().is_empty() {
             if let Some(Media::File { name, .. }) = &m.media {
@@ -187,12 +221,15 @@ impl App {
                     None
                 };
                 Notice {
+                    group,
+                    #[cfg(windows)]
+                    tag,
                     title,
                     preview,
                     photo,
                 }
             },
-            move |n| Msg::Desk(Command::Ready(epoch, i, n)),
+            move |n| Msg::Desk(Command::Ready(epoch, i, generation, n)),
         )
     }
     pub(super) fn seek(&mut self, i: usize) -> Task<Msg> {
@@ -296,10 +333,14 @@ impl App {
                         markers.push((c.id.clone(), mid))
                     }
                 }
-                return Task::future(async move {
-                    service.mark_all_read(&markers).await;
-                    Msg::Done
-                });
+                let clear = self.dismiss_notices(0..self.chats.len());
+                return Task::batch([
+                    clear,
+                    Task::future(async move {
+                        service.mark_all_read(&markers).await;
+                        Msg::Done
+                    }),
+                ]);
             }
             Profile(id, u) => {
                 self.fx.hover = None;
@@ -465,17 +506,15 @@ impl App {
                     }
                 }
             }
-            Ready(e, i, n) if epoch == e && !self.quiet(i) => {
-                if let Some(sink) = self.desktop.notifier.clone() {
-                    return Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || sink.show(n))
-                                .await
-                                .unwrap_or_else(|_| Err("Notification failed".into()))
-                        },
-                        move |r| Msg::Desk(Delivery(epoch, r)),
-                    );
-                }
+            Ready(e, i, generation, n)
+                if epoch == e
+                    && self
+                        .chats
+                        .get(i)
+                        .is_some_and(|c| c.notice_generation == generation)
+                    && !self.quiet(i) =>
+            {
+                return self.notify_desktop(Request::Show(n));
             }
             Delivery(e, Err(error)) if e == epoch => self.status = error,
             _ => {}

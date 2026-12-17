@@ -141,6 +141,8 @@ pub struct Chat {
     bump: u64,
     arrivals: Vec<Message>,
     last_read: Option<String>,
+    notice_generation: u64,
+    has_notices: bool,
     pub id: String,
     pub name: String,
     search_key: String,
@@ -518,8 +520,7 @@ impl App {
                 wide,
                 compact_header,
                 notifier: (!capture && connect.is_some()).then(|| {
-                    Arc::new(crate::notifications::Native)
-                        as Arc<dyn crate::notifications::Notifier>
+                    crate::notifications::Queue::new(crate::notifications::Native::default())
                 }),
                 ..Default::default()
             },

@@ -98,25 +98,30 @@ impl App {
         if !self.viewing(i) {
             return Task::none();
         }
-        let c = &mut self.chats[i];
+        let c = &self.chats[i];
         if !c.loaded || matches!(c.inbox_head, InboxHead::Summary(_)) {
             // A cached page may end before the current read marker.
             return Task::none();
         }
+        let dismiss = self.dismiss_notices(std::iter::once(i));
+        let c = &mut self.chats[i];
         c.unread = 0;
         let Some(last) = c.entries.back().map(|m| m.id.clone()) else {
-            return Task::none();
+            return dismiss;
         };
         if c.last_read.as_ref() == Some(&last) {
-            return Task::none();
+            return dismiss;
         }
         c.last_read = Some(last.clone());
         let key = c.id.clone();
         let service = self.active.service.clone();
-        Task::future(async move {
-            service.mark_read(&key, &last).await;
-            Msg::Done
-        })
+        Task::batch([
+            dismiss,
+            Task::future(async move {
+                service.mark_read(&key, &last).await;
+                Msg::Done
+            }),
+        ])
     }
     pub(super) fn arrival(&mut self, i: usize, m: Message) -> Task<Msg> {
         let visible = self.viewing(i);
