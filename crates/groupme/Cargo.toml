@@ -17,7 +17,7 @@ tokio-tungstenite = { version="0.28", features=["native-tls"] }
 futures-util = {version="0.3", features=["sink"]}
 webbrowser = "1"
 url = "2"
-linkify = "0.10"
+linkify = "0.12"
 getrandom = "0.3"
 sha2 = "0.10"
 base64 = "0.22"
