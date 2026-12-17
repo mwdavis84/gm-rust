@@ -148,7 +148,7 @@ impl Session {
             .get("https://api.groupme.com/v1/urls/preview")
             .header("X-Access-Token", self.token.clone())
             .query(&[("url", url)])
-            .send()
+            .authed(self)
             .await
             .ok()?;
         let data = res.error_for_status().ok()?.json::<Value>().await.ok()?;

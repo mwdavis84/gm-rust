@@ -128,7 +128,7 @@ impl Session {
                 "https://v2.groupme.com/users/{uid}?include_shared_groups=true"
             ))
             .header("X-Access-Token", self.token.clone())
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Cannot load profile")?
             .error_for_status()
@@ -156,7 +156,7 @@ impl Session {
             .http
             .delete(format!("{}/conversations/{key}/messages/{mid}", self.base))
             .header("X-Access-Token", self.token.clone())
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Unable to confirm deletion. Refresh the chat.")?;
         if !response.status().is_success() {

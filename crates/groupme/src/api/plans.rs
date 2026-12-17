@@ -1,4 +1,4 @@
-use super::{Attachment, Session, original};
+use super::{Attachment, Session, auth::Authed, original};
 use chat_service::{
     Choice, Event, EventLink, EventSpec, Phase, Plan, PlanChange, PlanData, PlanKey, Poll, Result,
     Rsvp, Section,
@@ -476,7 +476,7 @@ impl Session {
         };
         let response = request
             .header("X-Access-Token", self.token.clone())
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Could not confirm this change. Refresh before trying again.")?;
         if !response.status().is_success() {

@@ -163,6 +163,26 @@ async fn remembered_sign_in_opens_chats_and_sign_out_forgets_it() {
 }
 
 #[tokio::test]
+async fn service_ending_the_session_signs_out() {
+    let mut app =
+        reopened(|| Box::pin(async { chat_service::Resume::Ready(Arc::new(AnotherService)) }))
+            .await;
+    let epoch = app.epoch;
+    // A report from an account that is no longer open is ignored.
+    dispatch(
+        &mut app,
+        Msg::Live(epoch + 1, chat_service::Live::SignedOut),
+    )
+    .await;
+    assert!(!app.welcome && app.previous.is_some());
+    let before = SIGNED_OUT.load(std::sync::atomic::Ordering::SeqCst);
+    dispatch(&mut app, Msg::Live(epoch, chat_service::Live::SignedOut)).await;
+    assert!(app.welcome && app.previous.is_none() && !app.confirm_logout);
+    assert!(app.status.contains("Sign in again"));
+    assert!(SIGNED_OUT.load(std::sync::atomic::Ordering::SeqCst) > before);
+}
+
+#[tokio::test]
 async fn missing_or_unreachable_sign_in_stays_on_welcome() {
     let app = reopened(|| Box::pin(async { chat_service::Resume::SignedOut })).await;
     assert!(app.welcome && !app.busy && app.status.is_empty());

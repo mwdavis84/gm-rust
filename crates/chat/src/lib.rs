@@ -212,6 +212,9 @@ pub enum Live {
     PlanChanged(String, PlanKey),
     Reconnecting,
     Resync,
+    /// The service stopped accepting this account's sign-in. The app should
+    /// sign out.
+    SignedOut,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+mod auth;
 mod direct;
 mod files;
 mod management;
@@ -6,6 +7,7 @@ mod previews;
 mod push;
 mod video;
 use crate::cache::{Cache, DAY};
+use auth::Authed;
 use chat_service::{
     Bytes, Draft, GALLERY_PAGE, GalleryItem, GalleryPage, Icon, MAX_IMAGES, Media, Mention,
     Message, Pack, Reaction, User,
@@ -462,6 +464,7 @@ fn adjust_unread(
 }
 #[derive(Default)]
 struct Account {
+    unauthorized: auth::Unauthorized,
     dm_keys: std::sync::RwLock<std::collections::HashMap<String, String>>,
     health: tokio::sync::Notify,
     profile: OnceLock<Profile>,
@@ -517,7 +520,7 @@ impl Session {
             .http
             .get(format!("{}/{path}", self.base))
             .header("X-Access-Token", self.token.clone())
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Could not reach GroupMe")?;
         if matches!(response.status().as_u16(), 304 | 204) {
@@ -713,7 +716,7 @@ impl Session {
             req = req.json(&v);
         }
         let res = req
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Unable to confirm write. Refresh before retrying.")?;
         if !res.status().is_success() {
@@ -821,7 +824,7 @@ impl Session {
                 .header("Content-Type", kind)
                 .body(files::stream(bytes, progress, index))
                 .timeout(Duration::from_secs(180))
-                .send()
+                .authed(self)
         };
         let mut r = send(mime).await.map_err(|_| "Image upload failed")?;
         // Legacy pictures service sometimes accepts only the JPEG header,
@@ -920,7 +923,7 @@ impl Session {
                 .http
                 .get("https://powerup.groupme.com/powerups")
                 .header("X-Access-Token", self.token.clone())
-                .send()
+                .authed(self)
                 .await
                 .map_err(|_| "Cannot load PowerUps")?
                 .error_for_status()

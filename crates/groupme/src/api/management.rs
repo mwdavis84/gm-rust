@@ -112,7 +112,10 @@ impl Session {
             if let Some(cursor) = &since {
                 request = request.query(&[("since", cursor)]);
             }
-            let response = request.send().await.map_err(|_| "Cannot reach contacts")?;
+            let response = request
+                .authed(self)
+                .await
+                .map_err(|_| "Cannot reach contacts")?;
             if response.status() == 204 {
                 break;
             }
@@ -169,7 +172,7 @@ impl Session {
             req = req.json(&v)
         }
         let res = req
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Couldn’t confirm the change. Refresh before retrying.")?;
         if !res.status().is_success() {
@@ -219,7 +222,7 @@ impl Session {
                 .http
                 .get(format!("{}/groups/{id}/members/results/{job}", self.base))
                 .header("X-Access-Token", self.token.clone())
-                .send()
+                .authed(self)
                 .await
                 .map_err(|_| "Check the roster for pending invitations.")?;
             if matches!(result.status().as_u16(), 202 | 503) {

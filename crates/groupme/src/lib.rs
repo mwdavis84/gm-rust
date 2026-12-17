@@ -107,7 +107,14 @@ impl ChatService for api::Session {
         self.remember(id, last).await
     }
     async fn listen(&self, tx: tokio::sync::mpsc::Sender<Live>) {
-        self.push_loop(tx).await
+        // Live updates stop when GroupMe ends the session.
+        tokio::select! {
+            biased;
+            () = self.ended() => {
+                let _ = tx.send(Live::SignedOut).await;
+            }
+            () = self.push_loop(tx.clone()) => {}
+        }
     }
     async fn external_thumbnail(&self, url: &str) -> Option<Media> {
         self.thumbnail(url).await
@@ -298,6 +305,34 @@ mod tests {
             server.join().unwrap();
             assert!(memory.token.lock().unwrap().is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn repeated_rejections_sign_out_and_forget_the_token() {
+        let (memory, store) = stored(Some("fixture"));
+        let mut routes = vec![("users/me", 401, "{}"); 4];
+        // A success resets the streak, so four more rejections are tolerated.
+        routes.push(("users/me", 200, ME));
+        routes.extend([("groups/1", 401, "{}"); 5]);
+        let (mut session, server) = session_fixture(routes);
+        session.store = Some(store);
+        let service: Service = Arc::new(session);
+        for _ in 0..4 {
+            assert!(service.profile().await.is_err());
+        }
+        assert_eq!(service.profile().await.unwrap().id, "42");
+        for _ in 0..4 {
+            assert!(service.group_info("1").await.is_err());
+        }
+        assert!(memory.token.lock().unwrap().is_some());
+        // The fifth consecutive 401 ends the session.
+        assert!(service.group_info("1").await.is_err());
+        server.join().unwrap();
+        assert!(memory.token.lock().unwrap().is_none());
+        // Live updates report it and stop, without connecting to GroupMe.
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        service.listen(tx).await;
+        assert!(matches!(rx.recv().await, Some(Live::SignedOut)));
     }
 
     #[tokio::test]

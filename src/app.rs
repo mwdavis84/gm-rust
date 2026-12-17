@@ -512,6 +512,60 @@ fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
 }
 
 impl App {
+    /// Sign out of every open account, forgetting remembered sign-ins, and
+    /// return to the welcome screen.
+    fn leave(&mut self) -> Task<Msg> {
+        // Forget the remembered sign-in of every account being left.
+        let leaving: Vec<Service> = self
+            .pending
+            .iter()
+            .map(|a| a.service.clone())
+            .chain(self.previous.is_some().then(|| self.active.service.clone()))
+            .collect();
+        let forget = Task::batch(
+            leaving
+                .into_iter()
+                .map(|s| Task::future(async move { s.sign_out().await }).discard()),
+        );
+        self.confirm_logout = false;
+        self.welcome = true;
+        self.legal = None;
+        self.agreed = false;
+        self.pending = None;
+        self.status.clear();
+        if let Some((account, chats)) = self.previous.take() {
+            self.epoch += 1;
+            self.desktop.reset();
+            self.fx = Default::default();
+            self.layers = Default::default();
+            self.pool = Pool::default();
+            self.picker = None;
+            self.pack = 0;
+            self.packs.clear();
+            self.catalog_pending = false;
+            self.active = account;
+            self.chats = chats;
+            self.current = 0;
+            self.search.clear();
+            for c in &mut self.chats {
+                c.loading = false;
+                c.writing = false;
+                c.sending = None;
+                c.pending = None;
+                c.reviews.clear();
+                c.rendering = false;
+                c.edit_error.clear();
+                c.gallery.refresh();
+                c.preparing = 0;
+                c.loading_members = false;
+                c.paging = false;
+                c.loaded = false;
+            }
+            return Task::batch([forget, self.sidebar.jump(0.), self.close_popouts()]);
+        }
+        forget
+    }
+
     #[cfg(test)]
     pub fn boot(
         active: Account,
@@ -2059,55 +2113,7 @@ impl App {
             }
             Msg::ConfirmLogout(false) => self.confirm_logout = false,
             Msg::ConfirmLogout(true) if self.confirm_logout && !self.busy => {
-                // Forget the remembered sign-in of every account being left.
-                let leaving: Vec<Service> = self
-                    .pending
-                    .iter()
-                    .map(|a| a.service.clone())
-                    .chain(self.previous.is_some().then(|| self.active.service.clone()))
-                    .collect();
-                let forget = Task::batch(
-                    leaving
-                        .into_iter()
-                        .map(|s| Task::future(async move { s.sign_out().await }).discard()),
-                );
-                self.confirm_logout = false;
-                self.welcome = true;
-                self.legal = None;
-                self.agreed = false;
-                self.pending = None;
-                self.status.clear();
-                if let Some((account, chats)) = self.previous.take() {
-                    self.epoch += 1;
-                    self.desktop.reset();
-                    self.fx = Default::default();
-                    self.layers = Default::default();
-                    self.pool = Pool::default();
-                    self.picker = None;
-                    self.pack = 0;
-                    self.packs.clear();
-                    self.catalog_pending = false;
-                    self.active = account;
-                    self.chats = chats;
-                    self.current = 0;
-                    self.search.clear();
-                    for c in &mut self.chats {
-                        c.loading = false;
-                        c.writing = false;
-                        c.sending = None;
-                        c.pending = None;
-                        c.reviews.clear();
-                        c.rendering = false;
-                        c.edit_error.clear();
-                        c.gallery.refresh();
-                        c.preparing = 0;
-                        c.loading_members = false;
-                        c.paging = false;
-                        c.loaded = false;
-                    }
-                    return Task::batch([forget, self.sidebar.jump(0.), self.close_popouts()]);
-                }
-                return forget;
+                return self.leave();
             }
             Msg::Capture if self.previous.is_none() && self.pending.is_none() => {
                 let name = if self.dark {

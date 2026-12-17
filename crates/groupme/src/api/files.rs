@@ -76,7 +76,7 @@ impl Session {
             .header("Content-Type", "application/octet-stream")
             .timeout(Duration::from_secs(180))
             .body(stream(data, progress, index))
-            .send()
+            .authed(self)
             .await
             .and_then(|r| r.error_for_status())
             .map_err(|_| "File upload failed")?
@@ -100,7 +100,7 @@ impl Session {
                 .get(format!("{base}/uploadStatus"))
                 .header("X-Access-Token", self.token.clone())
                 .query(&[("job", &job), ("cnt", &n.to_string())])
-                .send()
+                .authed(self)
                 .await
                 .and_then(|r| r.error_for_status())
                 .map_err(|_| "File status unavailable")?
@@ -139,7 +139,7 @@ impl Session {
             .post(format!("{base}/fileData"))
             .header("X-Access-Token", self.token.clone())
             .json(&json!({"file_ids":ids}))
-            .send()
+            .authed(self)
             .await
             .and_then(|r| r.error_for_status())
             .map_err(|_| "File details unavailable")?
@@ -174,7 +174,7 @@ impl Session {
             .get(format!("{base}/files/{file}"))
             .header("X-Access-Token", self.token.clone())
             .timeout(Duration::from_secs(180))
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "File unavailable")?;
         if !response.status().is_success() {
