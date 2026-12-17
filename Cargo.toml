@@ -29,7 +29,7 @@ groupme-service = { path = "crates/groupme", optional = true }
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "lazy", "advanced", "crisp", "tokio", "svg", "image-without-codecs", "x11", "wayland", "linux-theme-detection"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync","macros"] }
-rfd = "0.17"
+rfd = "0.18"
 unicode-segmentation = "1"
 linkify = "0.12"
 url = "2"
