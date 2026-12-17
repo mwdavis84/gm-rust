@@ -6,10 +6,9 @@ These Windows captures use the built-in Blue Ridge Crew fixture. Widths are in l
 
 The chat list and the conversation take turns filling the window. Use the back arrow or Escape to return to the list.
 
-<p>
-  <img src="screenshots/narrow-light.png" width="39%" alt="Light chat list with unread counts">
-  <img src="screenshots/narrow-dark.png" width="39%" alt="Dark conversation with a shared landscape and reactions">
-</p>
+| Light · Chat list | Dark · Conversation |
+| --- | --- |
+| ![Chat list with unread counts](screenshots/narrow-light.png) | ![Conversation with a shared landscape and reactions](screenshots/narrow-dark.png) |
 
 ## Two columns · 600 to 1,199 px
 

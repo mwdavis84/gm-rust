@@ -4,10 +4,9 @@ CrabMe is an unofficial GroupMe desktop client built with Rust and Iced, inspire
 
 ![Three columns in dark mode with the chat list, Blue Ridge Crew and group details](docs/screenshots/wide-dark.png)
 
-<p>
-  <img src="docs/screenshots/narrow-dark.png" width="26%" alt="One column in dark mode showing just the conversation">
-  <img src="docs/screenshots/standard-light.png" width="71%" alt="Two columns in light mode showing the chat list and conversation">
-</p>
+| One column · Dark | Two columns · Light |
+| --- | --- |
+| ![Conversation only](docs/screenshots/narrow-dark.png) | ![Chat list and conversation](docs/screenshots/standard-light.png) |
 
 All screenshots use local test data. [Compare all three layouts in light and dark mode](docs/screenshots.md).
 
