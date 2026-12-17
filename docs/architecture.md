@@ -26,6 +26,12 @@ The [live service](../crates/groupme/src/api/push.rs) subscribes to the signed-i
 
 [Desktop notifications](../src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. Reading the latest message clears that conversation’s desktop alerts. **Mark all read** clears alerts for the current account’s chats. See [Windows storage and notifications](windows.md) for what survives sign-out.
 
+## Cache and platform boundaries
+
+The [GroupMe adapter](../crates/groupme/src/lib.rs) exposes cached history through `ChatService`. Its [disk cache](../crates/groupme/src/cache.rs) belongs to the verified account. Successful writes invalidate affected snapshots. The desktop separately caches row measurements and shares decoded images across windows. Changing a message can require both invalidating the stored page and updating the visible row. See [disk retention and sign-out](windows.md#what-stays-on-disk) and [image memory and caching](media.md#image-memory-and-caching).
+
+The app decides when a notification should appear or clear. A [queue](../src/notifications.rs) serializes those requests through the platform's `Notifier` so a slow delivery cannot overtake a dismissal. For Windows-only features, [startup](../src/main.rs) uses conditional compilation for [camera capture](../src/camera.rs), [playback](../src/player.rs) and [trimming](../src/trim.rs). See [Windows](windows.md), [macOS](macos.md) and [Linux](linux.md) for platform availability.
+
 ## Rendering
 
 The [list widget](../src/virtual_list.rs) uses the current Iced viewport for both input and drawing. It stores a cumulative height index and keeps widget trees for the visible rows and a few neighbors. Main and pop-out widths have separate measurement slots. History is anchored at the bottom. Within two viewports of the top the app requests one earlier page, keyed by the oldest message ID. Failures show a retry control.
