@@ -29,6 +29,9 @@ pub enum Policy {
 }
 
 pub type Connect = fn() -> Pin<Box<dyn Future<Output = Result<Service, String>> + Send>>;
+/// Reopens a remembered sign-in without the browser. Startup supplies it for
+/// builds that open signed out.
+pub type Reopen = fn() -> Pin<Box<dyn Future<Output = chat_service::Resume> + Send>>;
 
 #[derive(Clone)]
 pub struct Account {
@@ -308,6 +311,7 @@ pub enum Msg {
     Agree(bool),
     Login,
     Auth(Result<Account, String>),
+    Resumed(chat_service::Resume),
     LoadGroups,
     Groups(Result<Inbox, String>),
     Refresh(usize),
@@ -508,10 +512,75 @@ fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
 }
 
 impl App {
+    /// Sign out of every open account, forgetting remembered sign-ins, and
+    /// return to the welcome screen.
+    fn leave(&mut self) -> Task<Msg> {
+        // Forget the remembered sign-in of every account being left.
+        let leaving: Vec<Service> = self
+            .pending
+            .iter()
+            .map(|a| a.service.clone())
+            .chain(self.previous.is_some().then(|| self.active.service.clone()))
+            .collect();
+        let forget = Task::batch(
+            leaving
+                .into_iter()
+                .map(|s| Task::future(async move { s.sign_out().await }).discard()),
+        );
+        self.confirm_logout = false;
+        self.welcome = true;
+        self.legal = None;
+        self.agreed = false;
+        self.pending = None;
+        self.status.clear();
+        if let Some((account, chats)) = self.previous.take() {
+            self.epoch += 1;
+            self.desktop.reset();
+            self.fx = Default::default();
+            self.layers = Default::default();
+            self.pool = Pool::default();
+            self.picker = None;
+            self.pack = 0;
+            self.packs.clear();
+            self.catalog_pending = false;
+            self.active = account;
+            self.chats = chats;
+            self.current = 0;
+            self.search.clear();
+            for c in &mut self.chats {
+                c.loading = false;
+                c.writing = false;
+                c.sending = None;
+                c.pending = None;
+                c.reviews.clear();
+                c.rendering = false;
+                c.edit_error.clear();
+                c.gallery.refresh();
+                c.preparing = 0;
+                c.loading_members = false;
+                c.paging = false;
+                c.loaded = false;
+            }
+            return Task::batch([forget, self.sidebar.jump(0.), self.close_popouts()]);
+        }
+        forget
+    }
+
+    #[cfg(test)]
     pub fn boot(
+        active: Account,
+        list: Vec<Conversation>,
+        connect: Option<Connect>,
+    ) -> (Self, Task<Msg>) {
+        Self::boot_with(active, list, connect, None)
+    }
+    /// Boot, then reopen a remembered sign-in when starting signed out. The
+    /// welcome screen stays up, busy, until GroupMe answers.
+    pub fn boot_with(
         active: Account,
         mut list: Vec<Conversation>,
         connect: Option<Connect>,
+        reopen: Option<Reopen>,
     ) -> (Self, Task<Msg>) {
         let mut initial = settings(true);
         let preferences = crate::preferences::Preferences::load(&mut initial);
@@ -640,7 +709,15 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([task, load, preview, extra, tab]))
+        let resume = match reopen {
+            Some(reopen) if app.welcome && !capture => {
+                app.busy = true;
+                app.status = "Signing in…".into();
+                Task::perform(reopen(), Msg::Resumed)
+            }
+            _ => Task::none(),
+        };
+        (app, Task::batch([task, load, preview, extra, tab, resume]))
     }
 
     pub fn index(&self, id: Id) -> usize {
@@ -872,6 +949,7 @@ impl App {
                     | Msg::Agree(_)
                     | Msg::Login
                     | Msg::Auth(_)
+                    | Msg::Resumed(_)
                     | Msg::Groups(_)
                     | Msg::LoadGroups
                     | Msg::Logout
@@ -1738,6 +1816,21 @@ impl App {
                     );
                 }
             }
+            Msg::Resumed(resume) => match resume {
+                chat_service::Resume::Ready(service) => {
+                    return Task::perform(Account::open(service), Msg::Auth);
+                }
+                chat_service::Resume::SignedOut => {
+                    self.busy = false;
+                    self.status.clear();
+                }
+                chat_service::Resume::Offline(_) => {
+                    self.busy = false;
+                    self.status =
+                        "Couldn’t reach GroupMe. Your sign-in is saved. Check your connection, then choose Sign in to try again."
+                            .into();
+                }
+            },
             Msg::Auth(result) => {
                 self.busy = false;
                 match result {
@@ -2020,42 +2113,7 @@ impl App {
             }
             Msg::ConfirmLogout(false) => self.confirm_logout = false,
             Msg::ConfirmLogout(true) if self.confirm_logout && !self.busy => {
-                self.confirm_logout = false;
-                self.welcome = true;
-                self.legal = None;
-                self.agreed = false;
-                self.pending = None;
-                self.status.clear();
-                if let Some((account, chats)) = self.previous.take() {
-                    self.epoch += 1;
-                    self.desktop.reset();
-                    self.fx = Default::default();
-                    self.layers = Default::default();
-                    self.pool = Pool::default();
-                    self.picker = None;
-                    self.pack = 0;
-                    self.packs.clear();
-                    self.catalog_pending = false;
-                    self.active = account;
-                    self.chats = chats;
-                    self.current = 0;
-                    self.search.clear();
-                    for c in &mut self.chats {
-                        c.loading = false;
-                        c.writing = false;
-                        c.sending = None;
-                        c.pending = None;
-                        c.reviews.clear();
-                        c.rendering = false;
-                        c.edit_error.clear();
-                        c.gallery.refresh();
-                        c.preparing = 0;
-                        c.loading_members = false;
-                        c.paging = false;
-                        c.loaded = false;
-                    }
-                    return Task::batch([self.sidebar.jump(0.), self.close_popouts()]);
-                }
+                return self.leave();
             }
             Msg::Capture if self.previous.is_none() && self.pending.is_none() => {
                 let name = if self.dark {

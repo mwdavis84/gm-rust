@@ -85,7 +85,8 @@ For a new chat feature, follow the data from the service to the screen.
   changing live account or group data.
 - Keep credentials, certificates, callback URLs containing tokens, private
   messages and account caches out of logs, commits and issue reports.
-  Keep OAuth tokens in memory. Treat cached chat data as sensitive.
+  Keep OAuth tokens in memory or the OS credential store, never in files or
+  the cache. Treat cached chat data as sensitive.
 - Treat remote content as untrusted. Preserve [media limits and link privacy](docs/media.md),
   including user consent before fetching external preview images.
 
@@ -104,6 +105,7 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p CrabMe --no-default-features
+cargo build --locked -p groupme-service --bins
 cargo build --locked --release --bin CrabMe
 ```
 

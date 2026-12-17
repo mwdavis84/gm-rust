@@ -181,6 +181,13 @@ impl App {
             }
             Live::Reconnecting => self.fx.reconnecting = true,
             Live::Resync => return self.sync_list(),
+            Live::SignedOut => {
+                // GroupMe kept rejecting the token, and the service has already
+                // forgotten it. Leave the same way Sign out does.
+                let leave = self.leave();
+                self.status = "GroupMe ended this session. Sign in again.".into();
+                return leave;
+            }
             Live::Message(id, m) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == id) {
                     if self.chats[i].archived {

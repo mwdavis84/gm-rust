@@ -1,6 +1,6 @@
 //! GroupMe transcodes the MP4 asynchronously and returns both the new video
 //! and poster URLs. Keep the original draft until the final post succeeds.
-use super::{Bytes, Duration, Session, Value, json};
+use super::{Bytes, Duration, Session, Value, auth::Authed, json};
 use reqwest::multipart::{Form, Part};
 
 // Older clients put the MP4 URL in both the message and the attachment.
@@ -126,7 +126,7 @@ impl Session {
             .header("X-Access-Token", self.token.clone())
             .header("X-Conversation-Id", conversation)
             .multipart(Form::new().part("file", part))
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Could not upload video")?;
         if !reply.status().is_success() {
@@ -149,7 +149,7 @@ impl Session {
                 .get(format!("{host}/status"))
                 .query(&[("job", &job)])
                 .header("X-Access-Token", self.token.clone())
-                .send()
+                .authed(self)
                 .await
                 .map_err(|_| "Could not check video processing")?;
             if !res.status().is_success() {

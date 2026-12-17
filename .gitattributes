@@ -1,2 +1,3 @@
 scripts/*.sh text eol=lf
 assets/*.desktop text eol=lf
+relay/** text eol=lf

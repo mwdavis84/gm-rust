@@ -13,15 +13,21 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
+[CI](../.github/workflows/ci.yml) checks formatting. On Windows it runs clippy, the workspace and local-only tests, a release build and standalone builds of `chat-service`, `local-service` and `groupme-service` (`cargo build --locked -p groupme-service --bins`). On Linux and macOS it runs clippy and the workspace tests. Building a crate on its own catches dependency features that only the workspace enables.
+
+Sign-in tests cover `crabme://` callback parsing, HTTPS-only callback configuration, the hand-off between processes, the remembered token's lifecycle with a fake credential store and the automatic sign-out after repeated 401 responses. To check sign-in against GroupMe itself, use [oauth-check](windows.md#development-sign-in).
+
 For visual checks, [regenerate the fixture screenshots](screenshots.md) and compare the same viewport and theme. For manual checks, try the [fixture walkthrough](guide.md).
 
 ## Windows integration tests
 
-The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional Windows certificate test binds both loopback addresses on port 47831. It never contacts GroupMe.
+The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional credential store test saves, reads and deletes a test token in the current user's store, restoring any remembered sign-in. It never contacts GroupMe.
 
 ```powershell
-cargo test --locked -p groupme-service local_tls_roundtrip -- --ignored
+cargo test --locked -p groupme-service keychain_round_trip -- --ignored
 ```
+
+The sign-in hand-off tests run by default. They open a uniquely named per-user channel (a named pipe on Windows, a socket elsewhere) and never register the `crabme://` handler. One starts the test binary again as the second process, the way the browser starts CrabMe for a link.
 
 To test the embedded player on Windows, run `./scripts/make-video-fixture.ps1` in Windows PowerShell from the repo root, then `cargo test -p CrabMe plays_pauses_and_seeks -- --ignored`. It uses a silent six-second color clip. The separate `desktop_camera_handoff_without_capture` test checks picker availability, file grants and cleanup without opening the camera.
 

@@ -1,6 +1,6 @@
 # CrabMe on macOS
 
-macOS builds are unverified. The OAuth listener is missing, so use a debug build to explore chats. After [installing the toolchain](toolchain.md), run the following on a Mac.
+macOS builds are unverified. macOS delivers `crabme://` sign-in links as Apple Events, which CrabMe does not handle yet, so GroupMe sign-in is unavailable. Once handled, the bundle will also need a `CFBundleURLTypes` entry for `crabme`. Remembered sign-in would use the login Keychain. Use a debug build to explore chats. After [installing the toolchain](toolchain.md), run the following on a Mac.
 
 ```sh
 cargo run --locked --no-default-features

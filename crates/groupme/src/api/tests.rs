@@ -9,6 +9,13 @@ use std::{
 
 // A hermetic HTTP fixture. Only this test module can replace the service URL.
 fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::JoinHandle<()>) {
+    let (session, worker) = session_fixture(routes);
+    (Arc::new(session), worker)
+}
+
+pub(crate) fn session_fixture(
+    routes: Vec<(&'static str, u16, &'static str)>,
+) -> (Session, thread::JoinHandle<()>) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let service = Session {
         http: Client::builder()
@@ -99,7 +106,7 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
             write!(conn,"HTTP/1.1 {code} Fixture\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{body}",body.len()).unwrap();
         }
     });
-    (Arc::new(service), worker)
+    (service, worker)
 }
 
 #[tokio::test]

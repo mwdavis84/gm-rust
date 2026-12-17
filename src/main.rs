@@ -24,6 +24,17 @@ mod virtual_list;
 use app::*;
 
 fn main() -> iced::Result {
+    // The OS starts a new process for a crabme:// sign-in link. Hand the link
+    // to the window that is signing in and exit without opening another. A
+    // link nobody waits for is stale; open CrabMe normally and ignore it.
+    #[cfg(feature = "groupme")]
+    if let Some(link) = std::env::args().skip(1).find(|a| {
+        a.get(..groupme_service::CALLBACK.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(groupme_service::CALLBACK))
+    }) && groupme_service::forward(&link)
+    {
+        return Ok(());
+    }
     #[cfg(windows)]
     branding::set_app_id();
 
@@ -55,8 +66,18 @@ fn main() -> iced::Result {
     };
     #[cfg(not(feature = "groupme"))]
     let connect: Option<Connect> = None;
+    // Builds that open signed out reopen a remembered GroupMe sign-in. Debug
+    // builds open the sample chats; their Sign in reuses the remembered token.
+    #[cfg(feature = "groupme")]
+    let reopen: Option<Reopen> = if cfg!(debug_assertions) || connect.is_none() {
+        None
+    } else {
+        Some(|| Box::pin(groupme_service::resume()))
+    };
+    #[cfg(not(feature = "groupme"))]
+    let reopen: Option<Reopen> = None;
     iced::daemon(
-        move || App::boot(account.clone(), list.clone(), connect),
+        move || App::boot_with(account.clone(), list.clone(), connect, reopen),
         App::update,
         App::view,
     )

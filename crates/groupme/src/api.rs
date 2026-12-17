@@ -1,3 +1,4 @@
+mod auth;
 mod direct;
 mod files;
 mod management;
@@ -6,6 +7,7 @@ mod previews;
 mod push;
 mod video;
 use crate::cache::{Cache, DAY};
+use auth::Authed;
 use chat_service::{
     Bytes, Draft, GALLERY_PAGE, GalleryItem, GalleryPage, Icon, MAX_IMAGES, Media, Mention,
     Message, Pack, Reaction, User,
@@ -462,6 +464,7 @@ fn adjust_unread(
 }
 #[derive(Default)]
 struct Account {
+    unauthorized: auth::Unauthorized,
     dm_keys: std::sync::RwLock<std::collections::HashMap<String, String>>,
     health: tokio::sync::Notify,
     profile: OnceLock<Profile>,
@@ -476,8 +479,20 @@ pub struct Session {
     account: Arc<Account>,
     http: Client,
     token: HeaderValue,
-    base: String,
+    pub(crate) base: String,
     pictures: String,
+    /// Where a remembered sign-in is kept, if this session should be remembered.
+    pub(crate) store: Option<crate::store::Store>,
+}
+
+/// The error `get` reports for an unsuccessful status.
+fn http_error(status: u16) -> String {
+    format!("GroupMe returned HTTP {status}")
+}
+
+/// Whether an error from `get` means GroupMe refused the access token.
+pub(crate) fn rejected(error: &str) -> bool {
+    error == http_error(401) || error == http_error(403)
 }
 
 impl Session {
@@ -496,6 +511,7 @@ impl Session {
             token,
             base: "https://api.groupme.com/v3".into(),
             pictures: "https://image.groupme.com/pictures".into(),
+            store: None,
         })
     }
 
@@ -504,17 +520,14 @@ impl Session {
             .http
             .get(format!("{}/{path}", self.base))
             .header("X-Access-Token", self.token.clone())
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Could not reach GroupMe")?;
         if matches!(response.status().as_u16(), 304 | 204) {
             return Ok(None);
         }
         if !response.status().is_success() {
-            return Err(format!(
-                "GroupMe returned HTTP {}",
-                response.status().as_u16()
-            ));
+            return Err(http_error(response.status().as_u16()));
         }
         response
             .json::<Response<T>>()
@@ -703,7 +716,7 @@ impl Session {
             req = req.json(&v);
         }
         let res = req
-            .send()
+            .authed(self)
             .await
             .map_err(|_| "Unable to confirm write. Refresh before retrying.")?;
         if !res.status().is_success() {
@@ -811,7 +824,7 @@ impl Session {
                 .header("Content-Type", kind)
                 .body(files::stream(bytes, progress, index))
                 .timeout(Duration::from_secs(180))
-                .send()
+                .authed(self)
         };
         let mut r = send(mime).await.map_err(|_| "Image upload failed")?;
         // Legacy pictures service sometimes accepts only the JPEG header,
@@ -910,7 +923,7 @@ impl Session {
                 .http
                 .get("https://powerup.groupme.com/powerups")
                 .header("X-Access-Token", self.token.clone())
-                .send()
+                .authed(self)
                 .await
                 .map_err(|_| "Cannot load PowerUps")?
                 .error_for_status()
@@ -1083,7 +1096,7 @@ pub fn variant(source: &str, avatar: Option<u32>) -> String {
     format!("{base}{suffix}")
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod payload_tests {
