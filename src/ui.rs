@@ -3,6 +3,8 @@ mod manage;
 mod people;
 mod plans;
 pub mod tab;
+#[cfg(windows)]
+mod trim_track;
 use crate::app::desktop::{Command as Cmd, Panel};
 pub use body::{urls, web_url};
 use tab::button;
@@ -221,7 +223,7 @@ impl App {
                 .width(w)
                 .height(w * 0.48125)
                 .into(),
-            Media::Video { .. } | Media::Clip(_) => space().into(),
+            Media::Video { .. } | Media::Clip(..) | Media::File { .. } => space().into(),
         }
     }
     fn scale(&self, id: Id) -> f32 {
@@ -277,7 +279,7 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 
 impl App {
     fn chat_row(&self, i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
-        let latest = c.last_visible();
+        let latest = c.inbox_preview();
         let preview = latest
             .map(|m| {
                 let prefix = if m.mine {
@@ -298,7 +300,7 @@ impl App {
                     &format!(
                         "{}{}",
                         prefix,
-                        if body.is_empty() { "Photo" } else { &body }
+                        if body.is_empty() { m.brief() } else { body }
                     ),
                     26,
                 )
@@ -985,8 +987,12 @@ impl App {
                     .height(26),
             );
         }
+        rows = rows.push(list);
+        if let Some(pending) = &c.pending {
+            rows = rows.push(self.pending_row(id, i, pending, p));
+        }
         let mut history = scrollable(
-            container(rows.push(list))
+            container(rows)
                 .padding(iced::Padding::new(0.).left(22).right(19).top(18))
                 .width(Fill),
         )
@@ -1559,6 +1565,12 @@ impl App {
                 ),
                 true,
             ));
+        }
+        if let Some((owner, i)) = self.layers.editing
+            && owner == id
+        {
+            scene = scene.push(tab::layer(id, self.review_dialog(id, i, p), true));
+            return scene.into();
         }
         #[cfg(windows)]
         if let Some(v) = &self.layers.player

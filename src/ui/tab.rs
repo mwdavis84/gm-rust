@@ -82,7 +82,7 @@ impl<'a> From<KeyButton<'a>> for View<'a> {
     }
 }
 #[derive(Default)]
-struct Focus(bool);
+pub(super) struct Focus(bool);
 impl Focusable for Focus {
     fn is_focused(&self) -> bool {
         self.0

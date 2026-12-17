@@ -11,7 +11,10 @@ mod motion;
 mod notifications;
 #[cfg(windows)]
 mod player;
+mod prepare;
 mod regional;
+#[cfg(windows)]
+mod trim;
 mod ui;
 mod viewer;
 mod virtual_list;

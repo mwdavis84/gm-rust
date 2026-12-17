@@ -6,6 +6,7 @@ use crate::{
 use iced::widget::column;
 use iced::widget::responsive;
 pub(super) const GALLERY: &str = "M2 7v13q0 2 2 2h14M6 3h16v15H6ZM6 14l5-5 4 4 2-2 5 5M17 7h.01";
+const DOCUMENT: &str = "M6 2h8l5 5v15H5V2h1M14 2v6h5M9 12h6M9 16h5";
 const PLAY: &str = "M7 4v16l13-8Z";
 const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";
@@ -37,6 +38,7 @@ impl App {
         let mut items = column![].spacing(2);
         if self.active.caps.images {
             items = items.push(option(PHOTO, "Photos and videos", Msg::Browse(i)));
+            items = items.push(option(DOCUMENT, "File", Msg::Documents(i)));
             #[cfg(windows)]
             {
                 items = items.push(option(
@@ -138,16 +140,6 @@ impl App {
                 .align_y(Center),
             );
         }
-        if let Some(n) = c.sending_images() {
-            above = above.push(
-                text(format!(
-                    "Sending {n} attachment{}",
-                    if n == 1 { "" } else { "s" }
-                ))
-                .size(13)
-                .color(p.muted),
-            );
-        }
         if c.loading_members && c.query.is_some() {
             above = above.push(text("Looking up members…").size(13).color(p.muted));
         }
@@ -175,17 +167,33 @@ impl App {
         }
         let mut tray = row![].spacing(8);
         for (j, m) in c.attachments.iter().enumerate() {
-            let card = clickable(
-                container(self.thumb(m, 64.))
-                    .center(66)
-                    .style(panel(p.base, 9.))
-                    .into(),
-                Msg::View(if matches!(m, Media::Clip(_)) {
-                    Action::Play(id, i, m.clone())
-                } else {
-                    Action::Show(id, m.clone())
-                }),
-            );
+            let card = if matches!(m, Media::Clip(..) | Media::Video { .. }) {
+                self.video_tile(id, i, m, p, 66., 66.)
+            } else {
+                clickable(
+                    container(self.thumb(m, 64.))
+                        .center(66)
+                        .style(panel(p.base, 9.))
+                        .into(),
+                    if matches!(m, Media::File { .. }) {
+                        Msg::SaveFile(i, m.clone())
+                    } else {
+                        Msg::View(Action::Show(id, m.clone()))
+                    },
+                )
+            };
+            let card: View<'static> = if let Media::File { name, .. } = m {
+                tooltip(
+                    card,
+                    container(text(name.clone()).size(13).color(p.ink))
+                        .padding(6)
+                        .style(panel(p.field, 6.)),
+                    tooltip::Position::Top,
+                )
+                .into()
+            } else {
+                card
+            };
             let remove = button(container(icon(CLOSE, Color::WHITE, 13., false)).center(21))
                 .style(flat(rgb(0x25292f), rgb(0xc44154), 13.))
                 .padding(0)
@@ -195,24 +203,33 @@ impl App {
                 container(remove).align_right(72)
             ]);
         }
+        if !c.reviews.is_empty() {
+            tray = tray.push(action(
+                "Review attachment",
+                Msg::Review(crate::app::uploads::Op::Open(i)),
+                p,
+            ));
+        }
         if c.preparing > 0 {
             tray = tray.push(text("Preparing…").size(13).color(p.muted));
         }
-        let tray: View<'static> = if c.attachments.is_empty() && c.preparing == 0 {
-            space().height(0).into()
-        } else {
-            scrollable(tray)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(5).scroller_width(4),
-                ))
-                .style(rail_style)
-                .width(Fill)
-                .height(80)
-                .into()
-        };
+        let tray: View<'static> =
+            if c.attachments.is_empty() && c.preparing == 0 && c.reviews.is_empty() {
+                space().height(0).into()
+            } else {
+                scrollable(tray)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(5).scroller_width(4),
+                    ))
+                    .style(rail_style)
+                    .width(Fill)
+                    .height(80)
+                    .into()
+            };
         let ready = !c.writing
             && !c.loading
             && c.preparing == 0
+            && c.reviews.is_empty()
             && (!c.draft.trim().is_empty() || !c.attachments.is_empty());
         let mut controls = row![
             container(tool(PLUS, "Add to message", Msg::Desk(Cmd::Add(id, i)), p))
@@ -258,7 +275,27 @@ impl App {
                 .width(w)
                 .height(w)
                 .into(),
-            Media::Clip(_) => container(icon(PLAY, Color::WHITE, 22., true))
+            Media::File { name, .. } => {
+                let p = Colors::new(self.dark);
+                container(
+                    column![
+                        icon(DOCUMENT, p.blue, 26., false),
+                        text(clip(name, 9))
+                            .size(11)
+                            .color(p.ink)
+                            .wrapping(text::Wrapping::None)
+                    ]
+                    .align_x(Center)
+                    .spacing(4),
+                )
+                .center(w)
+                .clip(true)
+                .into()
+            }
+            Media::Clip(_, Some((key, data))) => {
+                self.pool.view(key.clone(), Some(data.clone()), w, w, false)
+            }
+            Media::Clip(..) => container(icon(PLAY, Color::WHITE, 22., true))
                 .center(w)
                 .style(panel(rgb(0x272d39), 8.))
                 .into(),
@@ -275,11 +312,22 @@ impl App {
         }
         .map(|s| self.pool.view(s.clone(), None, w, h, false))
         .unwrap_or_else(|| space().width(w).height(h).into());
-        let play = container(icon(PLAY, Color::WHITE, 22., true))
-            .center(43)
-            .style(panel(Color::from_rgba(0., 0., 0., 0.72), 24.));
+        let poster = if let Media::Clip(_, Some((key, data))) = m {
+            self.pool.view(key.clone(), Some(data.clone()), w, h, false)
+        } else {
+            poster
+        };
+        let compact = w <= 72.;
+        let play = container(icon(
+            PLAY,
+            Color::WHITE,
+            if compact { 16. } else { 22. },
+            true,
+        ))
+        .center(if compact { 28. } else { 43. })
+        .style(panel(Color::from_rgba(0., 0., 0., 0.72), 24.));
         let tile = stack![
-            container(poster).style(panel(p.field, 9.)),
+            container(poster).style(panel(if compact { p.base } else { p.field }, 9.)),
             container(play)
                 .width(Fill)
                 .height(Fill)
@@ -296,7 +344,9 @@ impl App {
         e: &Entry,
         p: Colors,
     ) -> View<'static> {
-        if matches!(m, Media::Video { .. } | Media::Clip(_)) {
+        if let Media::File { name, size, .. } = m {
+            clickable(document(name, *size, p), Msg::SaveFile(i, m.clone()))
+        } else if matches!(m, Media::Video { .. } | Media::Clip(..)) {
             self.video_tile(id, i, m, p, 302., 170.)
         } else {
             clickable(
@@ -322,7 +372,7 @@ impl App {
                 let mut tiles = row![].spacing(6);
                 for item in g.items.iter().skip(j * cols).take(cols) {
                     let m = &item.image;
-                    let tile = if matches!(m, Media::Video { .. } | Media::Clip(_)) {
+                    let tile = if matches!(m, Media::Video { .. } | Media::Clip(..)) {
                         self.video_tile(id, i, m, p, d, d)
                     } else {
                         clickable(
@@ -439,7 +489,7 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .into(),
-            Media::Video { .. } | Media::Clip(_) => unreachable!(),
+            Media::Video { .. } | Media::Clip(..) | Media::File { .. } => unreachable!(),
         };
         let canvas: View<'static> = Element::new(Canvas {
             id,
@@ -542,11 +592,37 @@ impl App {
         use crate::player::Control;
         let p = Colors::new(true);
         let state = v.state.lock().unwrap().clone();
-        let title = row![
-            space().width(Fill),
-            tool(CLOSE, "Close · Esc", Msg::View(Action::Close(id)), p)
-        ]
-        .align_y(Center);
+        let cut = self
+            .layers
+            .editing
+            .filter(|(w, _)| *w == id)
+            .and_then(|(_, i)| match self.chats[i].reviews.front() {
+                Some(crate::prepare::Review::Movie(cut)) => Some(cut),
+                _ => None,
+            });
+        let stamp = |ms: u64| format!("{}:{:02}.{}", ms / 60000, ms / 1000 % 60, ms % 1000 / 100);
+        let mut title = row![].align_y(Center);
+        if let Some(cut) = cut {
+            title = title
+                .push(
+                    text(format!(
+                        "{}  /  {}",
+                        stamp(state.elapsed),
+                        stamp(cut.duration)
+                    ))
+                    .size(13)
+                    .color(p.ink),
+                )
+                .push(space().width(Fill))
+                .push(
+                    text(format!("{} selected", stamp(cut.end - cut.start)))
+                        .size(13)
+                        .color(p.muted),
+                );
+        } else {
+            title = title.push(space().width(Fill));
+        }
+        let title = title.push(tool(CLOSE, "Close · Esc", Msg::View(Action::Close(id)), p));
         let mut middle = column![].align_x(Center).spacing(18);
         if let Some(e) = state.error {
             middle = middle.push(text(e).size(15).color(p.muted));
@@ -576,38 +652,63 @@ impl App {
         } else {
             middle = middle.push(text("Opening video…").size(16).color(p.muted));
         }
-        let ms = v.dragging.unwrap_or(state.elapsed);
-        let time = |n: u64| format!("{}:{:02}", n / 60000, n / 1000 % 60);
-        let controls = row![
-            tool(
-                if state.playing {
-                    "M8 5v14m8-14v14"
-                } else {
-                    PLAY
-                },
-                if state.playing { "Pause" } else { "Play" },
-                Msg::View(Action::Control(Control::Toggle)),
-                p
-            ),
-            text(time(ms)).size(13).color(p.ink),
-            iced::widget::slider(0.0..=state.length.max(1) as f64, ms as f64, |x| Msg::View(
-                Action::Drag(x as u64)
-            ))
-            .on_release(Msg::View(Action::Release)),
-            text(time(state.length)).size(13).color(p.ink),
-            tool(
-                if state.muted {
-                    "M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6l-6 6"
-                } else {
-                    "M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q6 7 0 14"
-                },
-                if state.muted { "Unmute" } else { "Mute" },
-                Msg::View(Action::Control(Control::Mute)),
-                p
-            )
-        ]
-        .spacing(10)
-        .align_y(Center);
+        let play = tool(
+            if state.playing {
+                "M8 5v14m8-14v14"
+            } else {
+                PLAY
+            },
+            if state.playing { "Pause" } else { "Play" },
+            Msg::View(Action::Control(Control::Toggle)),
+            p,
+        );
+        let mute = tool(
+            if state.muted {
+                "M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6l-6 6"
+            } else {
+                "M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q6 7 0 14"
+            },
+            if state.muted { "Unmute" } else { "Mute" },
+            Msg::View(Action::Control(Control::Mute)),
+            p,
+        );
+        let controls = if let Some(cut) = cut {
+            let label = |ms| {
+                text(stamp(ms))
+                    .size(12)
+                    .color(p.ink)
+                    .width(48)
+                    .align_x(Center)
+                    .wrapping(text::Wrapping::None)
+            };
+            let track = super::trim_track::view(cut, state.elapsed, p.blue);
+            if self.desktop.narrow || id != self.main {
+                row![
+                    column![play, label(cut.start)].align_x(Center),
+                    track,
+                    column![mute, label(cut.end)].align_x(Center)
+                ]
+            } else {
+                row![play, label(cut.start), track, label(cut.end), mute]
+            }
+            .spacing(4)
+        } else {
+            let time = |n: u64| format!("{}:{:02}", n / 60000, n / 1000 % 60);
+            let ms = v.dragging.unwrap_or(state.elapsed);
+            row![
+                play,
+                text(time(ms)).size(13).color(p.ink),
+                iced::widget::slider(0.0..=state.length.max(1) as f64, ms as f64, |x| Msg::View(
+                    Action::Drag(x as u64)
+                ))
+                .on_release(Msg::View(Action::Release)),
+                text(time(state.length)).size(13).color(p.ink),
+                mute
+            ]
+            .spacing(10)
+        }
+        .align_y(Center)
+        .width(Fill);
         opaque(
             container(column![
                 container(title).padding([0, 12]).height(48).align_y(Center),
@@ -620,6 +721,234 @@ impl App {
             .style(panel(Color::BLACK, 0.))
             .width(Fill)
             .height(Fill),
+        )
+    }
+}
+fn document(name: &str, size: u64, p: Colors) -> View<'static> {
+    let info = if size > 0 {
+        format!("{:.1} KiB · Save file", size as f64 / 1024.)
+    } else {
+        "Save file".into()
+    };
+    container(
+        row![
+            icon(DOCUMENT, p.blue, 28., false),
+            column![
+                text(clip(name, 32)).size(14).font(font(true)).color(p.ink),
+                text(info).size(12).color(p.muted)
+            ]
+            .spacing(3)
+            .width(Fill),
+            icon(DOWNLOAD, p.blue, 19., false)
+        ]
+        .align_y(Center)
+        .spacing(10),
+    )
+    .padding(12)
+    .width(302)
+    .style(panel(p.field, 9.))
+    .into()
+}
+
+fn ring(value: Option<u8>, angle: f32, size: f32, color: Color) -> View<'static> {
+    let turn = value.map_or(0.28, |v| (v as f32 / 100.).clamp(0.008, 0.999));
+    let offset = if value.is_some() {
+        -std::f32::consts::FRAC_PI_2
+    } else {
+        angle
+    };
+    let end = offset + turn * std::f32::consts::TAU;
+    let path = format!(
+        "M{} {} A9 9 0 {} 1 {} {}",
+        12. + offset.cos() * 9.,
+        12. + offset.sin() * 9.,
+        u8::from(turn > 0.5),
+        12. + end.cos() * 9.,
+        12. + end.sin() * 9.
+    );
+    icon(&path, color, size, false)
+}
+impl App {
+    pub(super) fn pending_row(&self, id: Id, i: usize, send: &Pending, p: Colors) -> View<'static> {
+        let e = &send.entry;
+        let angle =
+            ((send.started.elapsed().as_millis() / 40) % 24) as f32 * std::f32::consts::TAU / 24.;
+        let mut body = column![
+            row![
+                text("You").size(14).font(font(true)).color(p.blue),
+                text(e.time.clone()).size(12).color(p.muted),
+                ring(None, angle, 17., p.blue)
+            ]
+            .spacing(9)
+            .align_y(Center)
+        ]
+        .spacing(3)
+        .width(Fill);
+        if let Some(reply) = &e.reply {
+            body = body.push(self.quote_preview(i, id, reply, p));
+        }
+        if !e.body.is_empty() {
+            body = body.push(self.rich_body(e, p));
+        }
+        for (index, item) in e.media.iter().chain(&e.extra_images).enumerate() {
+            let pct = send.progress.percent(index);
+            let preview = match item {
+                Media::File { name, .. } => container(
+                    row![
+                        icon(DOCUMENT, p.blue, 28., false),
+                        text(clip(name, 23)).color(p.ink).size(14)
+                    ]
+                    .align_y(Center)
+                    .spacing(9),
+                )
+                .padding(12)
+                .width(302)
+                .height(64)
+                .style(panel(p.field, 9.))
+                .into(),
+                Media::Clip(_, Some((key, data))) => {
+                    self.pool
+                        .view(key.clone(), Some(data.clone()), 302., 170., false)
+                }
+                Media::Clip(..) => container(icon(PLAY, p.muted, 22., true))
+                    .center_x(302)
+                    .center_y(170)
+                    .style(panel(p.field, 8.))
+                    .into(),
+                _ => self.picture(item, 302.),
+            };
+            let label = if pct == 100 {
+                icon("M5 12l5 5L20 7", Color::WHITE, 20., false)
+            } else {
+                text(format!("{pct}%")).size(11).color(Color::WHITE).into()
+            };
+            let badge = container(stack![
+                ring(Some(pct), angle, 48., Color::WHITE),
+                container(label).center(48)
+            ])
+            .center(50)
+            .style(panel(Color::BLACK.scale_alpha(0.72), 26.));
+            let mut layer = container(badge).align_y(Center).width(Fill).height(Fill);
+            if matches!(item, Media::File { .. }) {
+                layer = layer.align_x(iced::alignment::Horizontal::Right).padding(6);
+            } else {
+                layer = layer.align_x(Center);
+            }
+            body = body.push(stack![preview, layer]);
+        }
+        let rise = 16.
+            * (1. - send.started.elapsed().as_secs_f32() / 0.2)
+                .max(0.)
+                .powi(2);
+        container(
+            row![
+                self.portrait(id, &self.active.me.name, 36., None, e.photo.as_deref()),
+                body
+            ]
+            .spacing(12),
+        )
+        .padding(iced::Padding::default().top(rise).bottom(19. - rise))
+        .into()
+    }
+}
+impl App {
+    pub(super) fn review_dialog(&self, id: Id, i: usize, p: Colors) -> View<'static> {
+        use crate::{app::uploads::Op, prepare::Review};
+        let c = &self.chats[i];
+        let mut card = column![].spacing(12);
+        let width;
+        let mut commands = row![].spacing(6).align_y(Center);
+        if !c.rendering {
+            commands = commands
+                .push(action("Cancel", Msg::Review(Op::Cancel), p))
+                .push(space().width(Fill));
+        }
+        match c.reviews.front() {
+            Some(Review::Image {
+                bytes,
+                width: w,
+                height: h,
+            }) => {
+                width = 410.;
+                card=card.push(text("Compress photo?").size(20).color(p.ink).font(font(true)))
+                    .push(text(format!("{} × {}  ·  {:.1} MiB",w,h,bytes.len() as f64/1048576.)).size(14).color(p.muted))
+                    .push(text("This image exceeds the size or resolution limit. Attach a smaller copy that fits within 25 MiB? Your original stays unchanged.").size(15).color(p.ink));
+                if !c.rendering {
+                    commands = commands.push(action(
+                        "Compress and attach",
+                        Msg::Review(Op::Apply(true)),
+                        p,
+                    ));
+                }
+            }
+            #[cfg(windows)]
+            Some(Review::Movie(cut)) => {
+                width = 820.;
+                card = card.push(
+                    row![
+                        text("Trim video").font(font(true)).size(19).color(p.ink),
+                        space().width(Fill),
+                        text(format!(
+                            "{} × {}  ·  {:.1} MiB",
+                            cut.width,
+                            cut.height,
+                            cut.size as f64 / 1048576.
+                        ))
+                        .size(13)
+                        .color(p.muted)
+                    ]
+                    .align_y(Center),
+                );
+                if let Some(v) = &self.layers.player {
+                    card = card.push(container(self.player_view(id, v)).height(Fill).width(Fill));
+                }
+                if !c.rendering {
+                    let big = cut.oversized() || c.edit_error.contains("350 MiB");
+                    if big {
+                        card = card.push(
+                            text("Over 350 MiB. Compress a smaller copy or shorten the selection.")
+                                .size(14)
+                                .color(p.muted),
+                        );
+                        commands =
+                            commands.push(action("Compress", Msg::Review(Op::Apply(true)), p));
+                    }
+                    if !big || cut.changed() {
+                        commands = commands.push(action(
+                            if cut.changed() {
+                                "Trim video"
+                            } else {
+                                "Attach video"
+                            },
+                            Msg::Review(Op::Apply(false)),
+                            p,
+                        ));
+                    }
+                }
+            }
+            None => return space().into(),
+        }
+        #[cfg(not(windows))]
+        let _ = id;
+        if !c.edit_error.is_empty() {
+            card = card.push(text(c.edit_error.clone()).color(p.ink).size(14));
+        }
+        if c.rendering {
+            card = card.push(text("Preparing attachment…").size(14).color(p.blue));
+        } else {
+            card = card.push(commands);
+        }
+        let sheet = container(card)
+            .padding(18)
+            .width(Fill)
+            .max_width(width)
+            .max_height(720)
+            .style(panel(p.side, 14.));
+        opaque(
+            container(sheet)
+                .center(Fill)
+                .padding(12)
+                .style(panel(Color::BLACK.scale_alpha(0.6), 0.)),
         )
     }
 }

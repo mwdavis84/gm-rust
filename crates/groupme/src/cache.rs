@@ -114,7 +114,7 @@ impl Cache {
         });
         tokio::task::spawn_blocking(move || {
             let meta = path.metadata().ok()?;
-            if meta.len() > 20 * 1024 * 1024
+            if meta.len() > chat_service::MAX_IMAGE_BYTES as u64
                 || meta.modified().ok()?.elapsed().ok()?.as_secs() >= age
             {
                 return None;

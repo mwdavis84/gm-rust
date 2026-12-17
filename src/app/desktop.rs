@@ -76,7 +76,9 @@ pub enum Command {
 impl Entry {
     pub fn brief(&self) -> String {
         if self.body.trim().is_empty() {
-            if matches!(self.media, Some(Media::Video { .. } | Media::Clip(_))) {
+            if let Some(Media::File { name, .. }) = &self.media {
+                name.clone()
+            } else if matches!(self.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()
             } else {
                 "Photo".into()
@@ -151,7 +153,9 @@ impl App {
         let c = &self.chats[i];
         let title = snippet(&c.name);
         let content = if m.body.trim().is_empty() {
-            if matches!(m.media, Some(Media::Video { .. } | Media::Clip(_))) {
+            if let Some(Media::File { name, .. }) = &m.media {
+                name.clone()
+            } else if matches!(m.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()
             } else {
                 "Photo".into()
@@ -287,9 +291,9 @@ impl App {
                 let mut markers = Vec::new();
                 for c in &mut self.chats {
                     c.unread = 0;
-                    if let Some(m) = c.entries.back() {
-                        c.last_read = Some(m.id.clone());
-                        markers.push((c.id.clone(), m.id.clone()))
+                    if let Some(mid) = c.latest().map(|m| m.id.clone()) {
+                        c.last_read = Some(mid.clone());
+                        markers.push((c.id.clone(), mid))
                     }
                 }
                 return Task::future(async move {

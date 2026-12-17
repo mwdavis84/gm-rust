@@ -61,6 +61,9 @@ impl Frame {
 #[derive(Clone, Default)]
 pub struct Status {
     pub frame: Option<Frame>,
+    // The UI overwrites this single slot instead of queueing every drag event.
+    preview: Option<Preview>,
+    pub seeking: bool,
     pub playing: bool,
     pub muted: bool,
     pub elapsed: u64,
@@ -68,10 +71,18 @@ pub struct Status {
     pub error: Option<String>,
 }
 #[derive(Clone, Copy)]
+struct Preview {
+    start: u64,
+    end: u64,
+    position: u64,
+}
+#[derive(Clone, Copy)]
 pub enum Control {
     Toggle,
+    Wake,
     Mute,
     Seek(u64),
+    Range(u64, u64),
 }
 pub struct Player {
     pub window: iced::window::Id,
@@ -95,6 +106,24 @@ impl Player {
     pub fn send(&self, control: Control) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(control);
+        }
+    }
+    pub fn scrub(&self, start: u64, end: u64, position: u64) {
+        let mut state = self.state.lock().unwrap();
+        let position = position.clamp(start, end);
+        state.elapsed = position;
+        state.playing = false;
+        state.seeking = true;
+        if state
+            .preview
+            .replace(Preview {
+                start,
+                end,
+                position,
+            })
+            .is_none()
+        {
+            self.send(Control::Wake);
         }
     }
     pub fn start(&mut self, file: Arc<tempfile::TempPath>) {
@@ -245,6 +274,18 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
     player.SetIsVideoFrameServerEnabled(true)?;
     player.SetSource(&source)?;
     player.Play()?;
+    let mut range: Option<(u64, u64)> = None;
+    let seek_done = Arc::new(AtomicBool::new(false));
+    let completed = seek_done.clone();
+    session.SeekCompleted(
+        &TypedEventHandler::<MediaPlaybackSession, IInspectable>::new(move |_, _| {
+            completed.store(true, Ordering::Release);
+            Ok(())
+        }),
+    )?;
+    let mut seeking: Option<Instant> = None;
+    let mut still = None;
+    let mut resume = false;
     let mut surface = None;
     let start = Instant::now();
     loop {
@@ -271,19 +312,87 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
         let muted = player.IsMuted()?;
         let elapsed = session.Position()?.Duration.max(0) as u64 / 10000;
         let length = session.NaturalDuration()?.Duration.max(0) as u64 / 10000;
-        {
+        // Keep at most one native seek in flight. Some codecs omit the event
+        // on a no-op seek, so allow the next target through after a timeout.
+        if seeking.is_some_and(|t| {
+            seek_done.swap(false, Ordering::AcqRel) || t.elapsed() >= Duration::from_millis(180)
+        }) {
+            seeking = None;
+        }
+        let next = {
             let mut status = state.lock().unwrap();
             if image.is_some() {
                 status.frame = image;
             }
-            status.playing = playing;
             status.muted = muted;
             status.length = length;
-            status.elapsed = elapsed;
+            status.seeking = seeking.is_some() || status.preview.is_some();
+            if status.preview.is_none() {
+                status.playing = playing && still.is_none();
+                status.elapsed = still.unwrap_or(elapsed);
+            }
+            // Duration can arrive while Windows is still opening the source.
+            // Wait for its first frame so autoplay cannot override a scrub.
+            if seeking.is_none() && length > 0 && status.frame.is_some() {
+                status.preview.take()
+            } else {
+                None
+            }
+        };
+        if let Some(Preview {
+            start,
+            end,
+            position,
+        }) = next
+        {
+            range = Some((start, end));
+            player.Pause()?;
+            // The end point is exclusive. Preview the last included frame.
+            let target = if position == end {
+                end.saturating_sub(33).max(start)
+            } else {
+                position
+            };
+            still = Some(position);
+            if elapsed.abs_diff(target) > 1 {
+                seek_done.store(false, Ordering::Release);
+                seeking = Some(Instant::now());
+                session.SetPosition(TimeSpan {
+                    Duration: target.min(length) as i64 * 10000,
+                })?;
+            }
+        } else if resume && seeking.is_none() && length > 0 {
+            if let Some((start, end)) = range
+                && !(start..end).contains(&still.unwrap_or(elapsed))
+            {
+                session.SetPosition(TimeSpan {
+                    Duration: start as i64 * 10000,
+                })?;
+            }
+            player.Play()?;
+            still = None;
+            resume = false;
+        } else if still.is_some() && playing {
+            player.Pause()?;
+        } else if let Some((_, end)) = range
+            && playing
+            && elapsed >= end
+        {
+            player.Pause()?;
+            still = Some(end);
         }
-        match rx.recv_timeout(Duration::from_millis(if playing { 15 } else { 50 })) {
-            Ok(Control::Toggle) if playing => player.Pause()?,
-            Ok(Control::Toggle) => player.Play()?,
+        let delay = if seeking.is_some() || resume {
+            8
+        } else if playing {
+            15
+        } else {
+            50
+        };
+        match rx.recv_timeout(Duration::from_millis(delay)) {
+            Ok(Control::Wake) => {}
+            Ok(Control::Range(start, end)) => range = Some((start, end)),
+            Ok(Control::Toggle) if playing && still.is_none() => player.Pause()?,
+            Ok(Control::Toggle) => resume = true,
             Ok(Control::Mute) => player.SetIsMuted(!muted)?,
             Ok(Control::Seek(ms)) => session.SetPosition(TimeSpan {
                 Duration: ms.min(length) as i64 * 10000,
@@ -347,6 +456,14 @@ fn plays_pauses_and_seeks() {
                 && pixels[mid + (channel + 2) % 3] < 40
         })
     }
+    // Scrubbing before the source opens must also cancel startup playback.
+    player.scrub(0, 3500, 3500);
+    wait(&|s| !s.seeking && !s.playing && s.elapsed == 3500 && color(s, 1));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(color(&state.lock().unwrap(), 1));
+    player.scrub(0, 6000, 0);
+    wait(&|s| !s.seeking && color(s, 2));
+    player.send(Control::Toggle);
     wait(&|s| s.playing && s.length > 4000 && s.elapsed > 100 && color(s, 2));
     player.send(Control::Mute);
     player.send(Control::Toggle);
@@ -355,6 +472,15 @@ fn plays_pauses_and_seeks() {
     wait(&|s| (2200..2800).contains(&s.elapsed) && color(s, 1));
     player.send(Control::Toggle);
     wait(&|s| s.playing && s.elapsed > 4100 && color(s, 0));
+    // Rapidly drag both trim boundaries while playing. Only the last target
+    // should survive, and a paused preview must not drift back to the start.
+    for n in 1..=200 {
+        player.scrub(n, 5800, n);
+    }
+    player.scrub(200, 3200, 3200);
+    wait(&|s| !s.seeking && !s.playing && s.elapsed == 3200 && color(s, 1));
+    player.send(Control::Toggle);
+    wait(&|s| s.playing && s.elapsed < 1900 && color(s, 2));
     drop(player);
     wait(&|_| released.upgrade().is_none());
 }

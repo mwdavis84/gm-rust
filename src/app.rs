@@ -2,6 +2,7 @@ pub mod desktop;
 mod events;
 pub mod manage;
 pub mod planning;
+pub mod uploads;
 use desktop::{Command, Desktop, Inbox};
 pub mod activity;
 #[cfg(test)]
@@ -105,8 +106,27 @@ impl Entry {
     }
 }
 
+pub struct Pending {
+    pub entry: Entry,
+    pub progress: chat_service::Progress,
+    pub started: std::time::Instant,
+}
+// A disk page can be older than the inbox, or belong to a now-empty chat.
+// Keep the inbox head until history or a live message supplies current data.
+#[derive(Default)]
+enum InboxHead {
+    #[default]
+    Timeline,
+    Summary(Option<Box<Entry>>),
+}
+
 #[derive(Default)]
 pub struct Chat {
+    inbox_head: InboxHead,
+    pub pending: Option<Pending>,
+    pub reviews: std::collections::VecDeque<crate::prepare::Review>,
+    pub rendering: bool,
+    pub edit_error: String,
     pub board: planning::Board,
     pub admin_busy: bool,
     pub details: Option<chat_service::GroupInfo>,
@@ -154,6 +174,23 @@ pub struct Chat {
     updated: Option<std::time::Instant>,
 }
 impl Chat {
+    fn latest(&self) -> Option<&Entry> {
+        match &self.inbox_head {
+            InboxHead::Timeline => self.entries.back(),
+            InboxHead::Summary(entry) => entry.as_deref(),
+        }
+    }
+
+    pub fn inbox_preview(&self) -> Option<&Entry> {
+        self.pending
+            .as_ref()
+            .map(|p| &p.entry)
+            .or_else(|| match &self.inbox_head {
+                InboxHead::Timeline => self.last_visible(),
+                InboxHead::Summary(entry) => entry.as_deref(),
+            })
+    }
+
     fn from_info(c: Conversation, me: &str) -> Self {
         let subtitle = match c.kind {
             Kind::Direct => "Direct message".into(),
@@ -237,12 +274,18 @@ pub enum Msg {
     Page(u64, usize, String, Result<Vec<Message>, String>),
     Cached(u64, usize, Vec<Message>),
     Browse(usize),
+    Documents(usize),
+    SaveFile(usize, Media),
+    FileSaved(u64, usize, Result<(), String>),
     #[cfg(windows)]
     Camera(Id, usize),
     Drop(Id, PathBuf),
     Files(u64, usize, Vec<PathBuf>),
     Paste(usize),
     Pasted(u64, usize, Result<compose::Paste, String>),
+    Review(uploads::Op),
+    Prepared(u64, usize, Vec<Result<crate::prepare::Prepared, String>>),
+    #[cfg(test)]
     Attach(u64, usize, Vec<Result<Media, String>>),
     Remove(usize, usize),
     Mention(Id, usize, User),
@@ -397,8 +440,9 @@ impl Chat {
     }
     fn slots(&self) -> usize {
         // Reserve space to restore the previous draft if an upload fails.
-        MAX_IMAGES
-            .saturating_sub(self.attachments.len() + self.sending_images().unwrap_or_default())
+        MAX_IMAGES.saturating_sub(
+            self.attachments.len() + self.reviews.len() + self.sending_images().unwrap_or_default(),
+        )
     }
     fn add_images(&mut self, images: Vec<Result<Media, String>>) {
         for image in images {
@@ -428,13 +472,13 @@ fn prepare_files(epoch: u64, i: usize, paths: Vec<PathBuf>) -> Task<Msg> {
                 paths
                     .into_iter()
                     .take(MAX_IMAGES)
-                    .map(compose::attachment)
+                    .map(crate::prepare::prepare)
                     .collect()
             })
             .await
             .unwrap_or_else(|_| vec![Err("Image processing failed.".into())])
         },
-        move |v| Msg::Attach(epoch, i, v),
+        move |v| Msg::Prepared(epoch, i, v),
     )
 }
 
@@ -507,7 +551,9 @@ impl App {
             if capture {
                 Task::perform(
                     tokio::time::sleep(std::time::Duration::from_millis(
-                        if std::env::args().any(|s| s == "--video-test") {
+                        if std::env::args()
+                            .any(|s| matches!(s.as_str(), "--video-test" | "--trim-test"))
+                        {
                             3100
                         } else {
                             600
@@ -587,7 +633,14 @@ impl App {
             .collect();
         list.sort_by_key(|i| {
             let c = &self.chats[*i];
-            std::cmp::Reverse((c.entries.back().map(|m| m.timestamp), c.bump))
+            std::cmp::Reverse((
+                c.pending
+                    .as_ref()
+                    .map(|v| &v.entry)
+                    .or_else(|| c.latest())
+                    .map(|m| m.timestamp),
+                c.bump,
+            ))
         });
         list
     }
@@ -602,9 +655,20 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             self.feed(),
+            if std::iter::once(self.current)
+                .chain(self.windows.values().copied())
+                .any(|i| self.chats.get(i).is_some_and(|c| c.pending.is_some()))
+            {
+                iced::time::every(std::time::Duration::from_millis(40)).map(|_| Msg::Done)
+            } else {
+                Subscription::none()
+            },
             #[cfg(windows)]
             if let Some(player) = &self.layers.player {
-                let ms = if player.state.lock().unwrap().playing {
+                let status = player.state.lock().unwrap();
+                let ms = if status.seeking {
+                    16
+                } else if status.playing {
                     30
                 } else {
                     120
@@ -713,6 +777,33 @@ impl App {
             return Task::none();
         }
         c.writing = true;
+        let progress = chat_service::Progress::new(draft.images.len());
+        let me = &self.active.me;
+        let entry = Entry::from_message(
+            Message {
+                source_guid: None,
+                id: String::new(),
+                body: draft.body.clone(),
+                timestamp: chrono::Utc::now().timestamp(),
+                author: me.clone(),
+                kind: chat_service::MessageKind::Normal,
+                mentions: draft.mentions.clone(),
+                reply: draft.reply.clone(),
+                media: draft.images.first().cloned(),
+                extra_images: draft.images.iter().skip(1).cloned().collect(),
+                links: vec![],
+                reactions: vec![],
+                other_attachment: false,
+            },
+            &me.id,
+        );
+        c.pending = Some(Pending {
+            entry,
+            progress: progress.clone(),
+            started: std::time::Instant::now(),
+        });
+        c.tail += 1;
+        c.revision += 1;
         c.sending = Some(draft.clone());
         c.reply = None;
         c.draft.clear();
@@ -720,13 +811,24 @@ impl App {
         c.mentions.clear();
         c.query = None;
         c.caret.set(None);
-        Task::perform(async move { service.send(&id, draft).await }, move |r| {
-            Msg::Written(epoch, i, r.map(Box::new))
-        })
+        for window in std::iter::once(self.main).chain(self.windows.keys().copied()) {
+            if self.showing(window, i) {
+                self.desktop.seeking.remove(&window);
+                self.fx.jump(window, None);
+            }
+        }
+        Task::perform(
+            async move { service.send_with_progress(&id, draft, progress).await },
+            move |r| Msg::Written(epoch, i, r.map(Box::new)),
+        )
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
+            Msg::Review(op) => return self.review_action(op),
+            Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
+                return self.review_action(uploads::Op::Cancel);
+            }
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
             Msg::Escape(id)
                 if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if id==w)
@@ -1093,6 +1195,7 @@ impl App {
                 self.picker = None;
                 self.fx.clear(self.main);
                 self.current = i;
+                self.show_review(i);
                 self.chats[i].unread = 0;
                 let load = if !self.chats[i].loaded
                     || self.chats[i]
@@ -1245,7 +1348,8 @@ impl App {
                 if self.active.caps.send
                     && self.picker.is_none()
                     && self.chats[i].can_post(&self.active.me.id)
-                    && self.chats[i].preparing == 0 =>
+                    && self.chats[i].preparing == 0
+                    && self.chats[i].reviews.is_empty() =>
             {
                 return self.write(i, None);
             }
@@ -1298,6 +1402,11 @@ impl App {
                 let c = &mut self.chats[i];
                 c.writing = false;
                 let sent = c.sending.take();
+                let confirmed = c.pending.take().is_none();
+                c.revision += 1;
+                if confirmed {
+                    return Task::none();
+                }
                 match result {
                     Ok(m) => {
                         for id in std::iter::once(self.main).chain(self.windows.keys().copied()) {
@@ -1358,9 +1467,59 @@ impl App {
                                 .await
                                 .unwrap_or_else(|_| Err("Camera unavailable".into()))
                         },
-                        move |r| Msg::Attach(epoch, i, r.transpose().into_iter().collect()),
+                        move |r| Msg::Prepared(epoch, i, r.transpose().into_iter().collect()),
                     )
                 });
+            }
+            Msg::SaveFile(i, Media::File { name, source, .. }) => {
+                let service = self.active.service.clone();
+                let chat = self.chats[i].id.clone();
+                let epoch = self.epoch;
+                return Task::perform(
+                    async move {
+                        let suggested = if chat_service::valid_document(&name) {
+                            name
+                        } else {
+                            "attachment.download".into()
+                        };
+                        let Some(dest) = rfd::AsyncFileDialog::new()
+                            .set_file_name(suggested)
+                            .save_file()
+                            .await
+                        else {
+                            return Ok(());
+                        };
+                        let bytes = match source {
+                            chat_service::FileSource::Remote(id) => {
+                                service.download_file(&chat, &id).await?
+                            }
+                            chat_service::FileSource::Local(data) => data,
+                        };
+                        dest.write(&bytes)
+                            .await
+                            .map_err(|_| String::from("Couldn’t save the file."))
+                    },
+                    move |r| Msg::FileSaved(epoch, i, r),
+                );
+            }
+            Msg::FileSaved(epoch, i, Err(error)) if epoch == self.epoch => {
+                self.chats[i].notice = error
+            }
+            Msg::Documents(i) if self.active.caps.images => {
+                self.desktop.panel = None;
+                let epoch = self.epoch;
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .pick_files()
+                            .await
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|f| f.path().to_owned())
+                            .collect()
+                    },
+                    move |paths| Msg::Files(epoch, i, paths),
+                );
             }
             Msg::Browse(i) if self.active.caps.images => {
                 self.desktop.panel = None;
@@ -1414,7 +1573,7 @@ impl App {
                 match result {
                     Ok(compose::Paste::Image(img)) => {
                         c.notice.clear();
-                        c.add_images(vec![Ok(img)])
+                        return self.queue_reviews(i, vec![Ok(img)]);
                     }
                     Ok(compose::Paste::Text(s)) if !s.is_empty() => {
                         let pos = c.insert(&s.replace("\r\n", "\n").replace('\r', "\n"));
@@ -1424,6 +1583,12 @@ impl App {
                     Err(e) => c.notice = e,
                 }
             }
+            Msg::Prepared(epoch, i, items) if epoch == self.epoch && self.active.caps.images => {
+                let c = &mut self.chats[i];
+                c.preparing = c.preparing.saturating_sub(1);
+                return self.queue_reviews(i, items);
+            }
+            #[cfg(test)]
             Msg::Attach(epoch, i, images) if epoch == self.epoch && self.active.caps.images => {
                 let c = &mut self.chats[i];
                 c.preparing = c.preparing.saturating_sub(1);
@@ -1505,6 +1670,7 @@ impl App {
                     c.revision += 1;
                     c.loaded = true;
                     c.snapshot += 1;
+                    c.inbox_head = InboxHead::Summary(c.entries.pop_back().map(Box::new));
                     c.entries = rows
                         .into_iter()
                         .map(|m| Entry::from_message(m, &self.active.me.id))
@@ -1517,6 +1683,7 @@ impl App {
                 c.loading = false;
                 match result {
                     Ok(mut rows) => {
+                        c.inbox_head = InboxHead::Timeline;
                         let tombstones = c
                             .entries
                             .iter()
@@ -1574,6 +1741,27 @@ impl App {
                             c.tail += 1;
                         }
                         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                            if std::env::args().any(|s| s == "--trim-test") {
+                                return self.update(Msg::Files(
+                                    epoch,
+                                    i,
+                                    vec!["target/color-sample.mp4".into()],
+                                ));
+                            }
+                            if std::env::args().any(|s| s == "--pending-test") {
+                                c.draft = "Map and notes for tomorrow".into();
+                                if let Some(art) = c.entries.iter().find_map(|e| e.media.clone()) {
+                                    c.attachments.push(art);
+                                }
+                                c.attachments.push(Media::File {
+                                    name: "Trail notes.txt".into(),
+                                    size: 5,
+                                    source: chat_service::FileSource::Local(Bytes::from_static(
+                                        b"notes",
+                                    )),
+                                });
+                                return self.update(Msg::Send(i));
+                            }
                             if std::env::args().any(|s| s == "--video-test")
                                 && let Ok(clip) =
                                     compose::attachment("target/color-sample.mp4".into())
@@ -1645,7 +1833,12 @@ impl App {
                             );
                             return self.media_action(action);
                         }
-                        return Task::batch([self.read(i), self.seek(i)]);
+                        let n = c.entries.len();
+                        return Task::batch([
+                            self.read(i),
+                            self.seek(i),
+                            self.request_details(i, n.saturating_sub(count)..n),
+                        ]);
                     }
                     Err(e) => {
                         c.arrivals.clear();
@@ -1688,7 +1881,7 @@ impl App {
                         c.more = count >= PAGE && c.entries.len() > previous;
                         c.revision += 1;
                         c.snapshot += 1;
-                        return self.seek(i);
+                        return Task::batch([self.seek(i), self.request_details(i, 0..count)]);
                     }
                     Err(_) => c.page_error = true,
                 }
@@ -1714,6 +1907,10 @@ impl App {
                         c.loading = false;
                         c.writing = false;
                         c.sending = None;
+                        c.pending = None;
+                        c.reviews.clear();
+                        c.rendering = false;
+                        c.edit_error.clear();
                         c.gallery.refresh();
                         c.preparing = 0;
                         c.loading_members = false;

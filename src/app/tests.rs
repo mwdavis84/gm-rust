@@ -19,7 +19,10 @@ fn sidebar_bounds_work_independently_of_conversation_count() {
 async fn closing_a_loading_video_discards_late_results() {
     let mut app = local().await;
     let id = app.main;
-    let clip = Media::Clip(chat_service::Bytes::from_static(b"\0\0\0\x18ftypmp42"));
+    let clip = Media::Clip(
+        chat_service::Bytes::from_static(b"\0\0\0\x18ftypmp42"),
+        None,
+    );
     let pending = app.update(Msg::View(viewer::Action::Play(id, 0, clip)));
     assert!(app.layers.playing(id));
     dispatch(&mut app, Msg::Escape(id)).await;
@@ -97,6 +100,7 @@ impl chat_service::ChatService for AnotherService {
     async fn history(&self, id: &str) -> Result<Vec<Message>, String> {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
+            source_guid: None,
             other_attachment: false,
             kind: Default::default(),
             reply: None,
@@ -199,6 +203,108 @@ async fn popouts_share_drafts_and_keep_their_conversation() {
     let _ = app.update(Msg::Closed(popped));
     assert!(app.windows.is_empty());
 }
+#[cfg(windows)]
+#[tokio::test]
+async fn trim_handles_constrain_scrubbing_and_can_restore_the_original() {
+    use super::uploads::{Grip, Op};
+    use crate::prepare::Review;
+    let mut app = local().await;
+    app.layers.editing = Some((app.main, 0));
+    app.layers.player = Some(crate::player::Player::new(app.main, 1));
+    app.chats[0]
+        .reviews
+        .push_back(Review::Movie(crate::trim::Cut {
+            path: Arc::new(tempfile::NamedTempFile::new().unwrap().into_temp_path()),
+            size: 1234,
+            duration: 6000,
+            width: 1280,
+            height: 720,
+            start: 0,
+            end: 6000,
+            compress: false,
+        }));
+    for (part, time, start, end, position) in [
+        (Grip::Start, 1000, 1000, 6000, 1000),
+        (Grip::End, 3500, 1000, 3500, 3500),
+        (Grip::Playhead, 5000, 1000, 3500, 3500),
+        (Grip::Playhead, 0, 1000, 3500, 1000),
+        (Grip::Start, 5000, 3499, 3500, 3499),
+        (Grip::End, 0, 3499, 3500, 3500),
+        (Grip::Start, 0, 0, 3500, 0),
+        (Grip::End, 6000, 0, 6000, 6000),
+    ] {
+        let _ = app.update(Msg::Review(Op::Scrub(part, time)));
+        let Review::Movie(cut) = &app.chats[0].reviews[0] else {
+            unreachable!()
+        };
+        assert_eq!((cut.start, cut.end), (start, end));
+        assert_eq!(cut.changed(), (start, end) != (0, 6000));
+        let player = app.layers.player.as_ref().unwrap();
+        assert_eq!(player.state.lock().unwrap().elapsed, position);
+    }
+}
+
+#[tokio::test]
+async fn first_open_keeps_inbox_order_while_stale_history_is_visible() {
+    let mut app = local().await;
+    let i = 1;
+    let history = app.active.service.history(&app.chats[i].id).await.unwrap();
+    let mut stale = history.last().unwrap().clone();
+    stale.id = "yesterday".into();
+    stale.timestamp -= 86400 * 30;
+    stale.body = "Cached message".into();
+    let original = app.chats[i].inbox_preview().unwrap().id.clone();
+    let order = app.filtered();
+    let _loading = app.update(Msg::Select(i));
+    assert_eq!(app.filtered(), order);
+    let _ = app.update(Msg::Cached(app.epoch, i, vec![stale]));
+    // Delay the network response until we've checked the intermediate UI state.
+    assert_eq!(app.chats[i].entries.back().unwrap().id, "yesterday");
+    assert_eq!(app.chats[i].inbox_preview().unwrap().id, original);
+    assert_eq!(app.filtered(), order);
+    let _ = app.update(Msg::History(app.epoch, i, Ok(history)));
+    assert_eq!(app.filtered(), order);
+    assert!(matches!(app.chats[i].inbox_head, InboxHead::Timeline));
+}
+
+#[tokio::test]
+async fn first_open_offline_preserves_preview_until_a_live_message_arrives() {
+    let mut app = local().await;
+    let i = 2;
+    let latest = app.chats[i].inbox_preview().unwrap().id.clone();
+    let mut old = app.active.service.history(&app.chats[i].id).await.unwrap();
+    old.pop();
+    assert!(!old.is_empty());
+    let order = app.filtered();
+    let _loading = app.update(Msg::Select(i));
+    let _ = app.update(Msg::Cached(app.epoch, i, old));
+    let _ = app.update(Msg::History(app.epoch, i, Err("offline".into())));
+    assert_eq!(app.filtered(), order);
+    assert_eq!(app.chats[i].inbox_preview().unwrap().id, latest);
+    let _ = app.read(i);
+    assert!(app.chats[i].last_read.is_none());
+    let _ = app.update(event(&app, i, "new"));
+    assert_eq!(app.filtered()[0], i);
+    assert_eq!(app.chats[i].inbox_preview().unwrap().id, "new");
+}
+
+#[tokio::test]
+async fn first_open_empty_summary_does_not_resurrect_old_inbox_activity() {
+    let mut app = local().await;
+    let i = 1;
+    let cache = app.active.service.history(&app.chats[i].id).await.unwrap();
+    app.chats[i].entries.clear();
+    let order = app.filtered();
+    let _loading = app.update(Msg::Select(i));
+    let _ = app.update(Msg::Cached(app.epoch, i, cache));
+    assert_eq!(app.filtered(), order);
+    assert!(app.chats[i].inbox_preview().is_none());
+    let _ = app.update(event(&app, i, "during-load"));
+    let _ = app.update(Msg::History(app.epoch, i, Ok(vec![])));
+    assert_eq!(app.filtered()[0], i);
+    assert_eq!(app.chats[i].inbox_preview().unwrap().id, "during-load");
+}
+
 #[tokio::test]
 async fn history_is_cursor_based_and_single_flight() {
     let mut app = local().await;
@@ -302,6 +408,7 @@ async fn selecting_a_real_member_tracks_edits_and_protects_against_stale_mention
 }
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
+        source_guid: None,
         other_attachment: false,
         kind: Default::default(),
         reply: None,
@@ -964,4 +1071,91 @@ async fn schedule_picker_back_and_reminders() {
         crate::regional::REGION.parse_day(&f.end_day),
         day.succ_opt()
     );
+}
+#[tokio::test]
+async fn pending_message_independent_progress_and_retry_draft() {
+    let mut app = local().await;
+    let before = app.chats[0].entries.len();
+    let image = Media::Illustration(app.chats[0].avatar.unwrap());
+    app.chats[0].attachments = vec![image; 2];
+    app.chats[0].draft = "Notes".into();
+    let _inflight = app.update(Msg::Send(0));
+    let p = app.chats[0].pending.as_ref().unwrap();
+    assert_eq!(p.entry.body, "Notes");
+    assert_eq!(app.chats[0].entries.len(), before);
+    assert_eq!(p.entry.extra_images.len(), 1);
+    p.progress.transferred(0, 100, 100);
+    assert_eq!(p.progress.percent(0), 99);
+    p.progress.finish(0);
+    p.progress.transferred(1, 1, 4);
+    assert_eq!((p.progress.percent(0), p.progress.percent(1)), (100, 25));
+    let _ = app.update(Msg::Draft(0, "Next".into()));
+    let _ = app.update(Msg::Written(app.epoch, 0, Err("offline".into())));
+    let c = &app.chats[0];
+    assert!(!c.writing && c.pending.is_none());
+    assert_eq!(c.draft, "Notes Next");
+    assert_eq!(c.attachments.len(), 2);
+    assert_eq!(c.entries.len(), before);
+}
+#[tokio::test]
+async fn push_confirmation_beats_http_without_duplicate_or_restored_draft() {
+    let mut app = local().await;
+    let start = app.chats[0].entries.len();
+    let draft = Draft {
+        body: "Hello".into(),
+        ..Default::default()
+    };
+    app.chats[0].draft = draft.body.clone();
+    let _http = app.update(Msg::Send(0));
+    app.chats[0]
+        .pending
+        .as_ref()
+        .unwrap()
+        .progress
+        .set_guid("abc".into());
+    let mut echo = app
+        .active
+        .service
+        .send(&app.chats[0].id, draft)
+        .await
+        .unwrap();
+    echo.source_guid = Some("abc".into());
+    let _ = app.arrival(0, echo);
+    assert!(app.chats[0].pending.is_none());
+    let _ = app.update(Msg::Written(app.epoch, 0, Err("timeout".into())));
+    assert!(app.chats[0].draft.is_empty());
+    assert_eq!(app.chats[0].entries.len(), start + 1);
+}
+#[tokio::test]
+async fn compression_requires_approval_and_only_affects_the_correct_draft() {
+    use crate::app::uploads::Op;
+    use crate::prepare::{Prepared, photo};
+    let mut app = local().await;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(10001, 12)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let original = png.into_inner();
+    let item = photo(original.clone()).unwrap();
+    assert!(matches!(item, Prepared::Review(_)));
+    let _ = app.update(Msg::Prepared(
+        app.epoch,
+        0,
+        vec![Ok(item.clone()), Ok(item)],
+    ));
+    assert!(app.chats[0].attachments.is_empty());
+    assert_eq!(app.layers.editing, Some((app.main, 0)));
+    let _ = app.update(Msg::Escape(app.main));
+    assert_eq!(app.chats[0].reviews.len(), 1);
+    let work = app.update(Msg::Review(Op::Apply(true)));
+    assert!(app.chats[0].rendering);
+    let _ = app.update(Msg::Select(1));
+    run(&mut app, work).await;
+    assert!(app.chats[1].attachments.is_empty());
+    let Media::Encoded(_, bytes) = &app.chats[0].attachments[0] else {
+        panic!()
+    };
+    assert!(image::load_from_memory(bytes).unwrap().width() < 10001);
+    assert!(bytes.len() <= chat_service::MAX_IMAGE_BYTES);
+    assert_eq!(image::load_from_memory(&original).unwrap().width(), 10001);
 }

@@ -44,6 +44,7 @@ raw-window-handle = "0.6"
 windows = { version = "0.62", features = [
   "UI_Notifications", "Data_Xml_Dom", "Win32_System_WinRT", "Storage_Streams",
   "ApplicationModel_DataTransfer", "Foundation_Collections", "System", "Win32_UI_Shell",
+  "Media_Editing", "Media_Transcoding", "Media_MediaProperties", "Graphics_Imaging",
   "Media_Playback", "Media_Core", "Graphics_DirectX_Direct3D11", "Win32_System_WinRT_Direct3D11",
   "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D",
   "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi",

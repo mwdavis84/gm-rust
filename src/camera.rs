@@ -1,7 +1,7 @@
 //! Windows Camera's return-for-result protocol, as used by Windows App SDK
 //! dev/Interop/CameraCaptureUI. ApplicationData::Current requires MSIX identity.
 //! Use our own two temporary files instead, even for a plain cargo build.
-use chat_service::Media;
+use crate::prepare::Prepared;
 use windows::{
     ApplicationModel::DataTransfer::SharedStorageAccessManager as Share,
     Foundation::{Collections::ValueSet, IPropertyValue, PropertyValue, Uri},
@@ -144,12 +144,12 @@ impl Drop for Apartment {
     }
 }
 
-pub fn capture(owner: isize) -> Result<Option<Media>, String> {
+pub fn capture(owner: isize) -> Result<Option<Prepared>, String> {
     let _apartment = Apartment::init().map_err(|_| "Could not initialize Windows Camera")?;
     let request =
         Request::new().map_err(|e| format!("Couldn’t prepare camera files ({})", e.code()))?;
     match request.launch(HWND(owner as _)) {
-        Ok(Some(path)) => crate::compose::attachment(path).map(Some),
+        Ok(Some(path)) => crate::prepare::prepare(path).map(Some),
         Ok(None) => Ok(None),
         Err(e) if e.code().0 as u32 == 0x800704c7 => Ok(None),
         Err(e) if e.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() => {

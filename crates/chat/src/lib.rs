@@ -41,7 +41,12 @@ pub struct Conversation {
 pub enum Media {
     Remote(String),
     Encoded(String, Bytes),
-    Clip(Bytes),
+    Clip(Bytes, Option<(String, Bytes)>),
+    File {
+        name: String,
+        size: u64,
+        source: FileSource,
+    },
     Illustration(&'static [u8]),
     Video {
         url: String,
@@ -49,7 +54,74 @@ pub enum Media {
     },
 }
 
-pub const MAX_VIDEO_BYTES: usize = 128 * 1024 * 1024;
+#[derive(Clone)]
+pub enum FileSource {
+    Local(Bytes),
+    Remote(String),
+}
+
+pub const MAX_VIDEO_BYTES: usize = 350 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
+
+pub fn valid_document(name: &str) -> bool {
+    const BLOCKED: &str = "action apk app application bash bat bin cer chm cmd com command cpl csh der dmg exe gadget hta inx ipa isu jar job js jse ksh lnk msc msh msh1 msh1xml msh2 msh2xml mshxml msi msp mst osx out pif prg ps1 ps1xml ps2 ps2xml psc1 psc2 py reg rgs run scf scr sfx sh vb vbe vbs ws wsc wsf wsh zsh";
+    !name.trim().is_empty()
+        && !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+        && !name
+            .trim_end_matches([' ', '.'])
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| {
+                BLOCKED
+                    .split_whitespace()
+                    .any(|x| x.eq_ignore_ascii_case(ext))
+            })
+}
+
+/// One slot per attachment. A transport reports submitted bytes and only marks
+/// completion once the service has returned a usable attachment reference.
+#[derive(Clone, Default)]
+pub struct Progress(
+    std::sync::Arc<[std::sync::atomic::AtomicU8]>,
+    std::sync::Arc<std::sync::OnceLock<String>>,
+);
+impl Progress {
+    pub fn new(count: usize) -> Self {
+        Self(
+            (0..count)
+                .map(|_| std::sync::atomic::AtomicU8::new(0))
+                .collect(),
+            Default::default(),
+        )
+    }
+    pub fn set_guid(&self, guid: String) {
+        let _ = self.1.set(guid);
+    }
+    pub fn matches(&self, m: &Message) -> bool {
+        self.1
+            .get()
+            .is_some_and(|g| m.source_guid.as_ref() == Some(g))
+    }
+    pub fn percent(&self, i: usize) -> u8 {
+        self.0
+            .get(i)
+            .map_or(0, |v| v.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub fn transferred(&self, i: usize, bytes: usize, total: usize) {
+        if let Some(v) = self.0.get(i) {
+            v.fetch_max(
+                (100u64 * bytes as u64 / total.max(1) as u64).min(99) as u8,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
+    }
+    pub fn finish(&self, i: usize) {
+        if let Some(v) = self.0.get(i) {
+            v.store(100, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 pub const MAX_IMAGES: usize = 10;
 pub const GALLERY_PAGE: usize = 40;
 
@@ -157,6 +229,7 @@ pub enum MessageKind {
 }
 #[derive(Clone)]
 pub struct Message {
+    pub source_guid: Option<String>,
     pub other_attachment: bool,
     pub kind: MessageKind,
     pub reply: Option<Reply>,
@@ -297,6 +370,23 @@ pub trait ChatService: Send + Sync {
         std::future::pending::<()>().await;
     }
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
+    async fn send_with_progress(
+        &self,
+        id: &str,
+        draft: Draft,
+        progress: Progress,
+    ) -> Result<Message> {
+        for i in 0..draft.images.len() {
+            progress.finish(i);
+        }
+        self.send(id, draft).await
+    }
+    async fn file_details(&self, _id: &str, _ids: &[String]) -> Vec<(String, String, u64)> {
+        vec![]
+    }
+    async fn download_file(&self, _chat: &str, _file: &str) -> Result<Bytes> {
+        Err("File unavailable".into())
+    }
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
     }

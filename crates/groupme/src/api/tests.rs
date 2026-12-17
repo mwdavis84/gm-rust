@@ -67,6 +67,8 @@ fn fixture(routes: Vec<(&'static str, u16, &'static str)>) -> (Service, thread::
                             .contains("name=\"file\"; filename=\"video.mp4\"")
                     );
                     assert!(input.windows(8).any(|b| b == b"1234ftyp"));
+                } else if path.starts_with("1/files?") {
+                    assert_eq!(input, b"sample");
                 } else if path == "pictures" {
                     assert_eq!(input, b"GIF89a");
                     assert!(
@@ -915,7 +917,7 @@ async fn clip_upload_and_transcode_before_post() {
             "1",
             Draft {
                 body: "hello".into(),
-                images: vec![Media::Clip(Bytes::from_static(b"1234ftyp"))],
+                images: vec![Media::Clip(Bytes::from_static(b"1234ftyp"), None)],
                 ..Default::default()
             },
         )
@@ -928,5 +930,67 @@ async fn clip_upload_and_transcode_before_post() {
             ..
         })
     ));
+    worker.join().unwrap();
+}
+#[tokio::test]
+async fn document_upload_waits_for_id_and_download_uses_originating_group() {
+    let (service, worker) = fixture(vec![
+        (
+            "POST 1/files?name=test+file.txt",
+            201,
+            r#"{"status_url":"https://file.groupme.com/v1/1/uploadStatus?job=job-1"}"#,
+        ),
+        (
+            "1/uploadStatus?job=job-1&cnt=0",
+            200,
+            r#"{"status":"completed","file_id":"abc-123"}"#,
+        ),
+        (
+            r#"POST groups/1/messages|{"message":{"text":"","attachments":[{"type":"file","file_id":"abc-123"}]}}"#,
+            201,
+            r#"{"response":{"message":{"id":"9","created_at":1,"attachments":[{"type":"file","file_id":"abc-123","file_name":"test file.txt","file_size":6}]}}}"#,
+        ),
+        (
+            r#"POST 1/fileData|{"file_ids":["abc-123"]}"#,
+            200,
+            r#"[{"file_id":"abc-123","file_data":{"file_name":"test file.txt","file_size":6}}]"#,
+        ),
+        ("1/files/abc-123", 200, "sample"),
+    ]);
+    let progress = chat_service::Progress::new(1);
+    let file = Media::File {
+        name: "test file.txt".into(),
+        size: 6,
+        source: chat_service::FileSource::Local(Bytes::from_static(b"sample")),
+    };
+    let m = service
+        .send_with_progress(
+            "1",
+            Draft {
+                images: vec![file],
+                ..Default::default()
+            },
+            progress.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(progress.percent(0), 100);
+    assert!(matches!(
+        m.media,
+        Some(Media::File {
+            size: 6,
+            source: chat_service::FileSource::Remote(_),
+            ..
+        })
+    ));
+    assert_eq!(
+        service.file_details("1", &["abc-123".into()]).await,
+        vec![(String::from("abc-123"), String::from("test file.txt"), 6)]
+    );
+    assert!(service.download_file("1", "../x").await.is_err());
+    assert_eq!(
+        service.download_file("1", "abc-123").await.unwrap(),
+        "sample"
+    );
     worker.join().unwrap();
 }

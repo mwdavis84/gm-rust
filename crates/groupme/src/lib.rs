@@ -96,6 +96,20 @@ impl ChatService for api::Session {
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         self.publish(id, &draft).await
     }
+    async fn send_with_progress(
+        &self,
+        id: &str,
+        draft: Draft,
+        progress: Progress,
+    ) -> Result<Message> {
+        self.publish_tracked(id, &draft, &progress).await
+    }
+    async fn file_details(&self, id: &str, ids: &[String]) -> Vec<(String, String, u64)> {
+        self.documents(id, ids).await.unwrap_or_default()
+    }
+    async fn download_file(&self, id: &str, file: &str) -> Result<Bytes> {
+        self.document(id, file).await
+    }
     async fn gallery(&self, id: &str, before: Option<&str>) -> Result<GalleryPage> {
         self.gallery_page(id, before).await
     }
@@ -158,6 +172,7 @@ impl api::Session {
                 latest: g.messages.and_then(|s| {
                     let preview = s.preview?;
                     Some(Message {
+                        source_guid: None,
                         other_attachment: false,
                         kind: Default::default(),
                         reply: None,

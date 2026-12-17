@@ -31,6 +31,7 @@ impl Default for LocalService {
         let me = user("Jamie Taylor");
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
+            source_guid: None,
             other_attachment: false,
             kind: MessageKind::Normal,
             reply: None,
@@ -623,6 +624,9 @@ impl ChatService for LocalService {
             let mut cursor = None;
             for m in t.messages[..end].iter().rev() {
                 for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
+                    if matches!(image, Media::File { .. }) {
+                        continue;
+                    }
                     items.push(GalleryItem {
                         message: Some(std::sync::Arc::new(m.clone())),
                         id: format!("{}/{j}", m.id),
@@ -640,6 +644,25 @@ impl ChatService for LocalService {
             })
         })
     }
+    async fn send_with_progress(
+        &self,
+        id: &str,
+        draft: Draft,
+        progress: chat_service::Progress,
+    ) -> Result<Message> {
+        // Exercise the same pending UI without making a network request.
+        for i in 0..draft.images.len() {
+            for n in 1..=12 {
+                tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+                progress.transferred(i, n, 12);
+            }
+            progress.finish(i);
+        }
+        if !draft.images.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        }
+        self.send(id, draft).await
+    }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         if draft.images.len() > MAX_IMAGES {
             return Err("Choose up to 10 images".into());
@@ -650,6 +673,7 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                source_guid: None,
                 other_attachment: false,
                 kind: MessageKind::Normal,
                 reply: draft.reply,

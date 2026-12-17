@@ -99,7 +99,8 @@ impl App {
             return Task::none();
         }
         let c = &mut self.chats[i];
-        if !c.loaded {
+        if !c.loaded || matches!(c.inbox_head, InboxHead::Summary(_)) {
+            // A cached page may end before the current read marker.
             return Task::none();
         }
         c.unread = 0;
@@ -120,11 +121,19 @@ impl App {
     pub(super) fn arrival(&mut self, i: usize, m: Message) -> Task<Msg> {
         let visible = self.viewing(i);
         let c = &mut self.chats[i];
+        // A push echo may beat the POST response. Only match the exact local send.
+        if m.author.id == self.active.me.id
+            && c.pending.as_ref().is_some_and(|p| p.progress.matches(&m))
+        {
+            c.pending = None;
+            c.revision += 1;
+        }
         if !c.known.insert(m.id.clone()) {
             return Task::none();
         }
         let event = m.kind != chat_service::MessageKind::Normal;
-        let duplicate = c.entries.back().is_some_and(|e| e.id == m.id);
+        let duplicate = c.latest().is_some_and(|e| e.id == m.id);
+        c.inbox_head = InboxHead::Timeline;
         if c.loading {
             c.arrivals.push(m.clone());
         }
@@ -148,7 +157,8 @@ impl App {
         if c.loaded {
             c.tail += 1;
         }
-        self.read(i)
+        let last = c.entries.len() - 1;
+        Task::batch([self.read(i), self.request_details(i, std::iter::once(last))])
     }
     pub(super) fn live(&mut self, event: Live) -> Task<Msg> {
         match event {
@@ -177,7 +187,7 @@ impl App {
                         return Task::none();
                     }
                     if self.chats[i].known.contains(&m.id)
-                        || self.chats[i].entries.back().is_some_and(|e| e.id == m.id)
+                        || self.chats[i].latest().is_some_and(|e| e.id == m.id)
                     {
                         return Task::none();
                     }
@@ -273,7 +283,7 @@ impl App {
                 }
                 c.revision += 1;
                 let head = fresh.entries.back();
-                let old = c.entries.back();
+                let old = c.latest();
                 if head
                     .is_some_and(|h| old.is_none_or(|o| o.timestamp <= h.timestamp && h.id != o.id))
                 {
@@ -281,6 +291,7 @@ impl App {
                     c.unread = fresh.unread;
                     if !refresh.contains(&i) {
                         c.loaded = false;
+                        c.inbox_head = InboxHead::Timeline;
                         c.entries = fresh.entries;
                         c.known.clear();
                     }
@@ -304,8 +315,7 @@ impl App {
             if let Some(i) = self.chats.iter().position(|c| c.id == key) {
                 tasks.push(self.alert(i, &m));
                 if self.chats[i]
-                    .entries
-                    .back()
+                    .latest()
                     .is_none_or(|e| e.timestamp < m.timestamp)
                 {
                     tasks.push(self.arrival(i, m))

@@ -41,6 +41,9 @@ impl Gallery {
             .chain(&message.extra_images)
             .enumerate()
         {
+            if matches!(image, Media::File { .. }) {
+                continue;
+            }
             let id = format!("{}/{j}", message.id);
             if self.seen.insert(id.clone()) {
                 items.push(GalleryItem {
@@ -67,12 +70,13 @@ impl Gallery {
 }
 #[derive(Default)]
 pub struct Layers {
+    pub editing: Option<(Id, usize)>,
     pub galleries: HashSet<Id>,
     pub images: HashMap<Id, Viewer>,
     videos: HashMap<String, Arc<tempfile::TempPath>>,
     #[cfg(windows)]
     pub player: Option<crate::player::Player>,
-    serial: u64,
+    pub(crate) serial: u64,
 }
 impl Layers {
     pub fn playing(&self, id: Id) -> bool {
@@ -87,6 +91,9 @@ impl Layers {
         }
     }
     pub fn open(&self, id: Id) -> bool {
+        if self.editing.is_some_and(|(w, _)| w == id) {
+            return true;
+        }
         #[cfg(windows)]
         if self.player.as_ref().is_some_and(|v| v.window == id) {
             return true;
@@ -94,6 +101,9 @@ impl Layers {
         self.galleries.contains(&id) || self.images.contains_key(&id)
     }
     pub fn remove(&mut self, id: Id) {
+        if self.editing.is_some_and(|(w, _)| w == id) {
+            self.editing = None;
+        }
         #[cfg(windows)]
         if self.player.as_ref().is_some_and(|v| v.window == id) {
             self.player = None;
@@ -234,6 +244,9 @@ impl App {
                     },
                 );
             }
+            Action::Close(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
+                return self.update(Msg::Review(crate::app::uploads::Op::Cancel));
+            }
             Action::Close(id) => {
                 #[cfg(windows)]
                 if self.layers.player.as_ref().is_some_and(|p| p.window == id) {
@@ -280,7 +293,7 @@ impl App {
                     }
                 }
             }
-            Action::Play(id, i, media) if self.showing(id, i) => {
+            Action::Play(id, i, media) if self.showing(id, i) && self.layers.editing.is_none() => {
                 self.layers.serial += 1;
                 let serial = self.layers.serial;
                 #[cfg(windows)]
@@ -306,7 +319,7 @@ impl App {
                             return Ok(f);
                         }
                         let data = match media {
-                            Media::Clip(bytes) => bytes,
+                            Media::Clip(bytes, _) => bytes,
                             Media::Video { url, .. } => service.video(&url).await?,
                             _ => return Err("Video unavailable".into()),
                         };
@@ -422,7 +435,7 @@ fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
 async fn save(service: Service, image: Media) -> Result<bool, String> {
     let (data, ext) = match image {
         Media::Illustration(svg) => (Bytes::from_static(svg), "svg"),
-        Media::Video { .. } | Media::Clip(_) => {
+        Media::Video { .. } | Media::File { .. } | Media::Clip(..) => {
             return Err("Use the video player to save this clip".into());
         }
         other => {

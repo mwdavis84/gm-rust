@@ -51,6 +51,11 @@ impl Chat {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.id == mid) {
             entry.erase()
         }
+        if let InboxHead::Summary(Some(entry)) = &mut self.inbox_head
+            && entry.id == mid
+        {
+            entry.erase()
+        }
         self.revision += 1;
         self.snapshot += 1;
         self.quotes.insert(

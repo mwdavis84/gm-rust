@@ -457,11 +457,11 @@ impl Widget<Msg, Theme, Renderer> for Inline {
     }
 }
 
-const MAX: usize = 20 * 1024 * 1024;
-fn encoded(bytes: Vec<u8>) -> Result<Media, String> {
+const MAX: usize = chat_service::MAX_IMAGE_BYTES;
+pub fn encoded(bytes: Vec<u8>) -> Result<Media, String> {
     use std::hash::{Hash, Hasher};
     if bytes.len() > MAX {
-        return Err("Choose an image under 20 MiB.".into());
+        return Err("Choose an image under 25 MiB.".into());
     }
     let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
@@ -491,12 +491,12 @@ pub fn attachment(path: PathBuf) -> Result<Media, String> {
             .read_to_end(&mut bytes)
             .map_err(|_| "Could not read video")?;
         if bytes.len() > chat_service::MAX_VIDEO_BYTES {
-            return Err("Choose a video under 128 MiB".into());
+            return Err("Choose a video under 350 MiB".into());
         }
         if bytes.get(4..8) != Some(b"ftyp") {
             return Err("Choose an MP4 video".into());
         }
-        return Ok(Media::Clip(bytes.into()));
+        return Ok(Media::Clip(bytes.into(), None));
     }
     file(path)
 }
@@ -507,7 +507,7 @@ pub fn file(path: PathBuf) -> Result<Media, String> {
         .metadata()
         .is_ok_and(|m| m.is_file() && m.len() <= MAX as u64)
     {
-        return Err("Choose an image under 20 MiB.".into());
+        return Err("Choose an image under 25 MiB.".into());
     }
     let mut bytes = vec![];
     file.take(MAX as u64 + 1)
@@ -517,7 +517,7 @@ pub fn file(path: PathBuf) -> Result<Media, String> {
 }
 #[derive(Clone)]
 pub enum Paste {
-    Image(Media),
+    Image(crate::prepare::Prepared),
     Text(String),
 }
 pub fn clipboard() -> Result<Paste, String> {
@@ -527,9 +527,9 @@ pub fn clipboard() -> Result<Paste, String> {
     };
     bitmap_to_png(bitmap).map(Paste::Image)
 }
-fn bitmap_to_png(bitmap: arboard::ImageData<'_>) -> Result<Media, String> {
+fn bitmap_to_png(bitmap: arboard::ImageData<'_>) -> Result<crate::prepare::Prepared, String> {
     use image::ImageEncoder;
-    if bitmap.width.saturating_mul(bitmap.height) > 30_000_000 {
+    if bitmap.width.saturating_mul(bitmap.height) > 100_000_000 {
         return Err("Clipboard image too large.".into());
     }
     let mut png = Vec::new();
@@ -545,7 +545,7 @@ fn bitmap_to_png(bitmap: arboard::ImageData<'_>) -> Result<Media, String> {
         image::ExtendedColorType::Rgba8,
     )
     .map_err(|_| "Could not encode clipboard image.")?;
-    encoded(png)
+    crate::prepare::photo(png)
 }
 #[cfg(test)]
 mod tests {
@@ -571,7 +571,8 @@ mod tests {
             height: 1,
             bytes: std::borrow::Cow::Borrowed(&bytes),
         };
-        let Media::Encoded(_, png) = bitmap_to_png(data).unwrap() else {
+        let crate::prepare::Prepared::Ready(Media::Encoded(_, png)) = bitmap_to_png(data).unwrap()
+        else {
             panic!()
         };
         assert_eq!(

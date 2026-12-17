@@ -262,6 +262,7 @@ impl LocalService {
             t.plans[n] = plan.clone();
         } else {
             t.messages.push(Message {
+                source_guid: None,
                 kind: MessageKind::Plan(plan.key.clone()),
                 id: format!("{}-{}", t.info.id, plan.key.1),
                 author: self.me.clone(),

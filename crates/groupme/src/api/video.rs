@@ -99,9 +99,11 @@ impl Session {
         &self,
         conversation: &str,
         clip: &Bytes,
+        progress: &chat_service::Progress,
+        index: usize,
     ) -> Result<Value, String> {
         if clip.len() > chat_service::MAX_VIDEO_BYTES || clip.get(4..8) != Some(b"ftyp") {
-            return Err("Choose an MP4 under 128 MiB.".into());
+            return Err("Choose an MP4 under 350 MiB.".into());
         }
         let host = HOST;
         #[cfg(test)]
@@ -110,10 +112,13 @@ impl Session {
         } else {
             host
         };
-        let part = Part::stream(clip.clone())
-            .file_name("video.mp4")
-            .mime_str("video/mp4")
-            .map_err(|_| "Invalid clip")?;
+        let part = Part::stream_with_length(
+            super::files::stream(clip, progress, index),
+            clip.len() as u64,
+        )
+        .file_name("video.mp4")
+        .mime_str("video/mp4")
+        .map_err(|_| "Invalid clip")?;
         let reply = self
             .http
             .post(format!("{host}/transcode"))

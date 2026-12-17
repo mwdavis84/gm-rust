@@ -1,4 +1,5 @@
 mod direct;
+mod files;
 mod management;
 mod plans;
 mod previews;
@@ -89,6 +90,8 @@ struct WireReaction {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Post {
+    #[serde(default, deserialize_with = "string_value")]
+    source_guid: Option<String>,
     system: Option<bool>,
     deleted_at: Option<Value>,
     event: Option<Value>,
@@ -110,6 +113,11 @@ pub struct Post {
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    file_id: Option<String>,
+    #[serde(alias = "file_name", alias = "filename")]
+    name: Option<String>,
+    #[serde(alias = "file_size", alias = "filesize")]
+    size: Option<Value>,
     event_id: Option<Value>,
     poll_id: Option<Value>,
     reply_id: Option<String>,
@@ -208,6 +216,18 @@ impl Post {
                     url: item.url.unwrap(),
                     preview: item.preview_url,
                 }),
+                "file" if item.file_id.is_some() => images.push(Media::File {
+                    source: chat_service::FileSource::Remote(item.file_id.unwrap()),
+                    name: item
+                        .name
+                        .or(item.title)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| "Attachment".into()),
+                    size: item
+                        .size
+                        .and_then(|n| n.as_u64().or_else(|| n.as_str()?.parse().ok()))
+                        .unwrap_or(0),
+                }),
                 "emoji" => {
                     let marker = item
                         .placeholder
@@ -289,6 +309,7 @@ impl Post {
         add(default.clone(), self.favorited_by);
         let mut images = images.into_iter();
         let mut message = Message {
+            source_guid: self.source_guid,
             other_attachment,
             kind,
             reply,
@@ -745,6 +766,9 @@ impl Session {
         for m in self.convert(id, page.messages) {
             let m = Arc::new(m);
             for (j, image) in m.media.iter().chain(&m.extra_images).enumerate() {
+                if matches!(image, Media::File { .. }) {
+                    continue;
+                }
                 items.push(GalleryItem {
                     id: format!("{}/{j}", m.id),
                     image: image.clone(),
@@ -758,8 +782,16 @@ impl Session {
         })
     }
     async fn upload(&self, bytes: &Bytes) -> Result<String, String> {
-        if bytes.len() > 20 * 1024 * 1024 {
-            return Err("Image exceeds 20 MiB".into());
+        self.upload_progress(bytes, &Default::default(), 0).await
+    }
+    async fn upload_progress(
+        &self,
+        bytes: &Bytes,
+        progress: &chat_service::Progress,
+        index: usize,
+    ) -> Result<String, String> {
+        if bytes.len() > chat_service::MAX_IMAGE_BYTES {
+            return Err("Image exceeds 25 MiB".into());
         }
         let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             "image/png"
@@ -777,7 +809,8 @@ impl Session {
                 .post(&self.pictures)
                 .header("X-Access-Token", self.token.clone())
                 .header("Content-Type", kind)
-                .body(bytes.clone())
+                .body(files::stream(bytes, progress, index))
+                .timeout(Duration::from_secs(180))
                 .send()
         };
         let mut r = send(mime).await.map_err(|_| "Image upload failed")?;
@@ -807,6 +840,14 @@ impl Session {
             .ok_or_else(|| "Picture URL missing".into())
     }
     pub async fn publish(&self, id: &str, draft: &Draft) -> Result<Message, String> {
+        self.publish_tracked(id, draft, &Default::default()).await
+    }
+    pub(crate) async fn publish_tracked(
+        &self,
+        id: &str,
+        draft: &Draft,
+        progress: &chat_service::Progress,
+    ) -> Result<Message, String> {
         #[derive(Deserialize)]
         struct Sent {
             #[serde(alias = "direct_message")]
@@ -814,16 +855,33 @@ impl Session {
         }
         let conversation = self.conversation_key(id)?;
         let mut payload = outgoing(draft)?;
-        for m in &draft.images {
+        if let Some(guid) = payload["message"]["source_guid"].as_str() {
+            progress.set_guid(guid.to_owned());
+        }
+        for (index, m) in draft.images.iter().enumerate() {
             let attachment = match m {
-                Media::Encoded(_, data) => json!({"type":"image","url":self.upload(data).await?}),
-                Media::Clip(data) => self.upload_clip(&conversation, data).await?,
+                Media::Encoded(_, data) => {
+                    json!({"type":"image","url":self.upload_progress(data,progress,index).await?})
+                }
+                Media::Clip(data, _) => {
+                    self.upload_clip(&conversation, data, progress, index)
+                        .await?
+                }
+                Media::File {
+                    name,
+                    source: chat_service::FileSource::Local(data),
+                    ..
+                } => {
+                    self.upload_document(&conversation, name, data, progress, index)
+                        .await?
+                }
                 _ => return Err("Use an attached photo or video.".into()),
             };
             payload["message"]["attachments"]
                 .as_array_mut()
                 .unwrap()
                 .push(attachment);
+            progress.finish(index);
         }
         let path = if let Some(peer) = id.strip_prefix("dm:") {
             let mut direct = payload["message"].take();
@@ -969,9 +1027,9 @@ impl Session {
         while let Some(part) = res.chunk().await.map_err(|_| "Incomplete image")? {
             if data.len() + part.len()
                 > if video {
-                    128 * 1024 * 1024
+                    chat_service::MAX_VIDEO_BYTES
                 } else {
-                    20 * 1024 * 1024
+                    chat_service::MAX_IMAGE_BYTES
                 }
             {
                 return Err("Media file too large".into());
