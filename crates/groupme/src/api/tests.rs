@@ -164,6 +164,43 @@ async fn empty_history_and_api_errors() {
     server.join().unwrap();
 }
 #[tokio::test]
+async fn group_quotes_use_single_message_and_fall_back_to_verified_history() {
+    let (svc, server) = fixture(vec![
+        (
+            "v4/groups/8/messages/31",
+            200,
+            r#"{"message":{"id":"31","group_id":"8","created_at":1,"text":"Earlier"}}"#,
+        ),
+        ("v4/groups/8/messages/32", 404, ""),
+        (
+            "groups/8/messages?limit=1&before_id=33",
+            200,
+            r#"{"response":{"messages":[{"id":"32","created_at":2,"text":"Fallback"}]}}"#,
+        ),
+        (
+            "v4/groups/8/messages/33",
+            200,
+            r#"{"message":{"id":"32","created_at":2}}"#,
+        ),
+        (
+            "groups/8/messages?limit=1&before_id=34",
+            200,
+            r#"{"response":{"messages":[]}}"#,
+        ),
+        (
+            "v4/groups/8/messages/34",
+            200,
+            r#"{"message":{"id":"34","created_at":2,"deleted_at":3}}"#,
+        ),
+    ]);
+    assert_eq!(svc.quote("8", "31").await.unwrap().body, "Earlier");
+    assert_eq!(svc.quote("8", "32").await.unwrap().body, "Fallback");
+    assert!(svc.quote("8", "33").await.is_none());
+    assert!(svc.quote("8", "34").await.is_none());
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn paging_reactions_and_powerup_writes_are_wire_compatible() {
     let (svc, server) = fixture(vec![
         ("users/me", 200, r#"{"response":{"id":"42","name":"Me"}}"#),

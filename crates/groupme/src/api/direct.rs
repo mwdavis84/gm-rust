@@ -180,8 +180,37 @@ impl Session {
         })
     }
     pub(crate) async fn lookup(&self, id: &str, mid: &str) -> Option<Message> {
-        let before = mid.parse::<u128>().ok()?.checked_add(1)?;
         let path = self.history_path(id, 1).ok()?;
+        numeric(mid).ok()?;
+        // The community v4 route returns a bare message wrapper for groups.
+        // Keep the history fallback for unsupported lookups and DMs.
+        if !id.starts_with("dm:") {
+            let response = self
+                .http
+                .get(format!(
+                    "{}/groups/{id}/messages/{mid}",
+                    self.api_host("v4")
+                ))
+                .header("X-Access-Token", self.token.clone())
+                .authed(self)
+                .await
+                .ok()?;
+            if response.status().is_success() {
+                #[derive(Deserialize)]
+                struct Single {
+                    message: Post,
+                }
+                if let Ok(single) = response.json::<Single>().await
+                    && single.message.id == mid
+                    && let Some(message) = self.convert(id, vec![single.message]).into_iter().next()
+                {
+                    return (message.kind != chat_service::MessageKind::Deleted).then_some(message);
+                }
+            } else if !matches!(response.status().as_u16(), 403 | 404 | 405 | 501) {
+                return None;
+            }
+        }
+        let before = mid.parse::<u128>().ok()?.checked_add(1)?;
         let page = self
             .get::<History>(&format!("{path}&before_id={before}"))
             .await

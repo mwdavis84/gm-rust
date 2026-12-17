@@ -31,6 +31,10 @@ pub enum Panel {
     Common(User),
     Delete(usize, String),
 }
+pub enum Target {
+    Message(String),
+    Unread,
+}
 #[derive(Default)]
 pub struct Desktop {
     pub planner: planning::Planner,
@@ -42,7 +46,7 @@ pub struct Desktop {
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
-    pub seeking: HashMap<Id, (usize, String)>,
+    pub seeking: HashMap<Id, (usize, Target)>,
     pub notifier: Option<Queue>,
     pub pending_events: Vec<(String, Message)>,
 }
@@ -67,6 +71,9 @@ pub enum Command {
     Lookup(usize, String),
     Quote(u64, usize, String, Option<Box<Message>>),
     Jump(Id, usize, String),
+    MarkUnread(Id, usize, String),
+    CatchUp(Id, usize),
+    Return(Id),
     Delete(Id, usize, String),
     Confirm,
     Deleted(u64, usize, String, Result<(), String>),
@@ -270,30 +277,77 @@ impl App {
     }
     pub(super) fn seek(&mut self, i: usize) -> Task<Msg> {
         let mut older = false;
-        let Some(c) = self.chats.get(i) else {
+        let Some(c) = self.chats.get_mut(i) else {
             return Task::none();
         };
-        self.desktop.seeking.retain(|id, (j, mid)| {
-            if i != *j {
+        self.desktop.seeking.retain(|id, (j, target)| {
+            if i != *j || c.loading {
                 return true;
             }
-            if c.known.contains(mid) {
+            let unread = matches!(target, Target::Unread);
+            let mid = match target {
+                Target::Message(mid) => Some(mid.clone()),
+                Target::Unread => c
+                    .reminder
+                    .clone()
+                    .or_else(|| c.boundary.clone())
+                    .or_else(|| {
+                        let n = c.unread.max(1) as usize;
+                        if c.more && n > c.entries.len() {
+                            return None;
+                        }
+                        c.entries
+                            .get(c.entries.len().saturating_sub(n))
+                            .map(|e| e.id.clone())
+                    }),
+            };
+            if !unread && mid.as_ref().is_some_and(|m| c.erased.contains(m)) {
+                self.fx.jump_error.insert(*id, "This message was deleted.");
+                return false;
+            }
+            if let Some(mid) = &mid
+                && let Some(e) = c.entries.iter().find(|e| e.id == *mid)
+            {
+                if e.kind == chat_service::MessageKind::Deleted && !unread {
+                    self.fx.jump_error.insert(*id, "This message was deleted.");
+                    return false;
+                }
+                if unread {
+                    c.set_boundary(Some(mid.clone()));
+                    self.fx.away.insert(*id);
+                }
+                let offset = self
+                    .fx
+                    .offsets
+                    .borrow()
+                    .get(&(*id, i))
+                    .copied()
+                    .unwrap_or_default();
+                if !unread {
+                    self.fx
+                        .returns
+                        .entry(*id)
+                        .or_insert_with(|| std::rc::Rc::new(std::cell::Cell::new(offset)));
+                }
                 self.fx.jump(*id, Some(mid.clone()));
                 return false;
             }
-            if c.loading || c.paging {
+            if c.paging {
                 return true;
             }
-            if c.entries
-                .front()
-                .is_some_and(|first| !self.active.service.may_precede(mid, &first.id))
+            if c.more
+                && !c.page_error
+                && !c.entries.is_empty()
+                && mid
+                    .as_ref()
+                    .is_none_or(|m| self.active.service.may_precede(m, &c.entries[0].id))
             {
-                return false;
-            }
-            if c.more && !c.page_error {
                 older = true;
                 return true;
             }
+            self.fx
+                .jump_error
+                .insert(*id, "Could not find this message.");
             false
         });
         if older {
@@ -358,9 +412,15 @@ impl App {
                 return self.sidebar.reveal(pos);
             }
             MarkAll => {
+                self.desktop
+                    .seeking
+                    .retain(|_, (_, target)| !matches!(target, Target::Unread));
+                self.fx.cancelled_unread.clear();
                 let mut markers = Vec::new();
                 for c in &mut self.chats {
                     c.unread = 0;
+                    c.reminder = None;
+                    c.set_boundary(None);
                     if let Some(mid) = c.latest().map(|m| m.id.clone()) {
                         c.last_read = Some(mid.clone());
                         markers.push((c.id.clone(), mid))
@@ -475,6 +535,9 @@ impl App {
             Quote(e, i, mid, result) if e == epoch => {
                 let c = &mut self.chats[i];
                 c.quoting.remove(&mid);
+                if c.erased.contains(&mid) {
+                    return Task::none();
+                }
                 let r = result
                     .map(|m| Entry::from_message(*m, &self.active.me.id).as_reply())
                     .unwrap_or_else(|| chat_service::Reply {
@@ -489,8 +552,28 @@ impl App {
                     }
                 }
             }
+            MarkUnread(id, i, mid) if self.showing(id, i) => {
+                self.fx.menu = None;
+                let c = &mut self.chats[i];
+                if let Some(j) = c.entries.iter().position(|e| e.id == mid) {
+                    c.reminder = Some(mid.clone());
+                    c.set_boundary(Some(mid));
+                    c.unread = (c.entries.len() - j) as u32;
+                }
+            }
+            CatchUp(id, i) if self.showing(id, i) => {
+                self.desktop.seeking.insert(id, (i, Target::Unread));
+                return self.seek(i);
+            }
+            Return(id) => {
+                self.desktop.seeking.remove(&id);
+                if let Some(offset) = self.fx.returns.remove(&id) {
+                    self.fx.jump(id, None);
+                    self.fx.restore.insert(id, offset.get());
+                }
+            }
             Jump(id, i, mid) if self.showing(id, i) => {
-                self.desktop.seeking.insert(id, (i, mid));
+                self.desktop.seeking.insert(id, (i, Target::Message(mid)));
                 return self.seek(i);
             }
             Delete(id, i, mid) if self.showing(id, i) => {

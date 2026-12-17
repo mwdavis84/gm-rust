@@ -521,7 +521,6 @@ impl App {
         if v.caption
             && let Some(e) = &v.message
         {
-            let chat = &self.chats[self.index(id)];
             let mut top = row![
                 text(e.name.clone())
                     .font(font(true))
@@ -534,7 +533,7 @@ impl App {
             ]
             .align_y(Center)
             .spacing(12);
-            if chat.loaded && chat.entries.iter().any(|m| m.id == e.id) {
+            if !e.id.is_empty() {
                 top = top.push(action(
                     "Jump to message",
                     Msg::View(Action::Jump(id, e.id.clone())),

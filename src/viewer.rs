@@ -224,9 +224,9 @@ impl App {
             }
             Action::Jump(id, mid) => {
                 let i = self.index(id);
-                if self.chats[i].loaded && self.chats[i].entries.iter().any(|e| e.id == mid) {
+                if self.showing(id, i) {
                     self.layers.remove(id);
-                    self.fx.jump(id, Some(mid));
+                    return self.update(Msg::Desk(crate::app::desktop::Command::Jump(id, i, mid)));
                 }
             }
             Action::Show(id, image) => {
