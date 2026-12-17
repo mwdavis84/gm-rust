@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Return to CrabMe</title>
+<!-- Forwards only access_token, code, state and error to CrabMe, then removes
+     them from the address bar. Nothing is stored or sent anywhere else. The
+     script and style are single lines so firebase.json's CSP hashes hold. -->
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#182332}a{color:#006ea9;font-weight:600}</style>
+<h1>Return to CrabMe</h1>
+<p>Your browser should offer to open CrabMe. If nothing happens, <a id="open" href="crabme://oauth/callback">open CrabMe</a>.</p>
+<p>You can close this tab once CrabMe shows your chats.</p>
+<script>(function(){var keep=["access_token","code","state","error"],query=new URLSearchParams(location.search),forward=new URLSearchParams();keep.forEach(function(key){var value=query.get(key);if(value!==null)forward.set(key,value)});history.replaceState(null,"",location.pathname);var target="crabme://oauth/callback?"+forward.toString();document.getElementById("open").href=target;location.replace(target)})();</script>
+</html>
