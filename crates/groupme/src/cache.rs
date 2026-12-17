@@ -58,7 +58,7 @@ fn prune(root: &Path) {
                 .then_some((m.modified().ok()?, entry.path(), m.len()))
         })
         .collect::<Vec<_>>();
-    files.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    files.sort_unstable_by_key(|file| std::cmp::Reverse(file.0));
     let mut size = 0;
     for (modified, path, bytes) in files {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
