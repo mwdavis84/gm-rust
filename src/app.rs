@@ -258,6 +258,8 @@ pub enum Msg {
     BenchScroll(&'static str, f32),
     FocusComposer,
     Closed(Id),
+    Bounds(Id, Option<iced::Size>, Option<iced::Point>),
+    Remember(Option<iced::Size>, Option<iced::Point>, bool),
     Select(usize),
     Search(String),
     Find(Id),
@@ -312,11 +314,14 @@ pub enum Msg {
     History(u64, usize, Result<Vec<Message>, String>),
     Written(u64, usize, Result<Box<Message>, String>),
     Logout,
+    ConfirmLogout(bool),
     Capture,
     Saved,
 }
 
 pub struct App {
+    preferences: Option<crate::preferences::Preferences>,
+    pub confirm_logout: bool,
     pub welcome: bool,
     pub legal: Option<Policy>,
     pub agreed: bool,
@@ -509,6 +514,7 @@ impl App {
         connect: Option<Connect>,
     ) -> (Self, Task<Msg>) {
         let mut initial = settings(true);
+        let preferences = crate::preferences::Preferences::load(&mut initial);
         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
             initial.size = initial.min_size.unwrap();
         }
@@ -526,6 +532,7 @@ impl App {
         let show = (capture && !std::env::args().any(|s| s == "--empty"))
             || std::env::args().any(|s| s == "--bench-ui");
         let mut app = Self {
+            confirm_logout: false,
             welcome: active.me.id.is_empty(),
             legal: None,
             agreed: false,
@@ -555,7 +562,11 @@ impl App {
             main,
             windows: HashMap::new(),
             current: 0,
-            dark: !std::env::args().any(|s| s == "--light"),
+            dark: preferences
+                .as_ref()
+                .and_then(|p| p.dark)
+                .unwrap_or_else(|| !std::env::args().any(|s| s == "--light")),
+            preferences,
             chats: list
                 .into_iter()
                 .map(|c| Chat::from_info(c, &active.me.id))
@@ -707,8 +718,14 @@ impl App {
                 Subscription::none()
             },
             iced::event::listen_with(|event, status, id| match event {
+                Event::Window(window::Event::Opened { size, position }) => {
+                    Some(Msg::Bounds(id, Some(size), position))
+                }
                 Event::Window(window::Event::Resized(size)) => {
-                    Some(Msg::Desk(Command::Size(id, size.width)))
+                    Some(Msg::Bounds(id, Some(size), None))
+                }
+                Event::Window(window::Event::Moved(point)) => {
+                    Some(Msg::Bounds(id, None, Some(point)))
                 }
                 Event::Window(window::Event::Focused) => Some(Msg::Focused(id, true)),
                 Event::Window(window::Event::Unfocused) => Some(Msg::Focused(id, false)),
@@ -858,8 +875,11 @@ impl App {
                     | Msg::Groups(_)
                     | Msg::LoadGroups
                     | Msg::Logout
+                    | Msg::ConfirmLogout(_)
                     | Msg::Url(_)
                     | Msg::Closed(_)
+                    | Msg::Bounds(..)
+                    | Msg::Remember(..)
                     | Msg::Desk(Command::Size(..))
                     | Msg::Tab(..)
                     | Msg::Escape(_)
@@ -869,6 +889,15 @@ impl App {
             return Task::none();
         }
         match msg {
+            Msg::Escape(id) if self.confirm_logout && id == self.main => {
+                self.confirm_logout = false
+            }
+            Msg::Next(_)
+            | Msg::Find(_)
+            | Msg::Pop
+            | Msg::Drop(..)
+            | Msg::View(viewer::Action::Paste(_))
+                if self.confirm_logout => {}
             Msg::Legal(policy) => self.legal = policy,
             Msg::Escape(id) if id == self.main && self.legal.is_some() => self.legal = None,
             Msg::Escape(_) if self.welcome => {}
@@ -1209,8 +1238,26 @@ impl App {
                     pos,
                 );
             }
+            Msg::Bounds(id, size, point) if id == self.main => {
+                if let Some(s) = size {
+                    let _ = self.desktop_action(Command::Size(id, s.width));
+                }
+                if self.preferences.is_some() {
+                    return window::is_maximized(id)
+                        .map(move |max| Msg::Remember(size, point, max));
+                }
+            }
+            Msg::Remember(size, point, max) => {
+                if let Some(p) = &mut self.preferences {
+                    p.record(size, point, max, self.scales.get(&self.main).copied());
+                }
+            }
             Msg::Closed(id) => {
                 if id == self.main {
+                    if let Some(p) = &mut self.preferences {
+                        p.dark = Some(self.dark);
+                        p.save();
+                    }
                     return iced::exit();
                 }
                 self.layers.remove(id);
@@ -1326,7 +1373,13 @@ impl App {
                     ]);
                 }
             }
-            Msg::ToggleTheme => self.dark = !self.dark,
+            Msg::ToggleTheme => {
+                self.dark = !self.dark;
+                if let Some(p) = &mut self.preferences {
+                    p.dark = Some(self.dark);
+                    p.save();
+                }
+            }
             Msg::Pop if self.desktop.open && !self.chats.is_empty() => {
                 self.active.service.check_live();
                 if let Some((&id, _)) = self.windows.iter().find(|&(_, i)| *i == self.current) {
@@ -1971,7 +2024,12 @@ impl App {
                     Err(_) => c.page_error = true,
                 }
             }
-            Msg::Logout if !self.busy => {
+            Msg::Logout if !self.busy && (self.pending.is_some() || self.previous.is_some()) => {
+                self.confirm_logout = true;
+            }
+            Msg::ConfirmLogout(false) => self.confirm_logout = false,
+            Msg::ConfirmLogout(true) if self.confirm_logout && !self.busy => {
+                self.confirm_logout = false;
                 self.welcome = true;
                 self.legal = None;
                 self.agreed = false;

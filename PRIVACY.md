@@ -16,6 +16,8 @@ CrabMe sends links from visible messages to GroupMe for previews. GroupMe-hosted
 
 ## What remains on your device
 
+CrabMe stores the theme and main window size, position and maximized state in a local preferences file. These settings apply across accounts and remain after sign-out.
+
 The cache includes plaintext account and chat details, recent messages, reactions and media. Hashed filenames do not encrypt the contents. CrabMe limits the cache to about 192 MiB per account. Message pages and chat previews expire after 24 hours and other cached assets after up to three days. Cleanup runs when opening accounts or writing data, so expired files can remain while the app is closed. Local read markers persist until removed.
 
 Desktop alerts may show names, avatars and message previews on your lock screen. Use system notification settings to limit exposure. CrabMe prunes avatar thumbnails older than a week when writing new ones. Temporary media files can remain after playback, conversion or a crash. Camera captures, saved files and copies in other apps may remain until you delete them.

@@ -21,6 +21,8 @@ default = ["groupme"]
 groupme = ["dep:groupme-service"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 chat-service = { path = "crates/chat" }
 local-service = { path = "crates/local" }
 groupme-service = { path = "crates/groupme", optional = true }

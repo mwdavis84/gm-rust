@@ -1,6 +1,54 @@
 use super::*;
 use iced::widget::column;
 
+pub(super) fn sign_out(id: Id, p: Colors) -> View<'static> {
+    let cancel = Msg::ConfirmLogout(false);
+    let card = container(
+        column![
+            text("Sign out of CrabMe?")
+                .size(20)
+                .font(font(true))
+                .color(p.ink),
+            text("You’ll need to sign in again to access your chats.")
+                .size(15)
+                .color(p.muted),
+            row![
+                space().width(Fill),
+                action("Cancel", cancel.clone(), p),
+                button(
+                    text("Sign out")
+                        .size(14)
+                        .font(font(true))
+                        .color(Color::WHITE)
+                )
+                .padding([8, 16])
+                .style(flat(rgb(0xbe3549), rgb(0xdd4051), 7.))
+                .on_press(Msg::ConfirmLogout(true))
+            ]
+            .align_y(Center)
+            .spacing(8)
+        ]
+        .spacing(16),
+    )
+    .padding(20)
+    .width(Fill)
+    .max_width(380)
+    .style(panel(p.side, 16.));
+    tab::layer(
+        id,
+        opaque(
+            mouse_area(
+                container(opaque(card))
+                    .padding(14)
+                    .center(Fill)
+                    .style(panel(Color::from_rgba(0., 0., 0., 0.48), 0.)),
+            )
+            .on_press(cancel),
+        ),
+        true,
+    )
+}
+
 pub(super) fn policy_links(p: Colors) -> View<'static> {
     row![
         action("Terms", Msg::Legal(Some(Policy::Terms)), p),

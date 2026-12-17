@@ -115,7 +115,18 @@ async fn empty_start_requires_consent_and_returns_to_welcome() {
     dispatch(&mut app, Msg::Agree(true)).await;
     dispatch(&mut app, Msg::Login).await;
     assert!(!app.welcome && app.previous.is_some());
+    let main = app.main;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
+    assert!(!app.welcome);
     dispatch(&mut app, Msg::Logout).await;
+    assert!(app.confirm_logout && app.previous.is_some());
+    dispatch(&mut app, Msg::Escape(main)).await;
+    assert!(!app.confirm_logout && !app.welcome);
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(false)).await;
+    assert!(!app.confirm_logout && app.previous.is_some());
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
     assert!(app.welcome && !app.agreed && app.chats.is_empty());
     let _ = app.view(app.main);
 }
@@ -185,7 +196,8 @@ async fn swap_services_and_drop_late_responses() {
     let _ = app.update(Msg::Draft(0, "blocked".into()));
     assert!(app.chats[0].draft.is_empty());
     let old = app.epoch;
-    let logout = app.update(Msg::Logout);
+    dispatch(&mut app, Msg::Logout).await;
+    let logout = app.update(Msg::ConfirmLogout(true));
     run(&mut app, logout).await;
     let _ = app.update(Msg::History(old, 0, Err("stale".into())));
     assert!(app.chats[0].notice.is_empty());

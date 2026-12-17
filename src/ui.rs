@@ -507,7 +507,7 @@ impl App {
                 prefetch: None,
             })
         };
-        let mut footer = column![policy_links(p)].spacing(5);
+        let mut footer = column![].spacing(4);
         if self.fx.reconnecting {
             footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
         }
@@ -517,14 +517,28 @@ impl App {
         if self.pending.is_some() || self.previous.is_some() {
             let user = &self.pending.as_ref().unwrap_or(&self.active).me;
             footer = footer.push(
-                text(clip(&user.name, 30))
-                    .color(p.ink)
-                    .font(font(true))
-                    .size(14),
+                row![
+                    self.face(self.main, &user.name, 34., user.photo.as_deref(), false),
+                    container(
+                        text(&user.name)
+                            .color(p.ink)
+                            .font(font(true))
+                            .size(15)
+                            .wrapping(text::Wrapping::None)
+                    )
+                    .clip(true)
+                    .width(Fill),
+                ]
+                .align_y(Center)
+                .spacing(10),
             );
+            let mut links = row![].align_y(Center);
             if !self.busy {
-                footer = footer.push(action("Sign out", Msg::Logout, p));
+                links = links.push(action("Sign out", Msg::Logout, p));
             }
+            footer = footer
+                .push(links.push(policy_links(p)))
+                .push(text("powered by GroupMe®").size(11).color(p.muted));
         } else if !self.busy {
             let mut actions = row![
                 text("Local only").size(14).color(p.muted),
@@ -535,11 +549,9 @@ impl App {
                 actions = actions.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
             }
             footer = footer
+                .push(policy_links(p))
                 .push(actions)
                 .push(text(&self.active.me.name).size(12).color(p.muted));
-        }
-        if self.previous.is_some() || self.pending.is_some() {
-            footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
         }
         container(column![
             top,
@@ -1388,8 +1400,14 @@ impl App {
 
     pub fn view(&self, id: Id) -> View<'_> {
         let p = Colors::new(self.dark);
+        let confirm = id == self.main && self.confirm_logout;
         if self.welcome || (id == self.main && self.legal.is_some()) {
-            return tab::layer(id, self.welcome_view(p), true);
+            let base = tab::layer(id, self.welcome_view(p), !confirm);
+            return if confirm {
+                stack![base, welcome::sign_out(id, p)].into()
+            } else {
+                base
+            };
         }
         let d = &self.desktop;
         let active = (id != self.main || d.open || d.transition.is_some())
@@ -1465,11 +1483,15 @@ impl App {
             chat.into()
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
-        let modal = self.layers.open(id)
+        let modal = confirm
+            || self.layers.open(id)
             || dialog
             || self.picker.as_ref().is_some_and(|x| x.0 == id)
             || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
         let mut scene = stack![tab::layer(id, base, !modal)];
+        if confirm {
+            return scene.push(welcome::sign_out(id, p)).into();
+        }
         if let Some((window, target)) = &self.picker
             && id == *window
         {
