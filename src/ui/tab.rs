@@ -281,7 +281,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             r.fill_quad(
                 renderer::Quad {
                     bounds: l.bounds(),
-                    border: Border::default().rounded(6).width(2).color(Color::from_rgb8(40, 164, 243)),
+                    border: Border::default().rounded(6).width(2).color(ring(theme)),
                     ..Default::default()
                 },
                 Color::TRANSPARENT,
@@ -313,6 +313,15 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             .overlay(&mut t.children[0], l, r, vp, translation)
     }
 }
+/// Keep the ring at 3:1 or better against every surface of its theme
+/// (WCAG 1.4.11): #28A4F3 on the dark surfaces, #006EA9 on the light ones.
+pub(super) fn ring(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        Color::from_rgb8(0x28, 0xa4, 0xf3)
+    } else {
+        Color::from_rgb8(0x00, 0x6e, 0xa9)
+    }
+}
 pub fn anchor(id: Id, i: usize) -> Task<Msg> {
     struct Find(widget::Id, Option<iced::Point>);
     impl Operation<iced::Point> for Find {
@@ -338,6 +347,30 @@ pub fn anchor(id: Id, i: usize) -> Task<Msg> {
 mod tests {
     use super::*;
     use iced::{Point, Vector};
+    fn luminance(c: Color) -> f32 {
+        let f = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    #[test]
+    fn focus_ring_meets_non_text_contrast_on_every_surface() {
+        for (dark, theme) in [(true, Theme::Dark), (false, Theme::Light)] {
+            let p = super::super::Colors::new(dark);
+            for surface in [p.base, p.side, p.field, p.active, p.rule] {
+                let ratio = contrast(ring(&theme), surface);
+                assert!(ratio >= 3., "{ratio:.2}:1 on {surface:?}, dark: {dark}");
+            }
+        }
+    }
     struct Focused(bool);
     impl Focusable for Focused {
         fn is_focused(&self) -> bool {
