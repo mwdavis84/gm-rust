@@ -326,6 +326,77 @@ async fn attachments_are_uploaded_in_order_before_one_post() {
     worker.join().unwrap();
 }
 #[tokio::test]
+async fn file_history_with_and_without_opt_in_and_file_only_gallery_pages() {
+    use chat_service::ChatService;
+    // Equivalent synthetic responses test decoding, not server-side filtering.
+    const GROUP: &str = r#"{"response":{"messages":[{"id":"100","created_at":1,"gallery_ts":"10","attachments":[{"type":"file","file_id":"abc","file_name":"map.txt","file_size":12}]}]}}"#;
+    const DM: &str = r#"{"response":{"direct_messages":[{"id":"100","created_at":1,"gallery_ts":"10","attachments":[{"type":"file","file_id":"abc","file_name":"map.txt","file_size":12}]}]}}"#;
+    let (s, worker) = session_fixture(vec![
+        (
+            "users/me",
+            200,
+            r#"{"response":{"id":"42","name":"Example"}}"#,
+        ),
+        ("groups/8/messages?limit=40", 200, GROUP),
+        ("groups/8/messages?limit=40&acceptFiles=1", 200, GROUP),
+        ("v4/groups/8/messages/100", 404, ""),
+        ("groups/8/messages?limit=1&before_id=101", 200, GROUP),
+        ("conversations/8/gallery?acceptFiles=1&limit=40", 200, GROUP),
+        (
+            "conversations/8/gallery?acceptFiles=1&limit=40&before=10",
+            304,
+            "",
+        ),
+        ("direct_messages?other_user_id=9&limit=40", 200, DM),
+        (
+            "direct_messages?other_user_id=9&limit=40&acceptFiles=1",
+            200,
+            DM,
+        ),
+        (
+            "direct_messages?other_user_id=9&limit=1&before_id=101",
+            200,
+            DM,
+        ),
+        ("conversations/9+42/gallery?acceptFiles=1&limit=40", 200, DM),
+        (
+            "conversations/9+42/gallery?acceptFiles=1&limit=40&before=10",
+            304,
+            "",
+        ),
+    ]);
+    s.profile().await.unwrap();
+    for id in ["8", "dm:9"] {
+        let ordinary = s.history(id).await.unwrap();
+        let path = format!("{}&acceptFiles=1", s.history_path(id, 40).unwrap());
+        let flagged = s.convert(id, s.get::<History>(&path).await.unwrap().unwrap().messages);
+        let quote = s.quote(id, "100").await.unwrap();
+        let page = s.gallery(id, None).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].message.as_ref().unwrap().id, "100");
+        for media in [
+            ordinary[0].media.as_ref().unwrap(),
+            flagged[0].media.as_ref().unwrap(),
+            quote.media.as_ref().unwrap(),
+            &page.items[0].image,
+        ] {
+            assert!(
+                matches!(media,Media::File{name,size:12,source:chat_service::FileSource::Remote(file)} if name=="map.txt" && file=="abc")
+            );
+        }
+        assert_eq!(page.before.as_deref(), Some("10"));
+        assert!(
+            s.gallery(id, page.before.as_deref())
+                .await
+                .unwrap()
+                .items
+                .is_empty()
+        );
+    }
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn gallery_cursor_video_and_roster() {
     let (s, worker) = fixture(vec![
         (

@@ -14,6 +14,8 @@ use std::{
 #[derive(Default)]
 pub struct Gallery {
     pub items: Vec<GalleryItem>,
+    pub files: Vec<GalleryItem>,
+    pub save_error: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
     pub done: bool,
@@ -23,6 +25,10 @@ pub struct Gallery {
     generation: u64,
 }
 impl Gallery {
+    pub fn matching_files(&self, query: &str) -> Vec<&GalleryItem> {
+        let needle = query.trim().to_lowercase();
+        self.files.iter().filter(|item| matches!(&item.image, Media::File{name,..} if needle.is_empty() || name.to_lowercase().contains(&needle))).collect()
+    }
     pub fn refresh(&mut self) {
         *self = Self {
             generation: self.generation + 1,
@@ -30,7 +36,7 @@ impl Gallery {
         };
     }
     pub fn incoming(&mut self, message: &chat_service::Message) {
-        if self.items.is_empty() && !self.loading && !self.done {
+        if self.items.is_empty() && self.files.is_empty() && !self.loading && !self.done {
             return;
         }
         let message = Arc::new(message.clone());
@@ -41,9 +47,6 @@ impl Gallery {
             .chain(&message.extra_images)
             .enumerate()
         {
-            if matches!(image, Media::File { .. }) {
-                continue;
-            }
             let id = format!("{}/{j}", message.id);
             if self.seen.insert(id.clone()) {
                 items.push(GalleryItem {
@@ -53,12 +56,20 @@ impl Gallery {
                 });
             }
         }
-        self.items.splice(..0, items);
+        let (files, media): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|item| matches!(item.image, Media::File { .. }));
+        self.files.splice(..0, files);
+        self.items.splice(..0, media);
     }
     fn accept(&mut self, page: GalleryPage) {
         for item in page.items {
             if self.seen.insert(item.id.clone()) {
-                self.items.push(item)
+                if matches!(item.image, Media::File { .. }) {
+                    self.files.push(item)
+                } else {
+                    self.items.push(item)
+                }
             }
         }
         self.done = page
@@ -68,10 +79,30 @@ impl Gallery {
         self.before = page.before;
     }
 }
+pub(crate) fn hydrate_files(items: &mut [GalleryItem], details: &[(String, String, u64)]) {
+    for item in items {
+        if let Media::File {
+            source: chat_service::FileSource::Remote(id),
+            name,
+            size,
+        } = &mut item.image
+            && let Some((_, title, bytes)) = details.iter().find(|(key, _, _)| key == id)
+        {
+            if !title.is_empty() {
+                name.clone_from(title);
+            }
+            if *bytes > 0 {
+                *size = *bytes;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Layers {
     pub editing: Option<(Id, usize)>,
     pub galleries: HashSet<Id>,
+    pub file_filters: HashMap<Id, String>,
     pub images: HashMap<Id, Viewer>,
     videos: HashMap<String, Arc<tempfile::TempPath>>,
     #[cfg(windows)]
@@ -108,6 +139,7 @@ impl Layers {
         if self.player.as_ref().is_some_and(|v| v.window == id) {
             self.player = None;
         }
+        self.file_filters.remove(&id);
         self.galleries.remove(&id);
         self.images.remove(&id);
     }
@@ -125,6 +157,7 @@ pub struct Viewer {
 pub enum Action {
     Paste(Id),
     Gallery(Id),
+    Files(Id, Option<String>),
     More(u64, usize),
     Page(u64, usize, u64, Result<GalleryPage, String>),
     Show(Id, Media),
@@ -167,6 +200,17 @@ impl App {
             {
                 return self.update(Msg::Paste(self.index(id)));
             }
+            Action::Files(id, query) if self.layers.galleries.contains(&id) => {
+                if let Some(q) = query {
+                    self.layers.file_filters.insert(id, q);
+                } else {
+                    self.layers.file_filters.remove(&id);
+                    let i = self.index(id);
+                    if self.chats[i].gallery.items.is_empty() {
+                        return self.media_action(Action::More(epoch, i));
+                    }
+                }
+            }
             Action::Gallery(id) => {
                 if matches!(self.desktop.panel,Some((w,crate::app::desktop::Panel::Info(_),_)) if w==id)
                 {
@@ -191,12 +235,34 @@ impl App {
                 let key = chat.id.clone();
                 let service = self.active.service.clone();
                 return Task::perform(
-                    async move { service.gallery(&key, before.as_deref()).await },
+                    async move {
+                        let mut page = service.gallery(&key, before.as_deref()).await?;
+                        let ids: Vec<_> = page
+                            .items
+                            .iter()
+                            .filter_map(|item| match &item.image {
+                                Media::File {
+                                    source: chat_service::FileSource::Remote(id),
+                                    name,
+                                    size,
+                                } if *size == 0 || name == "Attachment" => Some(id.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        if !ids.is_empty() {
+                            let details = service.file_details(&key, &ids).await;
+                            hydrate_files(&mut page.items, &details);
+                        }
+                        Ok(page)
+                    },
                     move |r| Msg::View(Action::Page(epoch, i, generation, r)),
                 );
             }
             Action::Page(e, i, generation, result) if e == epoch => {
-                let visible = self.layers.galleries.iter().any(|id| self.index(*id) == i);
+                let visible =
+                    self.layers.galleries.iter().any(|id| {
+                        self.index(*id) == i && !self.layers.file_filters.contains_key(id)
+                    });
                 let gallery = &mut self.chats[i].gallery;
                 if gallery.generation != generation {
                     return Task::none();
@@ -254,6 +320,7 @@ impl App {
                     return Task::none();
                 }
                 if self.layers.images.remove(&id).is_none() {
+                    self.layers.file_filters.remove(&id);
                     self.layers.galleries.remove(&id);
                 }
                 return self.read(self.index(id));

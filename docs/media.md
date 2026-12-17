@@ -14,6 +14,8 @@ See [file preparation](../src/prepare.rs), [attachment editing](../src/app/uploa
 
 Open the gallery from the chat header. The [gallery service](https://groupme-js.github.io/GroupMeCommunityDocs/api/conversations/gallery/) pages independently from message history using the oldest gallery timestamp. The local Blue Ridge Crew fixture has more than 100 gallery entries to exercise scrolling.
 
+Select **Files** to filter loaded documents by name. **Load older files** requests another shared gallery page, which might contain only photos or videos. Use the download icon to choose where to save a copy, or **Message** to open the original post. In Blue Ridge Crew and Jules Rivera, try filtering for “route”. The attachment with unavailable details simulates an expired file.
+
 Click an image, GIF or photo avatar to open the same [viewer](../src/viewer.rs). Use the wheel, zoom buttons or two-finger pinch on supported touchscreens. Drag to pan and click the percentage to reset. The viewer requests the original image and bypasses chat thumbnail downsampling for stills. Tap once to toggle the caption. **Jump to message** appears when that message is in the open conversation's loaded history. The download button saves the original file. Escape returns to the gallery or conversation.
 
 ## Video playback
