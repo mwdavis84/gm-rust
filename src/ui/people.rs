@@ -300,6 +300,7 @@ impl App {
             Panel::Recipient(picker) => {
                 ("New direct message", self.recipient_picker(id, picker, p))
             }
+            Panel::Pinned(i) => ("Pinned messages", self.pinned_panel(id, *i, p)),
             Panel::Plans(i) => self.plans_dialog(id, *i, p),
             Panel::Profile(u) | Panel::Detailed(u, ..) => {
                 let details = if let Panel::Detailed(_, result, _) = which {

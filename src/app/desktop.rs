@@ -23,6 +23,7 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
     Ok(Inbox { rows, warning })
 }
 pub enum Panel {
+    Pinned(usize),
     Add(usize, iced::Point),
     Safety(Box<safety::Dialog>),
     Info(usize),

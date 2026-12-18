@@ -19,6 +19,7 @@ struct Thread {
 pub struct LocalService {
     featured_group: String,
     me: Mutex<User>,
+    pinned: Mutex<std::collections::HashMap<String, Vec<String>>>,
     user_id: String,
     campus_profile: Mutex<campus::Settings>,
     chat_pins: Mutex<Vec<String>>,
@@ -219,6 +220,58 @@ impl ChatService for LocalService {
             t.info.unread = 0;
             Ok(())
         });
+    }
+    fn supports_message_pins(&self) -> bool {
+        true
+    }
+    async fn message_pins(&self, id: &str) -> Result<Vec<PinnedMessage>> {
+        self.with_thread(id, |t| {
+            let pins = self.pinned.lock().unwrap();
+            Ok(pins
+                .get(id)
+                .into_iter()
+                .flatten()
+                .map(|mid| {
+                    let m = t
+                        .messages
+                        .iter()
+                        .find(|m| m.id == *mid && m.kind != MessageKind::Deleted);
+                    PinnedMessage {
+                        id: mid.clone(),
+                        author: m.map_or_else(String::new, |m| m.author.name.clone()),
+                        text: m.map_or_else(String::new, |m| m.body.clone()),
+                        deleted: m.is_none(),
+                    }
+                })
+                .collect())
+        })
+    }
+    async fn set_message_pin(&self, id: &str, mid: &str, pin: bool) -> Result<()> {
+        self.with_thread(id, |t| {
+            if t.group
+                .as_ref()
+                .is_some_and(|g| g.announcement && !g.admin(&self.user_id))
+            {
+                return Err("Only admins can change these pins.".into());
+            }
+            let mut pins = self.pinned.lock().unwrap();
+            let list = pins.entry(id.into()).or_default();
+            if pin {
+                if !t
+                    .messages
+                    .iter()
+                    .any(|m| m.id == mid && m.kind == MessageKind::Normal)
+                {
+                    return Err("Message unavailable.".into());
+                }
+                if !list.iter().any(|m| m == mid) {
+                    list.insert(0, mid.into());
+                }
+            } else {
+                list.retain(|m| m != mid);
+            }
+            Ok(())
+        })
     }
     async fn direct(&self, u: &User) -> Result<Conversation> {
         if u.id == self.user_id {

@@ -57,6 +57,7 @@ impl Chat {
             return;
         }
         self.erased.insert(mid.to_owned());
+        self.pins.deleted(mid);
         self.gallery.refresh();
         if self.reply.as_ref().is_some_and(|r| r.id == mid) {
             self.reply = None
@@ -90,9 +91,11 @@ impl Chat {
                 && !target.is_empty()
             {
                 self.erased.insert(target.clone());
+                self.pins.deleted(target);
             }
             if e.kind == Kind::Deleted {
                 self.erased.insert(e.id.clone());
+                self.pins.deleted(&e.id);
             }
             let collapsible = matches!(e.kind, Kind::Joined | Kind::Left | Kind::Removed);
             if let Some(start) = head

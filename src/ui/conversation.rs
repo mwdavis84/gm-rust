@@ -158,6 +158,7 @@ impl App {
         container(column![
             container(header).padding([14, if compact { 8 } else { 16 }]),
             line(p),
+            self.pin_banner(id, i, p),
             container(
                 container(column![
                     history,

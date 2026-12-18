@@ -166,6 +166,15 @@ impl ChatService for api::Session {
     async fn preview(&self, url: &str) -> Option<LinkPreview> {
         self.fetch_preview(url).await
     }
+    fn supports_message_pins(&self) -> bool {
+        true
+    }
+    async fn message_pins(&self, id: &str) -> Result<Vec<PinnedMessage>> {
+        self.pinned_messages(id).await
+    }
+    async fn set_message_pin(&self, id: &str, mid: &str, pin: bool) -> Result<()> {
+        self.update_pin(id, mid, pin).await
+    }
     async fn directs(&self) -> Result<Vec<Conversation>> {
         self.fetch_directs().await
     }

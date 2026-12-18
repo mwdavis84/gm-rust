@@ -9,6 +9,7 @@ mod downloads;
 mod inbox;
 mod management;
 mod media;
+mod message_pins;
 mod messages;
 mod plans;
 mod previews;

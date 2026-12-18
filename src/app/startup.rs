@@ -276,6 +276,16 @@ impl App {
             let line = "A message with several lines of text :gm_0_0: and a longer thought that wraps around. ";
             let _ = app.update(Msg::Draft(0, line.repeat(5)));
             focus_at(0, false, compose::Display::new(&app.chats[0].draft).len())
+        } else if capture
+            && !app.chats.is_empty()
+            && std::env::args().any(|a| a == "--local")
+            && std::env::args().any(|a| a == "--message-pins")
+        {
+            app.pin_messages(if std::env::args().any(|a| a == "--list-pins") {
+                message_pins::Op::Open(main, 0)
+            } else {
+                message_pins::Op::Refresh(0)
+            })
         } else if capture && std::env::args().any(|s| s == "--emoji") {
             app.update(Msg::Draft(0, ":gm_0_0:".into()))
         } else if capture && std::env::args().any(|s| s == "--gallery") {

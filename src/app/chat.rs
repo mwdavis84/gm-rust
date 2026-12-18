@@ -106,6 +106,7 @@ pub struct Chat {
     pub rendering: bool,
     pub edit_error: String,
     pub board: planning::Board,
+    pub pins: message_pins::Pins,
     pub admin_busy: bool,
     pub details: Option<chat_service::GroupInfo>,
     pub archived: bool,
