@@ -1,6 +1,8 @@
 mod agenda;
 mod alerts;
 mod attachments;
+mod map;
+
 mod body;
 mod campus;
 mod choices;

@@ -220,8 +220,47 @@ pub struct SharedGroup {
     pub name: String,
     pub photo: Option<String>,
 }
+/// A manually selected static location. No device tracking or geocoding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    name: String,
+    latitude: f64,
+    longitude: f64,
+}
+impl Place {
+    pub fn new(name: &str, lat: f64, lng: f64) -> Result<Self> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("Enter a place name.".into());
+        }
+        if !(-90.0..=90.0).contains(&lat) {
+            return Err("Latitude must be between −90 and 90.".into());
+        }
+        if !(-180.0..=180.0).contains(&lng) {
+            return Err("Longitude must be between −180 and 180.".into());
+        }
+        Ok(Self {
+            name: name.into(),
+            latitude: lat,
+            longitude: lng,
+        })
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn lat(&self) -> f64 {
+        self.latitude
+    }
+    pub fn lng(&self) -> f64 {
+        self.longitude
+    }
+    pub fn coordinates(&self) -> String {
+        format!("{}, {}", self.latitude, self.longitude)
+    }
+}
 #[derive(Clone, Default)]
 pub struct Draft {
+    pub place: Option<Place>,
     pub reply: Option<Reply>,
     pub body: String,
     pub images: Vec<Media>,
@@ -279,6 +318,7 @@ pub enum MessageKind {
 #[derive(Clone)]
 pub struct Message {
     pub source_guid: Option<String>,
+    pub place: Option<Place>,
     pub other_attachment: bool,
     pub kind: MessageKind,
     pub reply: Option<Reply>,
@@ -473,6 +513,9 @@ pub trait ChatService: Send + Sync {
     async fn download_file(&self, _chat: &str, _file: &str) -> Result<Bytes> {
         Err("File unavailable".into())
     }
+    fn supports_pins(&self) -> bool {
+        false
+    }
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
     }
@@ -548,6 +591,7 @@ pub trait ChatService: Send + Sync {
 impl Message {
     pub fn tombstone(&mut self) {
         self.kind = MessageKind::Deleted;
+        self.place = None;
         self.other_attachment = false;
         self.body = "Message deleted".into();
         self.reply = None;

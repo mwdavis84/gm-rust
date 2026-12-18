@@ -135,6 +135,7 @@ impl chat_service::ChatService for AnotherService {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
             source_guid: None,
+            place: None,
             other_attachment: false,
             kind: Default::default(),
             reply: None,

@@ -247,3 +247,5 @@ fn event_types_and_deleted_posts_do_not_depend_on_english_strings() {
         K::Normal
     );
 }
+
+mod locations;

@@ -32,6 +32,8 @@ impl App {
             .unwrap_or_else(|| "Open conversation".into());
         let preview = if !c.draft.trim().is_empty() {
             clip(c.draft.trim(), 26).replace(['\n', '\r'], " ")
+        } else if let Some(pin) = &c.pin {
+            clip(pin.name(), 26)
         } else if !c.attachments.is_empty() {
             "Attachment".into()
         } else if c.reply.is_some() {
@@ -391,7 +393,12 @@ impl App {
                         self.dark,
                         c.revision,
                         c.unread,
-                        (&c.draft, !c.attachments.is_empty(), c.reply.is_some()),
+                        (
+                            &c.draft,
+                            !c.attachments.is_empty(),
+                            c.reply.is_some(),
+                            c.pin.as_ref().map(|p| p.name()),
+                        ),
                         self.layout().rank(c).is_some(),
                         self.organization.menu == Some(i),
                         self.desktop.open && self.current == i,

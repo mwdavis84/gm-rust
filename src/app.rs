@@ -11,6 +11,7 @@ pub mod invites;
 pub mod manage;
 mod navigation;
 pub mod organization;
+pub mod pins;
 pub mod planning;
 pub mod presence;
 mod preview;
@@ -72,6 +73,7 @@ impl Account {
 
 #[derive(Clone)]
 pub enum Msg {
+    Pin(pins::Op),
     Organize(organization::Change),
     Alerts(alerts::Edit),
     Plan(Box<planning::Op>),
@@ -853,6 +855,7 @@ impl App {
                 let i = self.index(id);
                 return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
+            Msg::Pin(op) => self.pin_action(op),
             #[cfg(windows)]
             Msg::Camera(id, i) if self.showing(id, i) && self.active.caps.images => {
                 return self.take_photo(id, i);
