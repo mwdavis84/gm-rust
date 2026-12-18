@@ -240,3 +240,5 @@ async fn compression_requires_approval_and_only_affects_the_correct_draft() {
     assert!(bytes.len() <= chat_service::MAX_IMAGE_BYTES);
     assert_eq!(image::load_from_memory(&original).unwrap().width(), 10001);
 }
+
+mod voice_notes;

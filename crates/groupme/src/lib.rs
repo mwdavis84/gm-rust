@@ -277,6 +277,7 @@ impl api::Session {
                         kind: Default::default(),
                         reply: None,
                         links: vec![],
+                        voice_notes: vec![],
                         id: s.last_message_id?,
                         timestamp: s.last_message_created_at?,
                         author: User {

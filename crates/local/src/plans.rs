@@ -274,6 +274,7 @@ impl LocalService {
                 timestamp: now.timestamp(),
                 body: plan.title.clone(),
                 media: None,
+                voice_notes: vec![],
                 reactions: vec![],
                 mentions: vec![],
                 extra_images: vec![],

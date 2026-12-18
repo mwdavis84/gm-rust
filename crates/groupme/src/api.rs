@@ -136,7 +136,14 @@ pub struct Attachment {
     poll_id: Option<Value>,
     reply_id: Option<String>,
     base_reply_id: Option<String>,
+    #[serde(default, deserialize_with = "string_value")]
     url: Option<String>,
+    #[serde(default, deserialize_with = "string_value")]
+    transcript_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peaks: Option<Value>,
     preview_url: Option<String>,
     #[serde(default, deserialize_with = "string_value")]
     title: Option<String>,

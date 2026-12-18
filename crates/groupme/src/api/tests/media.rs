@@ -260,3 +260,5 @@ async fn document_upload_waits_for_id_and_download_uses_originating_group() {
     );
     worker.join().unwrap();
 }
+
+mod voice_notes;

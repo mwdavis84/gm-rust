@@ -453,6 +453,7 @@ impl ChatService for LocalService {
                 kind: MessageKind::Normal,
                 reply: draft.reply,
                 links: vec![],
+                voice_notes: vec![],
                 id: format!(
                     "{id}-{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()

@@ -276,8 +276,17 @@ pub enum MessageKind {
     Deleted,
     Deletion(String),
 }
+/// Display metadata only. Media and transcript URLs stay out of the UI.
+#[derive(Clone, Default)]
+pub struct VoiceNote {
+    pub seconds: Option<u32>,
+    pub peaks: Vec<u8>,
+    pub audio_link: bool,
+    pub transcript_link: bool,
+}
 #[derive(Clone)]
 pub struct Message {
+    pub voice_notes: Vec<VoiceNote>,
     pub source_guid: Option<String>,
     pub other_attachment: bool,
     pub kind: MessageKind,
@@ -552,6 +561,7 @@ impl Message {
         self.body = "Message deleted".into();
         self.reply = None;
         self.links.clear();
+        self.voice_notes.clear();
         self.media = None;
         self.extra_images.clear();
         self.reactions.clear();

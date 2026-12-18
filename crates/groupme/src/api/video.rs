@@ -28,6 +28,7 @@ fn video_key(value: &str) -> Option<String> {
 
 pub(super) fn hide_duplicate_links(
     media: &[chat_service::Media],
+    voice_urls: &std::collections::HashSet<String>,
     body: &mut String,
     links: &mut Vec<chat_service::LinkPreview>,
     mentions: &mut Vec<chat_service::Mention>,
@@ -39,10 +40,14 @@ pub(super) fn hide_duplicate_links(
             _ => None,
         })
         .collect();
-    if keys.is_empty() {
+    if keys.is_empty() && voice_urls.is_empty() {
         return;
     }
-    let duplicate = |url: &str| video_key(url).is_some_and(|key| keys.contains(&key));
+    let duplicate = |url: &str| {
+        (!voice_urls.is_empty()
+            && super::messages::voice_key(url).is_some_and(|k| voice_urls.contains(&k)))
+            || video_key(url).is_some_and(|key| keys.contains(&key))
+    };
     links.retain(|link| !duplicate(&link.url));
     let mut finder = linkify::LinkFinder::new();
     finder.kinds(&[linkify::LinkKind::Url]);

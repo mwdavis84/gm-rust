@@ -7,6 +7,52 @@ use iced::widget::column;
 use iced::widget::responsive;
 pub(super) const GALLERY: &str = "M2 7v13q0 2 2 2h14M6 3h16v15H6ZM6 14l5-5 4 4 2-2 5 5M17 7h.01";
 const DOCUMENT: &str = "M6 2h8l5 5v15H5V2h1M14 2v6h5M9 12h6M9 16h5";
+pub(super) fn voice_card(note: &chat_service::VoiceNote, p: Colors) -> View<'static> {
+    let mut heading = row![
+        icon(
+            "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6",
+            p.blue,
+            20.,
+            false
+        ),
+        text("Voice note").size(15).font(font(true)).color(p.ink),
+        space().width(Fill)
+    ]
+    .align_y(Center)
+    .spacing(7);
+    if let Some(s) = note.seconds {
+        heading = heading.push(
+            text(format!("{}:{:02}", s / 60, s % 60))
+                .size(14)
+                .color(p.muted),
+        );
+    }
+    let mut body = column![heading].spacing(8);
+    if !note.peaks.is_empty() {
+        let mut wave = row![].spacing(3).height(30).align_y(Center);
+        for peak in &note.peaks {
+            wave = wave.push(
+                container(space())
+                    .width(Fill)
+                    .height(3. + 0.26 * f32::from(*peak))
+                    .style(panel(p.blue, 3.)),
+            );
+        }
+        body = body.push(wave.width(Fill));
+    }
+    let help = match (note.audio_link, note.transcript_link) {
+        (true, true) => "Preview only. Open GroupMe for audio or the transcript.",
+        (true, false) => "Preview only. Open GroupMe to listen.",
+        (false, true) => "Audio unavailable here. Check GroupMe for the transcript.",
+        (false, false) => "Audio unavailable. No transcript was provided.",
+    };
+    container(body.push(text(help).size(14).color(p.muted)))
+        .width(Fill)
+        .max_width(295)
+        .padding(13)
+        .style(panel(p.field, 12.))
+        .into()
+}
 const PLAY: &str = "M7 4v16l13-8Z";
 const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";

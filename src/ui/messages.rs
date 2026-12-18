@@ -109,6 +109,9 @@ impl App {
         for m in e.media.iter().chain(&e.extra_images) {
             content = content.push(self.message_media(id, i, m, e, p));
         }
+        for note in &e.voice_notes {
+            content = content.push(attachments::voice_card(note, p));
+        }
         for url in e
             .urls
             .iter()

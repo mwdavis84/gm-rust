@@ -16,6 +16,7 @@ impl Entry {
         self.media = None;
         self.extra_images.clear();
         self.links.clear();
+        self.voice_notes.clear();
         self.urls.clear();
         self.mentions.clear();
         self.reactions.clear();

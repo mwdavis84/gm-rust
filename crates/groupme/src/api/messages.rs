@@ -1,4 +1,59 @@
 use super::*;
+pub(super) fn voice_key(value: &str) -> Option<String> {
+    let mut url = url::Url::parse(value).ok()?;
+    url.set_fragment(None);
+    Some(original(url.into()))
+}
+impl Attachment {
+    fn voice_note(&self) -> chat_service::VoiceNote {
+        let seconds = self
+            .duration
+            .as_ref()
+            .and_then(Value::as_f64)
+            .filter(|n| *n > 0. && *n <= 86400.)
+            .map(|n| n.ceil() as u32);
+        // Keep the maximum amplitude in each bucket, capped at 32 bars.
+        let encoded = self
+            .peaks
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|s| s.len() <= 65536)
+            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+        let peaks = encoded
+            .as_ref()
+            .or(self.peaks.as_ref())
+            .and_then(Value::as_array)
+            .filter(|a| !a.is_empty())
+            .and_then(|samples| {
+                samples
+                    .chunks(samples.len().div_ceil(32))
+                    .map(|chunk| {
+                        let mut peak = 0f64;
+                        for value in chunk {
+                            let n = value.as_f64()?;
+                            if !(0.0..=1.0).contains(&n) {
+                                return None;
+                            }
+                            peak = peak.max(n);
+                        }
+                        Some((peak * 100.).round() as u8)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .unwrap_or_default();
+        let present = |s: &Option<String>| {
+            s.as_deref()
+                .and_then(|s| url::Url::parse(s).ok())
+                .is_some_and(|u| u.scheme() == "https" && u.has_host())
+        };
+        chat_service::VoiceNote {
+            seconds,
+            peaks,
+            audio_link: present(&self.url),
+            transcript_link: present(&self.transcript_url),
+        }
+    }
+}
 impl Post {
     pub fn message(self, me: &str, default: &Icon) -> Message {
         use chat_service::MessageKind as K;
@@ -56,6 +111,20 @@ impl Post {
         let mut images = vec![];
         let mut other_attachment = false;
         let mut links = vec![];
+        let mut voice_notes = Vec::new();
+        // Media can also appear as ordinary links, pictures or thumbnails.
+        // Do not let those paths fetch unverified audio or transcript URLs.
+        let voice_urls: std::collections::HashSet<_> = self
+            .attachments
+            .iter()
+            .filter(|a| a.kind == "audio")
+            .flat_map(|a| [&a.url, &a.transcript_url])
+            .flatten()
+            .filter_map(|s| voice_key(s))
+            .collect();
+        let private = |s: &str| {
+            !voice_urls.is_empty() && voice_key(s).is_some_and(|key| voice_urls.contains(&key))
+        };
         let mut reply = None;
         let mut mentions = vec![];
         for item in self.attachments.iter().filter(|a| a.kind == "mentions") {
@@ -70,7 +139,15 @@ impl Post {
                 }
             }
         }
-        for item in self.attachments {
+        for mut item in self.attachments {
+            if item.kind != "audio" {
+                if item.url.as_deref().is_some_and(private) {
+                    continue;
+                }
+                if item.preview_url.as_deref().is_some_and(private) {
+                    item.preview_url = None;
+                }
+            }
             match item.kind.as_str() {
                 "image" if item.url.is_some() || item.preview_url.is_some() => images.push(
                     Media::Remote(original(item.url.or(item.preview_url).unwrap())),
@@ -91,6 +168,10 @@ impl Post {
                         .and_then(|n| n.as_u64().or_else(|| n.as_str()?.parse().ok()))
                         .unwrap_or(0),
                 }),
+                "audio" => {
+                    other_attachment = true;
+                    voice_notes.push(item.voice_note());
+                }
                 "emoji" => {
                     let marker = item
                         .placeholder
@@ -144,7 +225,7 @@ impl Post {
                 }
             }
         }
-        video::hide_duplicate_links(&images, &mut body, &mut links, &mut mentions);
+        video::hide_duplicate_links(&images, &voice_urls, &mut body, &mut links, &mut mentions);
         let mut seen = std::collections::HashSet::new();
         let mut reactions: Vec<Reaction> = vec![];
         let mut add = |icon: Icon, users: Vec<String>| {
@@ -177,11 +258,12 @@ impl Post {
             kind,
             reply,
             links,
+            voice_notes,
             id: self.id,
             author: User {
                 id: self.user_id.or(self.sender_id).unwrap_or_default(),
                 name: self.name.unwrap_or_else(|| "GroupMe".into()),
-                photo: self.avatar_url.map(original),
+                photo: self.avatar_url.filter(|s| !private(s)).map(original),
             },
             timestamp: self.created_at,
             body,

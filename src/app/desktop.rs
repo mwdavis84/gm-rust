@@ -107,6 +107,8 @@ impl Entry {
         if self.body.trim().is_empty() {
             if let Some(Media::File { name, .. }) = &self.media {
                 name.clone()
+            } else if !self.voice_notes.is_empty() {
+                "Voice note".into()
             } else if matches!(self.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()
             } else {
@@ -282,6 +284,8 @@ impl App {
         let content = if m.body.trim().is_empty() {
             if let Some(Media::File { name, .. }) = &m.media {
                 name.clone()
+            } else if !m.voice_notes.is_empty() {
+                "Voice note".into()
             } else if matches!(m.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()
             } else {
