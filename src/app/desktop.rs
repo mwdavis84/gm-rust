@@ -30,6 +30,7 @@ pub enum Panel {
     Plans(usize),
     Invite(Box<invites::Dialog>),
     Account,
+    Discovery(Box<discovery::Browser>),
     Profile(User),
     Members(usize),
     Detailed(

@@ -135,6 +135,12 @@ impl ChatService for api::Session {
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.list(true).await
     }
+    async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
+        self.discover_groups(q).await
+    }
+    async fn discovery_preview(&self, id: &str) -> Result<Listing> {
+        self.preview_group(id).await
+    }
     async fn mark_read(&self, id: &str, last: &str) {
         self.remember(id, last).await
     }

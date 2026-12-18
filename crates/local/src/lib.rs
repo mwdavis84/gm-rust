@@ -16,6 +16,7 @@ struct Thread {
     messages: Vec<Message>,
 }
 pub struct LocalService {
+    featured_group: String,
     me: Mutex<User>,
     user_id: String,
     campus_profile: Mutex<campus::Settings>,
@@ -134,6 +135,69 @@ impl ChatService for LocalService {
                 ..t.info.clone()
             })
             .collect())
+    }
+    async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
+        if q.directory == Directory::Nearby && q.point.is_none() {
+            return Err("Choose a location first.".into());
+        }
+        let mut groups: Vec<_> = [
+            "Summit hiking club",
+            "Campus cycling",
+            "Neighborhood garden",
+            "Blue Ridge Crew",
+            "Saturday runners",
+            "Birding circle",
+            "River cleanup",
+            "Museum nights",
+            "Lake kayaking",
+            "Coffee and books",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| Listing {
+            id: if i == 3 {
+                self.featured_group.clone()
+            } else {
+                format!("fixture-{i}")
+            },
+            name: name.into(),
+            count: Some(128 - i as u64 * 11),
+            category: if i == 1 {
+                "Campus"
+            } else if q.directory == Directory::Nearby {
+                "Nearby"
+            } else if i % 2 == 0 {
+                "Popular"
+            } else {
+                "Trending"
+            },
+            description: if i == 0 {
+                "Join weekend day hikes around the Blue Ridge. All experience levels welcome."
+            } else {
+                "Local meetups, shared plans and conversation."
+            }
+            .into(),
+            pending: i == 2,
+            approval: i == 0,
+            ..Default::default()
+        })
+        .filter(|g| g.name.to_lowercase().contains(&q.keyword.to_lowercase()))
+        .collect();
+        if q.directory == Directory::Trending {
+            groups.reverse();
+        }
+        let next = (groups.len() > q.offset + 5).then_some(q.offset + 5);
+        Ok(DiscoveryPage {
+            groups: groups.into_iter().skip(q.offset).take(5).collect(),
+            next,
+        })
+    }
+    async fn discovery_preview(&self, id: &str) -> Result<Listing> {
+        Ok(Listing {
+            id: id.into(),
+            question: (id == "fixture-0").then(|| "What’s your favorite local trail?".into()),
+            ..Default::default()
+        })
     }
     async fn mark_read(&self, id: &str, _last: &str) {
         let _ = self.with_thread(id, |t| {

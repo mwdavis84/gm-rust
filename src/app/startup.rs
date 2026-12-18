@@ -100,6 +100,11 @@ impl App {
                 app.organization.menu = Some(0);
             }
         }
+        let capture_delay = if capture && std::env::args().any(|a| a == "--discover") {
+            2000
+        } else {
+            600
+        };
         let task = open.then(move |id| {
             if capture {
                 Task::perform(
@@ -111,7 +116,7 @@ impl App {
                         } else if std::env::args().any(|s| s == "--invitation") {
                             1800
                         } else {
-                            600
+                            capture_delay
                         },
                     )),
                     |_| Msg::Capture,
@@ -157,7 +162,12 @@ impl App {
         {
             app.preview_calendar();
         }
-        let preview = if capture && std::env::args().any(|s| s == "--picker") {
+        let preview = if capture
+            && std::env::args().any(|a| a == "--local")
+            && std::env::args().any(|a| a == "--discover")
+        {
+            app.discover(discovery::Op::Open)
+        } else if capture && std::env::args().any(|s| s == "--picker") {
             app.update(Msg::Picker(main, None))
         } else if capture
             && std::env::args().any(|s| s == "--local")

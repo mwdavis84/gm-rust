@@ -328,6 +328,7 @@ impl Default for LocalService {
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
+            featured_group: threads[0].info.id.clone(),
             user_id: me.id.clone(),
             me: Mutex::new(me),
             campus_profile: Mutex::new(campus::Settings {
