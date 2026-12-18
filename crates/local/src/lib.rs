@@ -18,6 +18,8 @@ struct Thread {
 pub struct LocalService {
     me: Mutex<User>,
     user_id: String,
+    showcase: Mutex<Showcase>,
+    link_counter: std::sync::atomic::AtomicU64,
     campus_profile: Mutex<campus::Settings>,
     threads: Mutex<Vec<Thread>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
@@ -109,6 +111,41 @@ impl ChatService for LocalService {
     }
     async fn profile(&self) -> Result<User> {
         Ok(self.me.lock().unwrap().clone())
+    }
+    async fn change_sharing(
+        &self,
+        previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        let mut value = self.showcase.lock().unwrap();
+        if value.share != previous {
+            return Err("Sharing changed. Reopen your profile.".into());
+        }
+        value.share = if previous.is_some() {
+            None
+        } else {
+            let n = self
+                .link_counter
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(format!("https://groupme.com/contact/000000/FixtureOnly{n}"))
+        };
+        Ok(value.clone())
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        Ok(self.showcase.lock().unwrap().clone())
+    }
+    async fn save_showcase(&self, patch: ShowcasePatch) -> Result<Showcase> {
+        patch.validate()?;
+        let mut saved = self.showcase.lock().unwrap();
+        if let Some(v) = patch.bio {
+            saved.bio = Some(v);
+        }
+        if let Some(v) = patch.song {
+            saved.song = Some(v);
+        }
+        if let Some(v) = patch.gallery {
+            saved.gallery = Some(v);
+        }
+        Ok(saved.clone())
     }
     async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
         let mut me = self.me.lock().unwrap();

@@ -282,6 +282,7 @@ impl App {
     }
     pub(super) fn dialog<'a>(&'a self, id: Id, which: &'a Panel, t: f32, p: Colors) -> View<'a> {
         let (title, body): (&str, View<'_>) = match which {
+            Panel::Account if self.desktop.account.details.is_some() => self.showcase(p),
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
             Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
             Panel::Info(i) => {
@@ -479,11 +480,12 @@ impl App {
                 if f.photo.is_some() {
                     photos = photos.push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
                 }
+                use crate::app::profile::details::{Op, msg};
                 let mut content=column![
                     text("This changes your GroupMe account. Group nicknames and group-specific pictures stay the same.").color(p.muted).size(14),
                     container(column![preview,text(f.name.trim()).size(18).font(font(true)).color(p.ink).center(),photos].spacing(7).align_x(Center)).padding(12).center_x(Fill).style(panel(p.field,10.)),
                     text("Display name").size(13).font(font(true)).color(p.ink),
-                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15)
+                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15),line(p),manage::settings::destination("M4 4h16v16H4ZM4 16l5-6 4 4 3-3 4 5","Bio, song & photos",msg(Op::Open(false)),p,false),manage::settings::destination("M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h4v4h-7Z","Share profile",msg(Op::Open(true)),p,false)
                 ].spacing(10);
                 if !f.error.is_empty() {
                     content = content.push(text(&f.error).size(14).color(p.ink));

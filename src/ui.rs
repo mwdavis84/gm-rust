@@ -1,3 +1,5 @@
+mod showcase;
+
 mod agenda;
 mod alerts;
 mod attachments;

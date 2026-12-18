@@ -9,7 +9,7 @@ const DELETE: &str = "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
 const REMOVE: &str = "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21v-2a7 5 0 0 1 12-3M16 12h6";
 const ROLE: &str = "M12 3l8 3v6q0 6-8 10-8-4-8-10V6ZM8 12l3 3 5-6";
 
-pub(super) fn destination(
+pub(in crate::ui) fn destination(
     path: &str,
     label: &str,
     msg: Msg,

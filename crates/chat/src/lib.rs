@@ -7,6 +7,8 @@ pub use bytes::Bytes;
 pub use groups::*;
 pub mod campus;
 pub use plans::*;
+mod showcase;
+pub use showcase::*;
 use std::sync::Arc;
 
 pub type Service = Arc<dyn ChatService>;
@@ -405,6 +407,18 @@ pub trait ChatService: Send + Sync {
         Err("Calendar and polls unavailable".into())
     }
     async fn profile(&self) -> Result<User>;
+    async fn change_sharing(
+        &self,
+        _previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        Err("Sharing unavailable.".into())
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        Err("Profile unavailable".into())
+    }
+    async fn save_showcase(&self, _patch: ShowcasePatch) -> Result<Showcase> {
+        Err("Profile editing unavailable".into())
+    }
     async fn update_profile(&self, _name: Option<String>, _avatar: Option<Bytes>) -> Result<User> {
         Err("Account profile editing unavailable".into())
     }

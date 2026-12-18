@@ -1,6 +1,6 @@
 use super::*;
 mod admission;
-mod settings;
+pub(super) mod settings;
 use crate::app::manage::{Edit, Field, Page};
 use chat_service::{
     GroupChange as Change, GroupInfo, Member, MemberAction as Act, Role, Status, User,

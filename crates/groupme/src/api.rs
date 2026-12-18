@@ -1,6 +1,7 @@
 mod auth;
 mod direct;
 mod files;
+mod showcase;
 
 mod campus;
 mod downloads;
