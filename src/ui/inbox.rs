@@ -421,6 +421,13 @@ impl App {
                 p,
             ));
         }
+        if !self.welcome && self.pending.is_none() && !self.busy {
+            footer = footer.push(action(
+                "Group invitations",
+                Msg::Invite(crate::app::invites::Op::Open(None)),
+                p,
+            ));
+        }
         if self.pending.is_some() || self.previous.is_some() {
             let user = &self.pending.as_ref().unwrap_or(&self.active).me;
             footer = footer.push(

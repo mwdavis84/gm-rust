@@ -91,7 +91,11 @@ impl App {
                 self.search.clear();
                 self.organization.activate(&self.active.me.id, &self.chats);
                 self.status = inbox.warning;
-                return Task::batch([self.sidebar.jump(0.), self.close_popouts()]);
+                return Task::batch([
+                    self.sidebar.jump(0.),
+                    self.close_popouts(),
+                    self.open_startup_invite(),
+                ]);
             }
 
             Err(e) => self.status = e,

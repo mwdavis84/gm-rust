@@ -36,6 +36,9 @@ impl App {
         let show = (capture && !std::env::args().any(|s| s == "--empty"))
             || std::env::args().any(|s| s == "--bench-ui");
         let mut app = Self {
+            startup_invite: std::env::args()
+                .skip(1)
+                .find_map(|a| invites::Link::parse(&a)),
             confirm_logout: false,
             welcome: active.me.id.is_empty(),
             legal: None,
@@ -105,6 +108,8 @@ impl App {
                             .any(|s| matches!(s.as_str(), "--video-test" | "--trim-test"))
                         {
                             3100
+                        } else if std::env::args().any(|s| s == "--invitation") {
+                            1800
                         } else {
                             600
                         },
@@ -238,6 +243,23 @@ impl App {
             }
             _ => Task::none(),
         };
-        (app, Task::batch([task, load, preview, extra, tab, resume]))
+        let invitation = if capture
+            && std::env::args().any(|a| a == "--local")
+            && std::env::args().any(|a| a == "--invitation")
+        {
+            if std::env::args().any(|a| a == "--share") {
+                app.invite(invites::Op::Share(0))
+            } else {
+                app.invite(invites::Op::Open(invites::Link::parse(
+                    "https://groupme.com/join_group/900002/FixtureOnly",
+                )))
+            }
+        } else {
+            app.open_startup_invite()
+        };
+        (
+            app,
+            Task::batch([task, load, preview, extra, tab, resume, invitation]),
+        )
     }
 }

@@ -63,6 +63,7 @@ mod composer;
 mod direct_messages_tests;
 mod groups;
 mod history;
+mod invite_links_tests;
 mod media;
 mod notifications;
 mod plans;

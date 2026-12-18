@@ -538,6 +538,7 @@ impl App {
                     .into(),
                 )
             }
+            Panel::Invite(dialog) => self.invitation(dialog, p),
             Panel::Members(i) => self.management(id, *i, p),
             Panel::Campus(f) => ("Campus", self.campus_view(f, p)),
             Panel::Common(u) => {

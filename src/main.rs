@@ -16,6 +16,8 @@ mod preferences;
 mod prepare;
 mod regional;
 #[cfg(windows)]
+mod share;
+#[cfg(windows)]
 mod trim;
 mod ui;
 mod viewer;

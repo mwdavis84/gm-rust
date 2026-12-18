@@ -28,6 +28,7 @@ pub enum Panel {
     Campus(Box<campus::Form>),
     Search(Box<search::Search>),
     Plans(usize),
+    Invite(Box<invites::Dialog>),
     Account,
     Profile(User),
     Members(usize),
@@ -402,7 +403,7 @@ impl App {
         }
         Task::none()
     }
-    fn choose(&mut self, i: usize) -> Task<Msg> {
+    pub(super) fn choose(&mut self, i: usize) -> Task<Msg> {
         self.desktop.panel = None;
         self.search.clear();
         let pos = self

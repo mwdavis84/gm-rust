@@ -5,6 +5,7 @@ mod body;
 mod campus;
 mod conversation;
 mod inbox;
+mod invites;
 mod manage;
 mod message_search;
 mod messages;

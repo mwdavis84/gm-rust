@@ -109,7 +109,11 @@ impl Default for LocalService {
             former: vec![],
             info: Conversation {
                 peer: (kind == Kind::Direct).then(|| user(name).id),
-                id: format!("local-{i}"),
+                id: if i == 0 {
+                    "900001".to_owned()
+                } else {
+                    format!("local-{i}")
+                },
                 name: name.into(),
                 kind,
                 unread,
@@ -228,6 +232,8 @@ impl Default for LocalService {
                     })
                     .collect();
                 t.group = Some(GroupInfo {
+                    share_url: (i == 0)
+                        .then(|| "https://groupme.com/join_group/900001/FixtureOnly".to_owned()),
                     name: t.info.name.clone(),
                     topic: if i == 0 {
                         "Trail plans, photos and weekend meetups".into()

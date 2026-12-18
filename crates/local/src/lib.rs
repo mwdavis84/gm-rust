@@ -226,7 +226,7 @@ impl ChatService for LocalService {
         })
     }
     fn activity_available(&self, id: &str) -> bool {
-        id.starts_with("local-")
+        id.starts_with("local-") || id == "900001"
     }
     async fn share_seen(&self, id: &str, mid: &str) -> Result<()> {
         self.with_thread(id, |t| {

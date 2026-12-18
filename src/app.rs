@@ -7,6 +7,7 @@ pub mod desktop;
 mod events;
 mod files;
 mod history;
+pub mod invites;
 pub mod manage;
 mod navigation;
 pub mod organization;
@@ -82,6 +83,7 @@ pub enum Msg {
     Desk(Command),
     Tab(Id, bool),
     Done,
+    Invite(invites::Op),
     Focused(Id, bool),
     Live(u64, chat_service::Live),
     Campus(Box<campus::Op>),
@@ -177,6 +179,7 @@ pub enum Msg {
 }
 
 pub struct App {
+    startup_invite: Option<invites::Link>,
     pub organization: organization::Organization,
     preferences: Option<crate::preferences::Preferences>,
     pub confirm_logout: bool,
@@ -411,6 +414,7 @@ impl App {
             | Msg::Drop(..)
             | Msg::View(viewer::Action::Paste(_))
                 if self.confirm_logout => {}
+            Msg::Invite(op) => return self.invite(op),
             Msg::Legal(policy) => self.legal = policy,
             Msg::Escape(id) if id == self.main && self.legal.is_some() => self.legal = None,
             Msg::Escape(_) if self.welcome => {}
@@ -501,6 +505,12 @@ impl App {
             }
             Msg::Live(epoch, event) if epoch == self.epoch => return self.live(event),
             Msg::Url(url) => {
+                if invites::sensitive(&url) {
+                    if self.welcome {
+                        return Task::none();
+                    }
+                    return self.invite(invites::Op::Open(invites::Link::parse(&url)));
+                }
                 if let Some(u) = crate::ui::web_url(&url) {
                     return Task::perform(
                         tokio::task::spawn_blocking(move || open::that(u)),

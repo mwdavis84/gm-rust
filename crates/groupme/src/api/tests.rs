@@ -129,6 +129,7 @@ const PAST: (&str, u16, &str) = (
 mod account;
 mod activity;
 mod groups;
+mod invite_links_tests;
 mod media;
 mod messages;
 mod plans;

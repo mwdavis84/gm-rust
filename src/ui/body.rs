@@ -36,7 +36,12 @@ pub fn urls(s: &str) -> Vec<String> {
     if !s.contains("://") && !s.contains("www.") {
         return vec![];
     }
-    links(s).into_iter().map(|(_, u)| u).take(1).collect()
+    links(s)
+        .into_iter()
+        .map(|(_, u)| u)
+        .filter(|u| !crate::app::invites::sensitive(u))
+        .take(1)
+        .collect()
 }
 struct Body {
     raw: String,
@@ -77,7 +82,7 @@ impl App {
             20.
         };
         let ink = if e.mine { p.mine } else { p.ink };
-        let links = if e.urls.is_empty() {
+        let links = if e.urls.is_empty() && !e.body.contains("://") && !e.body.contains("www.") {
             vec![]
         } else {
             links(&e.body)
