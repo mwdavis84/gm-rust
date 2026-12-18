@@ -9,6 +9,7 @@ mod files;
 mod history;
 pub mod invites;
 pub mod manage;
+pub mod message_pins;
 mod navigation;
 pub mod organization;
 pub mod planning;
@@ -91,6 +92,7 @@ pub enum Msg {
     Sync,
     Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
+    MessagePins(Box<message_pins::Op>),
     Bottom(Id),
     EmojiSearch(String),
     Url(String),
@@ -408,6 +410,7 @@ impl App {
             Msg::Escape(id) if self.confirm_logout && id == self.main => {
                 self.confirm_logout = false
             }
+            Msg::MessagePins(op) => return self.pin_messages(*op),
             Msg::Next(_)
             | Msg::Find(_)
             | Msg::Pop

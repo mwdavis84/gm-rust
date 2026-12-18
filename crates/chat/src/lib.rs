@@ -9,6 +9,14 @@ pub mod campus;
 pub use plans::*;
 use std::sync::Arc;
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinnedMessage {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub deleted: bool,
+}
+
 pub type Service = Arc<dyn ChatService>;
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -417,6 +425,15 @@ pub trait ChatService: Send + Sync {
     }
     async fn preview(&self, _url: &str) -> Option<LinkPreview> {
         None
+    }
+    fn supports_message_pins(&self) -> bool {
+        false
+    }
+    async fn message_pins(&self, _id: &str) -> Result<Vec<PinnedMessage>> {
+        Err("Pinned messages unavailable.".into())
+    }
+    async fn set_message_pin(&self, _id: &str, _mid: &str, _pin: bool) -> Result<()> {
+        Err("Pin changes unavailable.".into())
     }
     async fn directs(&self) -> Result<Vec<Conversation>> {
         Ok(vec![])

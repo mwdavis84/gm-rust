@@ -230,6 +230,13 @@ impl App {
             "Gallery",
             Msg::View(Action::Gallery(id)),
         ));
+        if self.active.service.supports_message_pins() {
+            panel_body = panel_body.push(item(
+                super::message_pins::PIN,
+                "Pinned messages",
+                crate::app::message_pins::msg(crate::app::message_pins::Op::Open(id, i)),
+            ));
+        }
         panel_body = panel_body.push(item(
             plans::CALENDAR,
             "Calendar",

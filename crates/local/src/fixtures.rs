@@ -329,6 +329,14 @@ impl Default for LocalService {
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
             user_id: me.id.clone(),
+            pinned: Mutex::new(std::collections::HashMap::from([(
+                threads[0].info.id.clone(),
+                vec![
+                    "seed-0".into(),
+                    threads[0].messages[1940].id.clone(),
+                    "removed".into(),
+                ],
+            )])),
             me: Mutex::new(me),
             campus_profile: Mutex::new(campus::Settings {
                 year: "2028".into(),

@@ -131,6 +131,7 @@ mod activity;
 mod groups;
 mod invite_links_tests;
 mod media;
+mod message_pins_tests;
 mod messages;
 mod plans;
 mod profiles_tests;

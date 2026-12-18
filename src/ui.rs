@@ -8,6 +8,7 @@ mod conversation;
 mod inbox;
 mod invites;
 mod manage;
+mod message_pins;
 mod message_search;
 mod messages;
 mod people;
@@ -575,6 +576,23 @@ impl App {
                 Msg::Desk(Cmd::MarkUnread(id, i, mid.clone())),
                 p,
             ));
+            let pins = &self.chats[i].pins;
+            if self.active.service.supports_message_pins() && !pins.busy {
+                use crate::app::message_pins::{Op, msg};
+                count += 1;
+                let set = !pins.has(mid);
+                items = items.push(
+                    if pins.loaded && self.chats[i].can_post(&self.active.me.id) {
+                        action(
+                            if set { "Pin message" } else { "Unpin message" },
+                            msg(Op::Change(id, i, mid.clone(), set)),
+                            p,
+                        )
+                    } else {
+                        action("Pinned messages", msg(Op::Open(id, i)), p)
+                    },
+                );
+            }
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
             if self.chats[i].can_delete()
                 && self.chats[i]

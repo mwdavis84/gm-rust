@@ -65,6 +65,7 @@ mod groups;
 mod history;
 mod invite_links_tests;
 mod media;
+mod message_pins_tests;
 mod notifications;
 mod plans;
 mod presence;

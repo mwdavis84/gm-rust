@@ -17,6 +17,11 @@ impl App {
                 Task::none()
             };
             return Task::batch([
+                if resumed && self.showing(id, i) {
+                    self.pin_messages(message_pins::Op::Refresh(i))
+                } else {
+                    Task::none()
+                },
                 refresh,
                 if self.showing(id, i) && i < self.chats.len() {
                     self.read(i)
@@ -142,6 +147,7 @@ impl App {
             self.roster(i),
             self.read(i),
             self.seek(i),
+            self.pin_messages(message_pins::Op::Refresh(i)),
             operation::focus("compose"),
         ])
     }
