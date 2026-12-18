@@ -524,6 +524,13 @@ impl App {
             return ("Confirm change", confirm(change, g, p));
         }
         let mut body = column![].spacing(10).width(Fill);
+        if f.page == Page::People && g.find(uid).is_some() {
+            body = body.push(action(
+                "Share invitation",
+                Msg::Invite(crate::app::invites::Op::Share(i)),
+                p,
+            ));
+        }
         if f.page.roster() && g.admin(uid) {
             let mut tabs = row![].spacing(5);
             for (page, label) in [

@@ -76,6 +76,8 @@ pub struct JoinRequest {
 }
 #[derive(Clone, Default)]
 pub struct GroupInfo {
+    /// Existing private invitation. Never log or persist it.
+    pub share_url: Option<String>,
     pub name: String,
     pub topic: String,
     pub photo: Option<String>,

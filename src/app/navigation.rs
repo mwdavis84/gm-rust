@@ -6,7 +6,12 @@ impl App {
             let resumed = self.fx.unfocused.remove(&id);
             let i = self.index(id);
             self.active.service.check_live();
-            let refresh = if resumed && self.previous.is_some() {
+            let refresh = if resumed
+                && id == self.main
+                && matches!(&self.desktop.panel,Some((_,desktop::Panel::Invite(d),_)) if d.waiting)
+            {
+                self.invite(invites::Op::Refresh)
+            } else if resumed && self.previous.is_some() {
                 self.sync_list()
             } else {
                 Task::none()

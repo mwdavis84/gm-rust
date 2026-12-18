@@ -62,6 +62,7 @@ mod campus;
 mod composer;
 mod groups;
 mod history;
+mod invite_links_tests;
 mod media;
 mod notifications;
 mod plans;

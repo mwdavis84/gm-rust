@@ -68,6 +68,10 @@ fn details(v: Value) -> Result<GroupInfo, String> {
         .collect();
     let kind = v["type"].as_str().or_else(|| v["group_type"].as_str());
     Ok(GroupInfo {
+        share_url: v["share_url"]
+            .as_str()
+            .filter(|_| v["share"] != false && v["share_enabled"] != false)
+            .map(str::to_owned),
         name: v["name"].as_str().unwrap_or_default().into(),
         topic: v["description"].as_str().unwrap_or_default().into(),
         photo: v["image_url"].as_str().map(|s| original(s.into())),

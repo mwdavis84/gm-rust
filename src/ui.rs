@@ -4,6 +4,7 @@ mod body;
 mod campus;
 mod conversation;
 mod inbox;
+mod invites;
 mod manage;
 mod messages;
 mod people;
