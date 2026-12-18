@@ -1,0 +1,308 @@
+use super::*;
+#[tokio::test]
+async fn roster_orders_roles_then_names_without_reordering_mentions() {
+    use chat_service::Role::{Admin, Member, Owner};
+    let mut app = local().await;
+    let mut group = app.chats[0].details.clone().unwrap();
+    let input = [
+        (Member, "Zoe"),
+        (Admin, "Sam"),
+        (Owner, "Taylor"),
+        (Member, "ben"),
+        (Admin, "alex"),
+    ];
+    group.members.truncate(input.len());
+    for (member, (role, name)) in group.members.iter_mut().zip(input) {
+        member.role = role;
+        member.user.name = name.into();
+    }
+    let msg = Msg::Members(app.epoch, 0, Ok(Box::new(group)));
+    dispatch(&mut app, msg).await;
+    let chat = &app.chats[0];
+    let roster = &chat.details.as_ref().unwrap().members;
+    assert_eq!(
+        roster
+            .iter()
+            .map(|m| m.user.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Taylor", "alex", "Sam", "ben", "Zoe"]
+    );
+    assert_eq!(chat.members.as_ref().unwrap()[0].name, "Zoe");
+}
+
+#[tokio::test]
+async fn member_tabs_keep_the_panel_search_and_one_in_flight_request() {
+    use manage::{Edit, Field, Page};
+    let mut app = local().await;
+    let main = app.main;
+    dispatch(&mut app, Msg::Desk(Command::Members(main, 0))).await;
+    let opened = app.desktop.panel.as_ref().unwrap().2;
+    let generation = app.desktop.manage.generation;
+    let go = |page| Msg::Manage(Edit::Go(page));
+    dispatch(
+        &mut app,
+        Msg::Manage(Edit::Input(Field::Search, "Ri".into())),
+    )
+    .await;
+    let pending = app.update(go(Page::Former));
+    // Hold the first response while switching through all three tabs.
+    for page in [Page::Banned, Page::People, Page::Former, Page::Banned] {
+        dispatch(&mut app, go(page)).await;
+        assert!(
+            matches!(app.desktop.panel, Some((id, desktop::Panel::Members(0), t))
+            if id == main && t == opened)
+        );
+        let f = &app.desktop.manage;
+        assert!(f.page == page);
+        assert_eq!(f.generation, generation);
+        assert_eq!(f.query, "Ri");
+        assert!(f.loading_former && f.former.is_none());
+    }
+    run(&mut app, pending).await;
+    assert!(!app.desktop.manage.loading_former);
+    assert!(app.desktop.manage.page == Page::Banned);
+    let members = app.desktop.manage.former.as_ref().unwrap();
+    assert!(
+        members
+            .iter()
+            .any(|m| m.status == chat_service::Status::Banned)
+    );
+    assert!(
+        members
+            .iter()
+            .any(|m| m.status == chat_service::Status::Left)
+    );
+    let _ = app.update(go(Page::Former));
+    assert!(!app.desktop.manage.loading_former);
+    assert!(app.desktop.manage.former.is_some());
+}
+
+#[tokio::test]
+async fn reopening_members_rejects_old_responses_and_checks_permissions() {
+    use manage::{Edit, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let open = || Msg::Desk(Command::Members(main, 0));
+    let go = |page| Msg::Manage(Edit::Go(page));
+    dispatch(&mut app, open()).await;
+    let old = app.update(go(Page::Former));
+    dispatch(&mut app, Msg::Desk(Command::Close)).await;
+    dispatch(&mut app, open()).await;
+    run(&mut app, old).await;
+    assert!(app.desktop.manage.former.is_none());
+    let pending = app.update(go(Page::Banned));
+    let mut g = app.chats[0].details.clone().unwrap();
+    g.members
+        .iter_mut()
+        .find(|m| m.user.id == app.active.me.id)
+        .unwrap()
+        .role = chat_service::Role::Member;
+    let changed = Msg::Members(app.epoch, 0, Ok(Box::new(g)));
+    dispatch(&mut app, changed).await;
+    run(&mut app, pending).await;
+    for page in [Page::Former, Page::Banned] {
+        dispatch(&mut app, go(page)).await;
+        assert!(app.desktop.manage.page == Page::People);
+        assert!(app.desktop.manage.former.is_none());
+    }
+}
+
+#[tokio::test]
+async fn group_management_is_scoped_and_requires_explicit_confirmation() {
+    use chat_service::{GroupChange as C, MemberAction as A, Status};
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let group = app.chats[0].id.clone();
+    let open = || Msg::Manage(E::Open(main, 0, Page::Settings));
+    let review = |change| Msg::Manage(E::Review(Box::new(change)));
+    let approve = || Msg::Manage(E::Approve);
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Delete)).await;
+    assert!(app.desktop.manage.confirm.is_some());
+    dispatch(&mut app, Msg::Escape(main)).await;
+    dispatch(&mut app, approve()).await;
+    assert!(app.active.service.group_info(&group).await.is_ok());
+    dispatch(
+        &mut app,
+        review(C::Details {
+            name: Some("Trail club".into()),
+            topic: Some("Meet at six".into()),
+            avatar: None,
+        }),
+    )
+    .await;
+    assert_ne!(app.chats[0].name, "Trail club");
+    dispatch(&mut app, approve()).await;
+    assert_eq!(app.chats[0].name, "Trail club");
+    assert_eq!(app.chats[0].details.as_ref().unwrap().topic, "Meet at six");
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Invite))).await;
+    let users = app
+        .desktop
+        .manage
+        .people
+        .clone()
+        .unwrap()
+        .into_iter()
+        .filter(|u| app.chats[0].details.as_ref().unwrap().find(&u.id).is_none())
+        .take(2)
+        .collect::<Vec<_>>();
+    for u in &users {
+        dispatch(&mut app, Msg::Manage(E::Toggle(u.clone()))).await
+    }
+    assert_eq!(app.desktop.manage.selected.len(), 2);
+    dispatch(&mut app, review(C::Add(users.clone()))).await;
+    dispatch(&mut app, approve()).await;
+    let target = app.chats[0]
+        .details
+        .as_ref()
+        .unwrap()
+        .find(&users[0].id)
+        .unwrap()
+        .clone();
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Former))).await;
+    let former = app.desktop.manage.former.as_ref().unwrap()[0].clone();
+    dispatch(&mut app, review(C::Member(A::Ban, former))).await;
+    dispatch(&mut app, approve()).await;
+    assert_eq!(
+        app.active.service.former(&group).await.unwrap()[0].status,
+        Status::Banned
+    );
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Member(A::Transfer, target))).await;
+    dispatch(&mut app, approve()).await;
+    assert!(
+        !app.chats[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .owner(&app.active.me.id)
+    );
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, review(C::Delete)).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    dispatch(&mut app, review(C::Leave)).await;
+    dispatch(&mut app, approve()).await;
+    assert!(!app.filtered().contains(&0) && !app.desktop.open);
+    assert!(app.active.service.group_info(&group).await.is_err());
+}
+#[tokio::test]
+async fn admission_refresh_failure_blocks_cached_changes() {
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let before = app.chats[0].details.as_ref().unwrap().admission.clone();
+    let mut after = before.clone();
+    after.searchable = Some(true);
+    let review = || {
+        Msg::Manage(E::Review(Box::new(chat_service::GroupChange::Admission {
+            before: before.clone(),
+            after: after.clone(),
+        })))
+    };
+    let _pending = app.update(Msg::Manage(E::Open(main, 0, Page::Admission)));
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    let epoch = app.epoch;
+    dispatch(
+        &mut app,
+        Msg::Members(epoch, 0, Err("Access denied".into())),
+    )
+    .await;
+    let _ = app.view(main);
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Admission))).await;
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_some());
+    let other = app
+        .chats
+        .iter()
+        .find(|c| c.group && c.id != app.chats[0].id && c.id != app.chats[2].id)
+        .unwrap();
+    assert!(app.active.service.join_requests(&other.id).await.is_err());
+}
+#[tokio::test]
+async fn admission_and_join_requests_recheck_memberships_and_refresh() {
+    use chat_service::GroupChange as C;
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let key = app.chats[0].id.clone();
+    let review = |change| Msg::Manage(E::Review(Box::new(change)));
+    dispatch(&mut app, Msg::Manage(E::Open(main, 0, Page::Admission))).await;
+    let before = app.chats[0].details.as_ref().unwrap().admission.clone();
+    let mut after = before.clone();
+    after.searchable = Some(true);
+    dispatch(
+        &mut app,
+        Msg::Manage(E::Policy(before.clone(), after.clone())),
+    )
+    .await;
+    let _ = app.view(main);
+    dispatch(
+        &mut app,
+        review(C::Admission {
+            before,
+            after: after.clone(),
+        }),
+    )
+    .await;
+    assert!(app.desktop.manage.confirm.is_some());
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert_eq!(app.chats[0].details.as_ref().unwrap().admission, after);
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Requests))).await;
+    let requests = app.desktop.manage.requests.clone();
+    assert_eq!(requests.len(), 2);
+    for r in &requests {
+        dispatch(&mut app, Msg::Manage(E::Choose(r.clone()))).await;
+    }
+    assert_eq!(app.desktop.manage.chosen.len(), 2);
+    let _ = app.view(main);
+    dispatch(
+        &mut app,
+        review(C::Decide {
+            requests: requests.clone(),
+            approve: true,
+        }),
+    )
+    .await;
+    app.active
+        .service
+        .change_group(
+            &key,
+            C::Decide {
+                requests: vec![requests[0].clone()],
+                approve: false,
+            },
+        )
+        .await
+        .unwrap();
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert!(app.desktop.manage.error.contains("pending"));
+    assert!(
+        app.chats[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .find(&requests[1].user.id)
+            .is_none()
+    );
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Requests))).await;
+    assert_eq!(app.desktop.manage.requests, requests[1..]);
+    dispatch(
+        &mut app,
+        review(C::Decide {
+            requests: requests[1..].to_vec(),
+            approve: true,
+        }),
+    )
+    .await;
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert!(app.desktop.manage.requests.is_empty());
+    let g = app.chats[0].details.as_ref().unwrap();
+    assert!(g.find(&requests[0].user.id).is_none());
+    assert!(g.find(&requests[1].user.id).is_some());
+}

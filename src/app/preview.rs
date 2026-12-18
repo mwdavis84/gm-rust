@@ -1,0 +1,105 @@
+use super::*;
+
+impl App {
+    pub(super) fn preview_history(&mut self, i: usize) -> Option<Task<Msg>> {
+        let epoch = self.epoch;
+        let c = &mut self.chats[i];
+
+        if std::env::args().any(|s| s == "--trim-test") {
+            return Some(self.update(Msg::Files(epoch, i, vec!["target/color-sample.mp4".into()])));
+        }
+        if std::env::args().any(|s| s == "--pending-test") {
+            c.draft = "Map and notes for tomorrow".into();
+            if let Some(art) = c.entries.iter().find_map(|e| e.media.clone()) {
+                c.attachments.push(art);
+            }
+            c.attachments.push(Media::File {
+                name: "Trail notes.txt".into(),
+                size: 5,
+                source: chat_service::FileSource::Local(Bytes::from_static(b"notes")),
+            });
+            return Some(self.update(Msg::Send(i)));
+        }
+        if std::env::args().any(|s| s == "--video-test")
+            && let Ok(clip) = compose::attachment("target/color-sample.mp4".into())
+        {
+            return Some(self.media_action(viewer::Action::Play(self.main, i, clip)));
+        }
+        if std::env::args().any(|s| s == "--typing") && std::env::args().any(|s| s == "--local") {
+            if std::env::args().any(|s| s == "--receipt") {
+                if i == 0 {
+                    self.chats[1].unread = 0;
+                    return Some(self.update(Msg::Select(1)));
+                }
+                c.presence.display = true;
+                c.presence.seen = c
+                    .entries
+                    .iter()
+                    .rev()
+                    .find(|e| e.mine)
+                    .map(|e| e.id.clone());
+                return Some(self.update(Msg::Desk(Command::Info(self.main, i))));
+            }
+            if let Some(e) = c.entries.iter().rev().find(|e| !e.mine) {
+                c.presence.typing.insert(
+                    e.author.clone(),
+                    std::time::Instant::now() + std::time::Duration::from_secs(5),
+                );
+            }
+        }
+        if std::env::args().any(|s| s == "--attach") {
+            return Some(self.desktop_action(Command::Add(self.main, i)));
+        }
+        if std::env::args().any(|s| s == "--info") {
+            return Some(self.desktop_action(Command::Info(self.main, i)));
+        }
+        for (flag, section) in [
+            ("--calendar", chat_service::Section::Calendar),
+            ("--polls", chat_service::Section::Polls),
+        ] {
+            if std::env::args().any(|s| s == flag) {
+                let page = if std::env::args().any(|s| s == "--create") {
+                    planning::Page::Form
+                } else if std::env::args().any(|s| s == "--detail") {
+                    planning::Page::Detail(if flag == "--calendar" {
+                        "walk".into()
+                    } else {
+                        "food".into()
+                    })
+                } else {
+                    planning::Page::List
+                };
+                return Some(self.planning(planning::Op::Open(self.main, i, section, page)));
+            }
+        }
+        if std::env::args().any(|s| s == "--settings") {
+            return Some(self.manage(manage::Edit::Open(self.main, i, manage::Page::Settings)));
+        }
+        if std::env::args().any(|s| s == "--members") {
+            return Some(self.desktop_action(Command::Members(self.main, i)));
+        }
+        if let Some(e) = c.entries.back() {
+            if std::env::args().any(|s| s == "--profile") {
+                let u = User {
+                    id: e.author.clone(),
+                    name: e.name.clone(),
+                    photo: e.photo.clone(),
+                };
+                return Some(self.desktop_action(Command::Profile(self.main, u)));
+            }
+            if std::env::args().any(|s| s == "--reply") {
+                let mid = e.id.clone();
+                c.entries.back_mut().unwrap().body = "Great :gm_0_0: view :gm_0_1:".into();
+                return Some(self.desktop_action(Command::Reply(self.main, i, mid)));
+            }
+        }
+        if std::env::args().any(|s| s == "--viewer")
+            && let Some(e) = c.entries.iter().rev().find(|m| m.media.is_some())
+        {
+            let action =
+                viewer::Action::Post(self.main, e.media.clone().unwrap(), Box::new(e.clone()));
+            return Some(self.media_action(action));
+        }
+        None
+    }
+}
