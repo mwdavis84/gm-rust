@@ -132,3 +132,4 @@ mod groups;
 mod media;
 mod messages;
 mod plans;
+mod profiles_tests;

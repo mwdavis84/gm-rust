@@ -188,7 +188,12 @@ impl App {
                 );
             }
             Panel::Plans(i) => self.plans_dialog(id, *i, p),
-            Panel::Profile(u) => {
+            Panel::Profile(u) | Panel::Detailed(u, ..) => {
+                let details = if let Panel::Detailed(_, result, _) = which {
+                    Some(result.as_ref())
+                } else {
+                    None
+                };
                 let shared = self.desktop.shared.get(&u.id);
                 let label = match shared {
                     Some(Ok(v)) => format!(
@@ -199,17 +204,122 @@ impl App {
                     Some(Err(_)) => "Shared groups unavailable".into(),
                     None => "Finding shared groups…".into(),
                 };
+                let mut identity =
+                    column![text(u.name.clone()).font(font(true)).size(21).color(p.ink)]
+                        .spacing(4)
+                        .width(Fill);
+                if let Some(Ok(info)) = details
+                    && let Some(bio) = &info.bio
+                {
+                    identity = identity.push(text(bio.clone()).size(14).color(p.ink));
+                }
                 let mut profile = column![
-                    self.portrait(id, &u.name, 96., None, u.photo.as_deref()),
-                    text(u.name.clone())
-                        .font(font(true))
-                        .size(22)
-                        .color(p.ink)
-                        .center()
+                    container(
+                        row![
+                            self.portrait(id, &u.name, 60., None, u.photo.as_deref()),
+                            identity
+                        ]
+                        .spacing(14)
+                        .align_y(Center)
+                    )
+                    .padding(14)
+                    .width(Fill)
+                    .style(panel(p.active, 14.))
                 ]
-                .align_x(Center)
-                .spacing(14)
+                .spacing(12)
                 .width(Fill);
+                if let Some(Ok(info)) = details {
+                    let heading = |path: &str, label: &'static str| {
+                        row![
+                            icon(path, p.blue, 17., false),
+                            text(label).size(14).font(font(true)).color(p.ink)
+                        ]
+                        .spacing(7)
+                        .align_y(Center)
+                    };
+                    for (label, path, values, tint) in [
+                        (
+                            "Interests",
+                            "M12 21 3 12a5.5 5.5 0 0 1 9-7 5.5 5.5 0 0 1 9 7Z",
+                            &info.interests,
+                            p.active,
+                        ),
+                        (
+                            "Tags",
+                            "M3 3h9l10 10-9 9L3 12ZM8 7a1 1 0 1 0 0 2 1 1 0 1 0 0-2",
+                            &info.tags,
+                            p.field,
+                        ),
+                    ] {
+                        if !values.is_empty() {
+                            let mut chips = row![].spacing(5);
+                            for value in values {
+                                chips = chips.push(
+                                    container(text(value.clone()).size(13).color(p.ink))
+                                        .padding([4, 10])
+                                        .style(panel(tint, 13.)),
+                                );
+                            }
+                            profile = profile
+                                .push(column![heading(path, label), chips.wrap()].spacing(5));
+                        }
+                    }
+                    if !info.schools.is_empty()
+                        || !info.majors.is_empty()
+                        || info.graduation.is_some()
+                    {
+                        let mut school = column![heading(
+                            "M2 9 12 4l10 5-10 5ZM6 11v6q6 5 12 0v-6M22 9v7",
+                            "Education"
+                        )]
+                        .spacing(4)
+                        .width(Fill);
+                        if !info.schools.is_empty() {
+                            school = school.push(
+                                text(info.schools.join(" · "))
+                                    .size(15)
+                                    .font(font(true))
+                                    .color(p.ink),
+                            );
+                        }
+                        let mut subtitle = info.majors.clone();
+                        if let Some(year) = &info.graduation {
+                            subtitle.push(format!("Class of {year}"));
+                        }
+                        if !subtitle.is_empty() {
+                            school =
+                                school.push(text(subtitle.join(" · ")).size(13).color(p.muted));
+                        }
+                        profile =
+                            profile.push(container(school).padding(11).style(panel(p.field, 10.)));
+                    }
+                    if let Some(link) = info.song_link() {
+                        profile = profile.push(button(row![icon("M9 18V5l12-3v13M9 9l12-3M9 18a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0",p.blue,19.,false),text("Open song on Spotify  ↗").size(14).font(font(true)).color(p.blue)].spacing(8).align_y(Center)).padding(7).style(flat(p.side,p.field,8.)).on_press(Msg::Url(link)));
+                    }
+                    if !info.photos.is_empty() {
+                        if matches!(which, Panel::Detailed(_, _, true)) {
+                            let mut photos = row![].spacing(6);
+                            for photo in &info.photos {
+                                photos = photos.push(clickable(
+                                    self.thumb(photo, 72.),
+                                    Msg::View(Action::Show(id, photo.clone())),
+                                ));
+                            }
+                            profile = profile.push(photos.wrap());
+                        } else {
+                            profile = profile.push(action(
+                                &format!("Show photos ({})", info.photos.len()),
+                                Msg::Desk(Cmd::ShowPhotos),
+                                p,
+                            ));
+                        }
+                    }
+                } else if details.is_none() {
+                    profile = profile.push(text("Loading profile…").size(13).color(p.muted));
+                } else {
+                    profile =
+                        profile.push(text("Profile details unavailable").size(13).color(p.muted));
+                }
                 if u.id != self.active.me.id {
                     profile = profile.push(
                         button(
@@ -226,7 +336,7 @@ impl App {
                         .on_press(Msg::Desk(Cmd::Dm(id, u.clone()))),
                     );
                     profile = profile.push(
-                        button(text(label).size(14).color(p.blue))
+                        button(row![icon("M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",p.blue,17.,false),text(label).size(14).color(p.blue)].spacing(7).align_y(Center))
                             .padding(8)
                             .style(flat(p.side, p.field, 7.))
                             .on_press_maybe(
@@ -235,7 +345,14 @@ impl App {
                             ),
                     );
                 }
-                ("", profile.into())
+                (
+                    "Profile",
+                    scrollable(profile.padding([0, 8]))
+                        .height(iced::Length::Shrink)
+                        .direction(rail_direction())
+                        .style(rail_style)
+                        .into(),
+                )
             }
             Panel::Account => {
                 use crate::app::profile::Edit;
@@ -387,6 +504,13 @@ impl App {
         }
         let header = header.push(tool(CLOSE, "Close", Msg::Desk(Cmd::Close), p));
         let card = container(column![header, body].spacing(12))
+            .max_height(
+                if matches!(which, Panel::Profile(..) | Panel::Detailed(..)) {
+                    680.
+                } else {
+                    f32::INFINITY
+                },
+            )
             .padding(18)
             .width(Fill)
             .max_width(if matches!(which, Panel::Plans(_)) {
