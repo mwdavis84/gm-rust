@@ -6,6 +6,7 @@ mod branding;
 #[cfg(windows)]
 mod camera;
 mod compose;
+mod export;
 mod flow;
 mod media;
 mod motion;

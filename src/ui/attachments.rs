@@ -1087,7 +1087,7 @@ impl App {
     }
 }
 impl App {
-    pub(super) fn review_dialog(&self, id: Id, i: usize, p: Colors) -> View<'static> {
+    pub(super) fn review_dialog(&self, id: Id, i: usize, p: Colors) -> View<'_> {
         use crate::{app::uploads::Op, prepare::Review};
         let c = &self.chats[i];
         let mut card = column![].spacing(12);
@@ -1116,9 +1116,8 @@ impl App {
                     ));
                 }
             }
-            #[cfg(windows)]
             Some(Review::Movie(cut)) => {
-                width = 820.;
+                width = 990.;
                 card = card.push(
                     row![
                         text("Trim video").font(font(true)).size(19).color(p.ink),
@@ -1134,10 +1133,64 @@ impl App {
                     ]
                     .align_y(Center),
                 );
-                if let Some(v) = &self.layers.player {
-                    card = card.push(container(self.player_view(id, v)).height(Fill).width(Fill));
+                use crate::export::Format;
+                card = card.push(iced::widget::responsive(move |size| {
+                    #[cfg(windows)]
+                    let preview = self
+                        .layers
+                        .player
+                        .as_ref()
+                        .map_or_else(|| space().into(), |v| self.player_view(id, v));
+                    #[cfg(not(windows))]
+                    let preview = super::trim_track::view(cut, cut.poster_ms, p.blue);
+                    if c.rendering || cut.encoder.is_none() {
+                        return container(preview).height(Fill).width(Fill).into();
+                    }
+                    let controls = scrollable(
+                        container(super::export::controls(cut, p))
+                            .width(Fill)
+                            .padding(iced::Padding::ZERO.right(12)),
+                    )
+                    .style(rail_style)
+                    .direction(rail_direction());
+                    if size.width < 720. {
+                        let height = (size.height - 177.).clamp(52., 174.);
+                        column![
+                            container(preview).height(Fill).width(Fill),
+                            container(controls).max_height(height)
+                        ]
+                        .spacing(8)
+                        .into()
+                    } else {
+                        row![
+                            container(preview).width(Fill).height(Fill),
+                            container(controls).width(260).height(Fill)
+                        ]
+                        .height(Fill)
+                        .spacing(14)
+                        .into()
+                    }
+                }));
+                if cut.encoder.is_none() {
+                    card = card.push(
+                        text("Install FFmpeg for GIFs and advanced edits.")
+                            .color(p.muted)
+                            .size(13),
+                    );
                 }
-                if !c.rendering {
+                if !c.rendering && cut.options.format != Format::Original {
+                    let label = match cut.options.format {
+                        Format::Gif => "Attach GIF",
+                        Format::Still => "Attach JPEG",
+                        _ => "Attach edited MP4",
+                    };
+                    commands = commands.push(super::manage::primary(
+                        label,
+                        Some(Msg::Review(Op::Apply(false))),
+                        p,
+                        false,
+                    ));
+                } else if !c.rendering {
                     let big = cut.oversized() || c.edit_error.contains("350 MiB");
                     if big {
                         card = card.push(
@@ -1169,7 +1222,21 @@ impl App {
             card = card.push(text(c.edit_error.clone()).color(p.ink).size(14));
         }
         if c.rendering {
-            card = card.push(text("Preparing attachment…").size(14).color(p.blue));
+            card = card.push(
+                row![
+                    text("Preparing attachment…").size(14).color(p.blue),
+                    space().width(Fill)
+                ]
+                .align_y(Center)
+                .extend(match c.reviews.front() {
+                    Some(Review::Movie(cut))
+                        if cut.options.format != crate::export::Format::Original =>
+                    {
+                        Some(action("Cancel export", Msg::Review(Op::Cancel), p))
+                    }
+                    _ => None,
+                }),
+            );
         } else {
             card = card.push(commands);
         }

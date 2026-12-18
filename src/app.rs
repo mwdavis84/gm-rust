@@ -522,6 +522,13 @@ impl App {
                     .is_some_and(|e| matches!(e.target,picture::Target::Draft(j,_) if j==i)) => {}
             Msg::Review(op) => return self.review_action(op),
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
+                if let Some((_, i)) = self.layers.editing
+                    && let Some(crate::prepare::Review::Movie(cut)) =
+                        self.chats[i].reviews.front_mut()
+                    && cut.menu.take().is_some()
+                {
+                    return Task::none();
+                }
                 return self.review_action(uploads::Op::Cancel);
             }
             Msg::Former(op) => return self.former(op),

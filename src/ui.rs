@@ -30,8 +30,10 @@ mod reactions;
 mod signals;
 pub mod tab;
 mod timeline;
-#[cfg(windows)]
+
+mod export;
 mod trim_track;
+
 mod welcome;
 
 use crate::app::desktop::{Command as Cmd, Panel};

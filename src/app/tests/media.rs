@@ -26,7 +26,7 @@ async fn trim_handles_constrain_scrubbing_and_can_restore_the_original() {
     app.layers.player = Some(crate::player::Player::new(app.main, 1));
     app.chats[0]
         .reviews
-        .push_back(Review::Movie(crate::trim::Cut {
+        .push_back(Review::Movie(crate::export::Cut {
             path: Arc::new(tempfile::NamedTempFile::new().unwrap().into_temp_path()),
             size: 1234,
             duration: 6000,
@@ -35,6 +35,11 @@ async fn trim_handles_constrain_scrubbing_and_can_restore_the_original() {
             start: 0,
             end: 6000,
             compress: false,
+            options: Default::default(),
+            encoder: None,
+            poster_ms: 0,
+            cancelled: Default::default(),
+            menu: None,
         }));
     for (part, time, start, end, position) in [
         (Grip::Start, 1000, 1000, 6000, 1000),
