@@ -87,11 +87,7 @@ impl App {
             .iter()
             .map(|(_, icon)| self.glyph(icon, SIZE, p))
             .collect();
-        let submit = c
-            .candidates()
-            .get(c.suggestion)
-            .map(|u| Msg::Mention(id, i, (*u).clone()))
-            .unwrap_or(Msg::Send(i));
+        let submit = c.completion(id, i);
         let field = if id == self.main {
             "compose".to_owned()
         } else {
@@ -143,13 +139,39 @@ impl App {
         if c.loading_members && c.query.is_some() {
             above = above.push(text("Looking up members…").size(13).color(p.muted));
         }
-        for (j, u) in c.candidates().into_iter().enumerate() {
+        let choices = c.candidates();
+        let selected = if c.suggestion < choices.len() {
+            c.suggestion
+        } else {
+            0
+        };
+        if choices.len() > 4 {
+            above = above.push(
+                text(format!(
+                    "{} of {} · ↑ ↓ to choose, Enter to mention",
+                    selected + 1,
+                    choices.len()
+                ))
+                .size(12)
+                .color(p.muted),
+            );
+        }
+        for (j, u) in choices
+            .into_iter()
+            .enumerate()
+            .skip(selected / 4 * 4)
+            .take(4)
+        {
             let label = row![
                 self.portrait(id, &u.name, 24., None, u.photo.as_deref()),
-                text(clip(&u.name, 32))
-                    .size(14)
-                    .font(font(true))
-                    .color(p.ink)
+                text(if c.name_collision(u) {
+                    format!("{} · {}", clip(&u.name, 22), u.id)
+                } else {
+                    clip(&u.name, 32)
+                })
+                .size(14)
+                .font(font(true))
+                .color(p.ink)
             ]
             .align_y(Center)
             .spacing(9);
@@ -158,7 +180,7 @@ impl App {
                     .width(Fill)
                     .padding([4, 9])
                     .style(flat(
-                        if j == c.suggestion { p.active } else { p.base },
+                        if j == selected { p.active } else { p.base },
                         p.field,
                         6.,
                     ))
@@ -682,7 +704,7 @@ impl App {
                 dark.ink = Color::WHITE;
                 dark.mine = Color::WHITE;
                 details = details.push(
-                    scrollable(self.rich_body(e, dark))
+                    scrollable(self.rich_body(id, self.index(id), e, dark))
                         .style(rail_style)
                         .height(iced::Length::Shrink),
                 );
@@ -923,7 +945,7 @@ impl App {
             body = body.push(self.quote_preview(i, id, reply, p));
         }
         if !e.body.is_empty() {
-            body = body.push(self.rich_body(e, p));
+            body = body.push(self.rich_body(id, i, e, p));
         }
         for (index, item) in e.media.iter().chain(&e.extra_images).enumerate() {
             let pct = send.progress.percent(index);

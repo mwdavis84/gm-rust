@@ -62,6 +62,7 @@ mod campus;
 mod composer;
 mod direct_messages_tests;
 mod groups;
+mod highlights_tests;
 mod history;
 mod invite_links_tests;
 mod media;

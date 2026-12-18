@@ -5,6 +5,7 @@ mod body;
 mod campus;
 mod choices;
 mod conversation;
+mod highlights_view;
 mod inbox;
 mod invites;
 mod manage;
@@ -570,6 +571,34 @@ impl App {
                         p,
                     ));
             }
+            let chat = &self.chats[i];
+            if let Some(e) = chat.entries.iter().find(|e| e.id == *mid && e.can_reply()) {
+                use highlights::{Feed, Op, msg};
+                count += 2;
+                items = items
+                    .push(action(
+                        if self.bookmarked(&chat.id, mid) {
+                            "Unsave"
+                        } else {
+                            "Save message"
+                        },
+                        msg(Op::Toggle(chat.id.clone(), mid.clone())),
+                        p,
+                    ))
+                    .push(action(
+                        "View replies",
+                        msg(Op::Show(id, Feed::Thread(i, e.root().to_owned()), 0, 30)),
+                        p,
+                    ));
+                if chat.group && !e.mine && !matches!(e.author.as_str(), "system" | "" | "0") {
+                    count += 1;
+                    items = items.push(action(
+                        "Message author",
+                        msg(Op::Message(id, i, mid.clone())),
+                        p,
+                    ))
+                }
+            }
             items = items.push(action(
                 "Mark unread",
                 Msg::Desk(Cmd::MarkUnread(id, i, mid.clone())),
@@ -589,7 +618,8 @@ impl App {
                     p,
                 ))
             }
-            let menu = container(items)
+            let menu = container(scrollable(items).height(iced::Length::Shrink))
+                .max_height((bounds.height - 16.).max(40.))
                 .padding(6)
                 .width(158)
                 .style(panel(p.field, 10.));

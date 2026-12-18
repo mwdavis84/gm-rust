@@ -238,7 +238,6 @@ impl Chat {
             .iter()
             .flatten()
             .filter(|m| m.name.to_lowercase().contains(&term))
-            .take(4)
             .collect()
     }
     pub(super) fn edit(&mut self, value: String) {

@@ -26,6 +26,10 @@ impl App {
             });
             return Some(self.update(Msg::Send(i)));
         }
+        if std::env::args().any(|s| s == "--local") && std::env::args().any(|s| s == "--highlights")
+        {
+            return Some(self.preview_highlights(i));
+        }
         if std::env::args().any(|s| s == "--video-test")
             && let Ok(clip) = compose::attachment("target/color-sample.mp4".into())
         {

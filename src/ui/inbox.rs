@@ -321,6 +321,17 @@ impl App {
                 p
             ),
             tool(
+                "M5 4h14v17l-7-5-7 5z",
+                "Activity and saved messages",
+                highlights::msg(highlights::Op::Show(
+                    self.main,
+                    highlights::Feed::Mentions,
+                    0,
+                    30
+                )),
+                p
+            ),
+            tool(
                 if self.dark { SUN } else { MOON },
                 "Switch theme",
                 Msg::ToggleTheme,

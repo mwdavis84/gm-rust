@@ -143,6 +143,8 @@ pub struct Layout {
     pub alerts: alerts::Settings,
     pins: Vec<String>,
     folders: HashMap<String, Folder>,
+    #[serde(default)]
+    pub bookmarks: Vec<(String, String)>,
     archived: HashMap<String, (Option<String>, i64)>,
 }
 
@@ -185,6 +187,11 @@ impl Organization {
         let layout = self.accounts.entry(account.to_owned()).or_default();
         for c in chats {
             layout.check(&c.id, c.latest());
+        }
+    }
+    pub(super) fn clear_bookmarks(&mut self, account: &str) {
+        if let Some(layout) = self.accounts.get_mut(account) {
+            layout.bookmarks.clear()
         }
     }
     pub fn layout_mut(&mut self, account: &str) -> &mut Layout {

@@ -104,7 +104,7 @@ impl App {
             content = content.push(self.quote_preview(i, id, r, p))
         }
         if !e.body.is_empty() {
-            content = content.push(self.rich_body(e, p));
+            content = content.push(self.rich_body(id, i, e, p));
         }
         for m in e.media.iter().chain(&e.extra_images) {
             content = content.push(self.message_media(id, i, m, e, p));

@@ -6,6 +6,7 @@ mod chat;
 pub mod desktop;
 mod events;
 mod files;
+pub mod highlights;
 mod history;
 pub mod invites;
 pub mod manage;
@@ -156,6 +157,7 @@ pub enum Msg {
     #[cfg(test)]
     Attach(u64, usize, Vec<Result<Media, String>>),
     Remove(usize, usize),
+    Highlights(Box<highlights::Op>),
     Mention(Id, usize, User),
     Members(u64, usize, Result<Box<chat_service::GroupInfo>, String>),
     Expand(usize, String),
@@ -818,6 +820,7 @@ impl App {
                     c.suggestion = (c.suggestion + if back { n - 1 } else { 1 }) % n;
                 }
             }
+            Msg::Highlights(op) => return self.highlight_action(*op),
             Msg::Mention(id, i, user) => {
                 let c = &mut self.chats[i];
                 if let Some(range) = c.query.clone() {
