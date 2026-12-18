@@ -1,6 +1,6 @@
 # Typing and seen receipts
 
-Open conversation info to choose **Share when I’m typing** for that chat. Only a typing signal leaves your device. In an approved DM, **Show seen receipts** displays incoming acknowledgments in the chat header. Both settings start off and reset on sign-out. **Share seen receipt** tells the other person you read the latest incoming message shown above the button. Opening a conversation, scrolling and **Mark all read** never send a receipt. Pending and unverified requests have no sharing controls.
+Open conversation info to choose **Share when I’m typing** for that chat. Only a typing signal leaves your device. In an approved DM, **Show seen receipts** displays incoming acknowledgments in the chat header. Both settings start off and reset on sign-out. **Send seen receipt once** tells the other person you read the latest incoming message shown above the button. Opening a conversation, scrolling and **Mark all read** never send a receipt. Pending and unverified requests have no sharing controls.
 
 ## Service behavior
 

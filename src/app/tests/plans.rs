@@ -328,3 +328,30 @@ async fn schedule_picker_back_and_reminders() {
         day.succ_opt()
     );
 }
+
+#[tokio::test]
+async fn calendar_escape_closes_filter_before_calendar() {
+    use calendar::{Filter, Op, Selector, msg};
+    let mut app = local().await;
+    let id = app.main;
+    for op in [
+        Op::Open(true),
+        Op::Filter(Filter::Unanswered),
+        Op::Expand(Selector::Status),
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    let _ = app.view(id);
+    dispatch(&mut app, Msg::Escape(id)).await;
+    let cal = &app.desktop.calendar;
+    assert!(cal.open && cal.selector.is_none() && cal.filter == Filter::Unanswered);
+    app.preview_calendar();
+    let key = chat_service::PlanKey(chat_service::Section::Calendar, "ride".into());
+    dispatch(&mut app, msg(Op::Expand(Selector::Event(0, key.clone())))).await;
+    let _ = app.view(id);
+    assert!(matches!(&app.desktop.calendar.selector,Some(Selector::Event(0,k)) if k==&key));
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(app.desktop.calendar.open && app.desktop.calendar.selector.is_none());
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(!app.desktop.calendar.open);
+}

@@ -171,7 +171,28 @@ impl Focusable for Focus {
         self.0 = false
     }
 }
+/// When a list folds away, preserve keyboard position on its remaining button.
+/// Pointer activation already clears focus, so it does not add a focus ring.
+pub(super) fn disclosure(child: View<'_>, open: bool) -> View<'_> {
+    iced::Element::new(Control {
+        child,
+        kind: Kind::Disclosure(open),
+    })
+}
+
+fn has_focus(t: &Tree) -> bool {
+    (t.tag == tree::Tag::of::<Focus>() && t.state.downcast_ref::<Focus>().is_focused())
+        || t.children.iter().any(has_focus)
+}
+
+fn first_button(t: &mut Tree) -> Option<&mut Focus> {
+    if t.tag == tree::Tag::of::<Focus>() {
+        return Some(t.state.downcast_mut::<Focus>());
+    }
+    t.children.iter_mut().find_map(first_button)
+}
 enum Kind {
+    Disclosure(bool),
     Layer(Option<widget::Id>),
     Button(Box<Msg>),
     Row(Box<Msg>, String),
@@ -194,7 +215,12 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
         vec![Tree::new(&self.child)]
     }
     fn diff(&self, t: &mut Tree) {
-        t.diff_children(std::slice::from_ref(&self.child))
+        let restore =
+            matches!(self.kind, Kind::Disclosure(false)) && t.children.iter().any(has_focus);
+        t.diff_children(std::slice::from_ref(&self.child));
+        if restore && let Some(trigger) = t.children.iter_mut().find_map(first_button) {
+            trigger.focus();
+        }
     }
     fn layout(&mut self, t: &mut Tree, r: &Renderer, limits: &layout::Limits) -> layout::Node {
         self.child
@@ -203,8 +229,10 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
     }
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, r: &Renderer, op: &mut dyn Operation) {
         match &self.kind {
-            Kind::Layer(scope) => {
-                op.container(scope.as_ref(), l.bounds());
+            Kind::Layer(_) | Kind::Disclosure(_) => {
+                if let Kind::Layer(scope) = &self.kind {
+                    op.container(scope.as_ref(), l.bounds());
+                }
                 op.traverse(&mut |op| {
                     self.child
                         .as_widget_mut()
@@ -347,6 +375,37 @@ pub fn anchor(id: Id, i: usize) -> Task<Msg> {
 mod tests {
     use super::*;
     use iced::{Point, Vector};
+    #[test]
+    fn collapsing_choices_returns_keyboard_focus_only_if_the_list_had_it() {
+        let field = |open| {
+            super::super::choices::selector(
+                "Notify me",
+                true,
+                [(true, "All"), (false, "None")],
+                open,
+                Msg::Done,
+                |_| Msg::Done,
+                super::super::Colors::new(false),
+            )
+        };
+        let expanded = field(true);
+        let collapsed = field(false);
+        let mut tree = Tree::new(&expanded);
+        fn last_button(t: &mut Tree) -> Option<&mut Focus> {
+            if t.tag == tree::Tag::of::<Focus>() {
+                return Some(t.state.downcast_mut::<Focus>());
+            }
+            t.children.iter_mut().rev().find_map(last_button)
+        }
+        let content = &mut tree.children[0];
+        last_button(content).unwrap().focus();
+        assert!(!first_button(content).unwrap().is_focused());
+        tree.diff(&collapsed);
+        assert!(first_button(&mut tree.children[0]).unwrap().is_focused());
+        let mut untouched = Tree::new(&expanded);
+        untouched.diff(&collapsed);
+        assert!(!has_focus(&untouched));
+    }
     fn luminance(c: Color) -> f32 {
         let f = |v: f32| {
             if v <= 0.04045 {

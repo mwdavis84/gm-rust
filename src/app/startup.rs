@@ -199,6 +199,9 @@ impl App {
             if chat.is_some() {
                 let _ = app.alert_settings(alerts::Edit::Mode(alerts::Mode::Direct));
             }
+            if std::env::args().any(|a| a == "--show-choices") {
+                let _ = app.alert_settings(alerts::Edit::Expand(alerts::Selector::Delivery));
+            }
         }
         let extra = if capture && std::env::args().any(|s| s == "--unread" || s == "--history") {
             Task::perform(

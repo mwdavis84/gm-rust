@@ -120,3 +120,22 @@ async fn campus_filters_ignore_stale_pages_and_picks_only_stage_visible_students
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn campus_audience_escape_preserves_unsaved_year() {
+    use crate::app::campus::{Op, msg};
+    let mut app = local().await;
+    let id = app.main;
+    for op in [
+        Op::Browse(chat_service::campus::Tab::Profile),
+        Op::EditYear("2029".into()),
+        Op::Audience,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert!(matches!(&app.desktop.panel,Some((_,desktop::Panel::Campus(f),_)) if f.audience_open));
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(
+        matches!(&app.desktop.panel,Some((_,desktop::Panel::Campus(f),_)) if !f.audience_open && f.draft.as_ref().unwrap().year=="2029")
+    );
+}

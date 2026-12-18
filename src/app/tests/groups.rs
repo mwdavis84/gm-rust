@@ -306,3 +306,37 @@ async fn admission_and_join_requests_recheck_memberships_and_refresh() {
     assert!(g.find(&requests[0].user.id).is_none());
     assert!(g.find(&requests[1].user.id).is_some());
 }
+
+#[tokio::test]
+async fn group_overview_and_access_choices_do_not_commit_edits() {
+    use manage::{Edit, Page, Selector};
+    let mut app = local().await;
+    let id = app.main;
+    let name = app.chats[0].name.clone();
+    dispatch(&mut app, Msg::Manage(Edit::Open(id, 0, Page::Settings))).await;
+    let _ = app.view(id);
+    dispatch(&mut app, Msg::Manage(Edit::Go(Page::Details))).await;
+    dispatch(
+        &mut app,
+        Msg::Manage(Edit::Input(manage::Field::Name, "Unsaved".into())),
+    )
+    .await;
+    assert!(
+        app.desktop
+            .manage
+            .change(app.chats[0].details.as_ref().unwrap(), &app.active.me.id)
+            .is_some()
+    );
+    dispatch(&mut app, Msg::Manage(Edit::Go(Page::Settings))).await;
+    assert!(app.desktop.manage.name.is_none());
+    assert_eq!(app.chats[0].name, name);
+    dispatch(&mut app, Msg::Manage(Edit::Go(Page::Admission))).await;
+    let before = app.chats[0].details.as_ref().unwrap().admission.clone();
+    dispatch(&mut app, Msg::Manage(Edit::Expand(Selector::Joining))).await;
+    let _ = app.view(id);
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(app.desktop.manage.selector.is_none());
+    assert!(app.desktop.manage.page == Page::Admission && app.desktop.panel.is_some());
+    assert!(app.desktop.manage.policy.is_none());
+    assert_eq!(app.chats[0].details.as_ref().unwrap().admission, before);
+}

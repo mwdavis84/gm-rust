@@ -6,6 +6,7 @@ use desktop::Panel;
 pub struct Form {
     pub draft: Option<Settings>,
     pub confirm: bool,
+    pub audience_open: bool,
     pub school: String,
     pub destination: Option<usize>,
     pub query: Query,
@@ -21,6 +22,7 @@ pub enum Op {
     EditYear(String),
     EditMajors(String),
     Visibility(String),
+    Audience,
     Review,
     Cancel,
     Save,
@@ -163,6 +165,11 @@ impl App {
         let Some((_, Panel::Campus(f), _)) = &mut self.desktop.panel else {
             return Task::none();
         };
+        if matches!(op, Audience) && !f.confirm && f.draft.is_some() {
+            f.audience_open = !f.audience_open;
+            return Task::none();
+        }
+        f.audience_open = false;
         match op {
             EditYear(_) | EditMajors(_) | Visibility(_) | Review | Cancel | Save => {
                 let Some(page) = &f.page else {

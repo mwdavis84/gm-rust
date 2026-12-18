@@ -6,9 +6,9 @@ Admins can open **Visibility and admission** in group settings to review who can
 
 Open **Settings** in the chat header. The timeline and composer share an 800-pixel maximum width. Your own successful sends return to the bottom. Consecutive join, leave or removal notices on the same day can be expanded. Deletion events replace known originals in place. If history omits the original entirely, the app suppresses the deletion notice without guessing its position.
 
-Use **Edit account profile** in the sidebar to preview your account name and picture. **Save account** updates your GroupMe identity. Group-specific names and pictures stay in place. In local mode the changes last until you restart.
+Select the pencil (**Edit account profile**) beside your name in the sidebar to preview your account name and picture. **Save account** updates your GroupMe identity. Group-specific names and pictures stay in place. In local mode the changes last until you restart.
 
-In local mode, **Blue Ridge Crew** gives you the owner role. Try changing the group name, topic and picture, or select **My profile in this group** to change your nickname and picture for this group alone. In **Members**, search the list or use the menu beside a person. **Add** supports selecting multiple contacts across searches. **Former** lists past members and **Banned** shows blocked memberships. All changes require confirmation. Local edits reset when you restart the app.
+In local mode, **Blue Ridge Crew** gives you the owner role. In **Group settings**, select **Edit** beside the group name to change its name, topic and picture. Select **My profile in this group** to change your nickname and picture for this group alone. In **Members**, search the list or use the menu beside a person. **Add** supports selecting multiple contacts across searches. **Former** lists past members and **Banned** shows blocked memberships. All changes require confirmation. Local edits reset when you restart the app.
 
 The [shared permission rules](../../crates/chat/src/groups.rs) reflect [Microsoft's permission options](https://support.microsoft.com/en-us/groupme/what-are-group-permissions-in-groupme) and the [GroupMe web client](https://web.groupme.com/). The [GroupMe adapter](../../crates/groupme/src/api/management.rs) reads the current group before each write. The server makes the final decision.
 

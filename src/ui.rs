@@ -3,6 +3,7 @@ mod alerts;
 mod attachments;
 mod body;
 mod campus;
+mod choices;
 mod conversation;
 mod inbox;
 mod invites;

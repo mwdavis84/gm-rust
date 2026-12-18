@@ -91,7 +91,13 @@ fn fixed_clock_snooze_quiet_hours_and_exceptions() {
     assert!(!settings.allows("b", true, later));
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Selector {
+    Delivery,
+    Content,
+}
 pub struct Form {
+    pub selector: Option<Selector>,
     pub chat: Option<usize>,
     pub rule: Rule,
     pub preview: Preview,
@@ -105,6 +111,7 @@ pub struct Form {
 #[derive(Clone)]
 pub enum Edit {
     Open(Option<usize>),
+    Expand(Selector),
     Mode(Mode),
     Preview(Preview),
     Sound(bool),
@@ -134,6 +141,7 @@ impl Form {
             .map(|(s, e)| (clock(s), clock(e)))
             .unwrap_or_default();
         Self {
+            selector: None,
             chat,
             rule,
             preview: settings.preview,
@@ -215,8 +223,12 @@ impl App {
         let Some((_, Panel::Alerts(form), _)) = &mut self.desktop.panel else {
             return Task::none();
         };
-        form.error.clear();
+        let previous = form.selector.take();
+        if !matches!(edit, Edit::Expand(_)) {
+            form.error.clear();
+        }
         match edit {
+            Edit::Expand(field) => form.selector = (previous != Some(field)).then_some(field),
             Edit::Mode(m) => form.rule.mode = m,
             Edit::Preview(v) => form.preview = v,
             Edit::Sound(s) => form.silent = s,

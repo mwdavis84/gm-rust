@@ -78,6 +78,17 @@ impl App {
                 return Some(self.planning(planning::Op::Open(self.main, i, section, page)));
             }
         }
+        if std::env::args().any(|s| s == "--local") {
+            for (flag, page) in [
+                ("--admission", manage::Page::Admission),
+                ("--requests", manage::Page::Requests),
+                ("--edit-group", manage::Page::Details),
+            ] {
+                if std::env::args().any(|s| s == flag) {
+                    return Some(self.manage(manage::Edit::Open(self.main, i, page)));
+                }
+            }
+        }
         if std::env::args().any(|s| s == "--settings") {
             return Some(self.manage(manage::Edit::Open(self.main, i, manage::Page::Settings)));
         }

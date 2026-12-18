@@ -446,7 +446,9 @@ impl App {
                 if id == self.main && self.desktop.calendar.open => {}
             Msg::Calendar(op) => return self.calendar_action(*op),
             Msg::Escape(id) if id == self.main && self.desktop.calendar.open => {
-                return self.calendar_action(calendar::Op::Open(false));
+                if self.desktop.calendar.selector.take().is_none() {
+                    return self.calendar_action(calendar::Op::Open(false));
+                }
             }
             Msg::Plan(op) => return self.planning(*op),
             Msg::Escape(id)
@@ -479,7 +481,9 @@ impl App {
                         .as_ref()
                         .is_some_and(|(w, _, _)| *w == id) =>
             {
-                self.desktop.panel = None
+                if !self.desktop.collapse_choices() {
+                    self.desktop.panel = None;
+                }
             }
             Msg::Focused(id, yes) => return self.focus_changed(id, yes),
             Msg::Scrolled(id, i, away, moving) if i == self.index(id) && i < self.chats.len() => {

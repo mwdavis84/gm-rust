@@ -43,28 +43,7 @@ fn caption(s: impl Into<String>, p: Colors) -> View<'static> {
     text(s.into()).size(13).color(p.muted).into()
 }
 fn option(label: &str, on: bool, t: Toggle, p: Colors) -> View<'static> {
-    button(
-        row![
-            icon(
-                if on {
-                    "M4 12l5 5L20 6"
-                } else {
-                    "M5 4h14v16H5z"
-                },
-                if on { p.blue } else { p.muted },
-                17.,
-                false
-            ),
-            text(label.to_owned()).size(14).color(p.ink)
-        ]
-        .spacing(8)
-        .align_y(Center),
-    )
-    .on_press(msg(Op::Toggle(t)))
-    .width(Fill)
-    .padding(7)
-    .style(flat(Color::TRANSPARENT, p.field, 7.))
-    .into()
+    choices::check(label, on, msg(Op::Toggle(t)), p)
 }
 fn field(hint: &str, value: &str, key: Field, p: Colors) -> View<'static> {
     text_input(hint, value)
@@ -784,16 +763,11 @@ impl App {
         let ready = !f.loading && !c.board.busy;
         match &f.page {
             Page::List => {
-                let mut tabs = row![].spacing(5);
-                for tab in [Phase::Active, Phase::Past, Phase::Cancelled] {
-                    tabs = tabs.push(chip(
-                        phase_name(s, tab),
-                        f.tab == tab,
-                        Some(msg(Op::Tab(tab))),
-                        p,
-                    ));
-                }
-                header = header.push(tabs);
+                header = header.push(choices::tabs(
+                    [Phase::Active, Phase::Past, Phase::Cancelled]
+                        .map(|tab| (phase_name(s, tab), f.tab == tab, msg(Op::Tab(tab)))),
+                    p,
+                ));
                 let now = chrono::Local::now().timestamp();
                 let mut items = c
                     .board
@@ -998,12 +972,43 @@ impl App {
                     enabled = false;
                 }
             }
-            choices = choices.push(chip(
-                label,
-                chosen,
-                enabled.then(|| msg(Op::Answer(i, key.clone(), (!chosen).then_some(a), series))),
-                p,
-            ));
+            let path = match a {
+                Rsvp::Going if !waiting && (chosen || !e.full()) => choices::CHECK,
+                Rsvp::Going => choices::CLOCK,
+                Rsvp::Maybe => "M8 8a4 4 0 1 1 6 3l-2 2v2M12 19v.5",
+                _ => CLOSE,
+            };
+            let ink = if chosen {
+                p.blue
+            } else if enabled {
+                p.ink
+            } else {
+                p.muted
+            };
+            choices = choices.push(
+                button(
+                    container(
+                        row![
+                            icon(path, ink, 16., false),
+                            text(label).font(font(chosen)).size(14).color(ink)
+                        ]
+                        .align_y(Center)
+                        .spacing(5),
+                    )
+                    .center_x(Fill),
+                )
+                .padding([8, 2])
+                .width(Fill)
+                .on_press_maybe(
+                    enabled
+                        .then(|| msg(Op::Answer(i, key.clone(), (!chosen).then_some(a), series))),
+                )
+                .style(flat(
+                    if chosen { p.active } else { Color::TRANSPARENT },
+                    p.field,
+                    6.,
+                )),
+            );
         }
         choices.into()
     }

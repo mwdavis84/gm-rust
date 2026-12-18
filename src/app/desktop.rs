@@ -137,6 +137,16 @@ impl Entry {
     }
 }
 impl Desktop {
+    // Escape dismisses an open list before it can discard the enclosing draft.
+    pub(super) fn collapse_choices(&mut self) -> bool {
+        match self.panel.as_mut().map(|(_, panel, _)| panel) {
+            Some(Panel::Alerts(f)) => f.selector.take().is_some(),
+            Some(Panel::Campus(f)) => std::mem::take(&mut f.audience_open),
+            Some(Panel::Members(_)) => self.manage.selector.take().is_some(),
+            _ => false,
+        }
+    }
+
     const SLIDE: std::time::Duration = std::time::Duration::from_millis(210);
 
     // Distance from the resting position, in pane widths. Keep the current

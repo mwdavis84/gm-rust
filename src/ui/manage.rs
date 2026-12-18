@@ -1,5 +1,6 @@
 use super::*;
 mod admission;
+mod settings;
 use crate::app::manage::{Edit, Field, Page};
 use chat_service::{
     GroupChange as Change, GroupInfo, Member, MemberAction as Act, Role, Status, User,
@@ -44,29 +45,6 @@ pub(super) fn primary(name: &str, msg: Option<Msg>, p: Colors, danger: bool) -> 
         8.,
     ))
     .on_press_maybe(msg)
-    .into()
-}
-fn link(label: &str, msg: Msg, p: Colors, danger: bool) -> View<'static> {
-    button(
-        row![
-            text(label.to_owned()).size(14).color(if danger {
-                if p.base.r < 0.5 {
-                    rgb(0xff8295)
-                } else {
-                    rgb(0xb3233a)
-                }
-            } else {
-                p.ink
-            }),
-            space().width(Fill),
-            icon("M9 5l7 7-7 7", p.muted, 15., false)
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding(10)
-    .style(flat(p.field, p.active, 8.))
-    .on_press(msg)
     .into()
 }
 pub(super) fn field_style(p: Colors) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
@@ -192,34 +170,17 @@ fn confirm(change: &Change, g: &GroupInfo, p: Colors) -> View<'static> {
 impl App {
     pub(super) fn info_rail(&self, id: Id, i: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
-        let item = |path: &str, name: &str, msg| {
-            button(
-                row![
-                    icon(path, p.blue, 20., false),
-                    text(name.to_owned()).size(15).color(p.ink),
-                    space().width(Fill),
-                    icon("M9 5l7 7-7 7", p.muted, 14., false)
-                ]
-                .spacing(12)
-                .align_y(Center),
-            )
-            .width(Fill)
-            .on_press(msg)
-            .padding([14, 13])
-            .style(flat(p.field, p.active, 9.))
-        };
+        let item = |path: &str, name: &str, msg| settings::destination(path, name, msg, p, false);
         let mut panel_body = column![
-            space().height(20),
-            self.portrait(id, &c.name, 118., c.avatar, c.photo.as_deref()),
+            self.portrait(id, &c.name, 82., c.avatar, c.photo.as_deref()),
             text(clip(&c.name, 60))
                 .size(21)
                 .color(p.ink)
                 .font(font(true))
-                .center(),
-            self.presence_controls(i, p)
+                .center()
         ]
         .align_x(Center)
-        .spacing(12);
+        .spacing(5);
         if let Some(topic) = &c.topic {
             panel_body = panel_body.push(item(
                 "M19 12H5m6-6-6 6 6 6",
@@ -231,6 +192,7 @@ impl App {
         {
             panel_body = panel_body.push(text(clip(&g.topic, 160)).center().size(14).color(p.muted))
         }
+        panel_body = panel_body.push(self.presence_controls(i, p));
         let mut topics = self
             .chats
             .iter()
@@ -261,8 +223,9 @@ impl App {
                     Msg::Desk(Cmd::OpenGroup(child.id.clone())),
                 ));
             }
+            panel_body = panel_body.push(line(p));
         }
-        panel_body = panel_body.push(space().height(10)).push(item(
+        panel_body = panel_body.push(item(
             attachments::GALLERY,
             "Gallery",
             Msg::View(Action::Gallery(id)),
@@ -299,12 +262,20 @@ impl App {
                 )),
             ));
         }
-        container(scrollable(panel_body.width(Fill)).style(rail_style))
-            .width(276)
-            .height(Fill)
-            .padding([24, 18])
-            .style(panel(p.side, 0.))
-            .into()
+        container(
+            scrollable(
+                panel_body
+                    .width(Fill)
+                    .padding(iced::Padding::ZERO.right(10)),
+            )
+            .direction(rail_direction())
+            .style(rail_style),
+        )
+        .width(292)
+        .height(Fill)
+        .padding([18, 14])
+        .style(panel(p.side, 0.))
+        .into()
     }
     fn edit_page(&self, id: Id, g: &GroupInfo, p: Colors) -> View<'static> {
         let uid = &self.active.me.id;
@@ -372,34 +343,6 @@ impl App {
                         .size(13)
                         .color(p.muted),
                 );
-        }
-        if !own && me.is_some() {
-            form = form
-                .push(line(p))
-                .push(link(
-                    "My profile in this group",
-                    go(Page::Personal),
-                    p,
-                    false,
-                ))
-                .push(link("Members", go(Page::People), p, false));
-            if g.admin(uid) {
-                form = form
-                    .push(link(
-                        "Visibility and admission",
-                        go(Page::Admission),
-                        p,
-                        false,
-                    ))
-                    .push(link("Join requests", go(Page::Requests), p, false));
-            }
-            if g.owner(uid) {
-                form = form
-                    .push(link("Transfer ownership", go(Page::Transfer), p, false))
-                    .push(link("Delete group", review(Change::Delete), p, true))
-            } else {
-                form = form.push(link("Leave group", review(Change::Leave), p, true))
-            }
         }
         container(
             scrollable(container(form).padding(iced::Padding::default().right(14)))
@@ -482,10 +425,7 @@ impl App {
                     .any(|a| g.allows(uid, *a, m))
             {
                 row = row.push(
-                    button(text("•••").size(15).color(p.muted))
-                        .padding(8)
-                        .on_press(edit(Edit::Actions(m.clone())))
-                        .style(flat(p.side, p.field, 7.)),
+                    tool("M5 12h.01M12 12h.01M19 12h.01M5 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M12 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M19 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2","Manage member",edit(Edit::Actions(m.clone())),p),
                 );
             } else if page == Page::Former && g.allows(uid, Act::Ban, m) {
                 row = row.push(action(
@@ -508,6 +448,7 @@ impl App {
             Page::Admission => "Visibility and admission",
             Page::Requests => "Join requests",
             Page::Settings => "Group settings",
+            Page::Details => "Edit group details",
             Page::Personal => "My group profile",
             Page::People | Page::Former | Page::Banned => "Members",
             Page::Invite => "Add members",
@@ -561,23 +502,16 @@ impl App {
             return ("Confirm change", confirm(change, g, p));
         }
         let mut body = column![].spacing(10).width(Fill);
-        if f.page == Page::People && g.find(uid).is_some() {
-            body = body.push(action(
-                "Share invitation",
-                Msg::Invite(crate::app::invites::Op::Share(i)),
+        if f.page.roster() && g.admin(uid) {
+            body = body.push(choices::tabs(
+                [
+                    (Page::People, "Current"),
+                    (Page::Former, "Former"),
+                    (Page::Banned, "Banned"),
+                ]
+                .map(|(page, label)| (label, f.page == page, go(page))),
                 p,
             ));
-        }
-        if f.page.roster() && g.admin(uid) {
-            let mut tabs = row![].spacing(5);
-            for (page, label) in [
-                (Page::People, "Current"),
-                (Page::Former, "Former"),
-                (Page::Banned, "Banned"),
-            ] {
-                tabs = tabs.push(chip(label, f.page == page, Some(go(page)), p));
-            }
-            body = body.push(tabs);
         }
         if !f.page.roster() && !f.error.is_empty() {
             body = body.push(text(f.error.clone()).color(p.ink).size(13))
@@ -585,7 +519,7 @@ impl App {
         if f.page.access() {
             return (title, body.push(admission::view(f, g, uid, p)).into());
         }
-        if matches!(f.page, Page::Personal | Page::Transfer) {
+        if matches!(f.page, Page::Details | Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))
         }
         if f.page == Page::Invite {
@@ -607,7 +541,10 @@ impl App {
                 body.push(text("Loading…").size(14).color(p.muted)).into(),
             );
         }
-        if matches!(f.page, Page::Settings | Page::Personal) {
+        if f.page == Page::Settings {
+            return (title, body.push(self.group_settings(id, g, p)).into());
+        }
+        if matches!(f.page, Page::Details | Page::Personal) {
             return (title, body.push(self.edit_page(id, g, p)).into());
         }
         if f.page == Page::Actions {
@@ -615,12 +552,10 @@ impl App {
                 body = body.push(self.member_line(id, &m.user, Some(m), g, p));
                 for a in [Act::Promote, Act::Demote, Act::Transfer, Act::Remove] {
                     if g.allows(uid, a, m) {
-                        body = body.push(link(
-                            label(a),
-                            review(Change::Member(a, m.clone())),
-                            p,
-                            a == Act::Remove,
-                        ))
+                        if a == Act::Remove {
+                            body = body.push(line(p))
+                        }
+                        body = body.push(settings::member_action(a, m, p))
                     }
                 }
             }

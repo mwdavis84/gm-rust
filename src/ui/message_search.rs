@@ -17,22 +17,11 @@ impl App {
                 .on_input(move |v| msg(Edit::Input(field, v)))
                 .on_submit(msg(Edit::Run))
                 .padding(8)
-                .style(input(p))
+                .style(manage::field_style(p))
                 .size(14)
         };
-        let filter = |label: &'static str, flag: Flag, on: bool| {
-            button(
-                container(text(label).size(12).font(font(on)).color(if on {
-                    p.blue
-                } else {
-                    p.ink
-                }))
-                .center_x(Fill),
-            )
-            .width(Fill)
-            .padding([6, 2])
-            .style(flat(if on { p.active } else { p.field }, p.active, 6.))
-            .on_press(msg(Edit::Toggle(flag)))
+        let filter = |label: &str, flag: Flag, on: bool| {
+            choices::check(label, on, msg(Edit::Toggle(flag)), p)
         };
         let scope = s
             .chat
@@ -70,7 +59,8 @@ impl App {
                 filter("Attachments", Flag::Attachment, s.attachment),
                 filter("Links", Flag::Link, s.link)
             ]
-            .spacing(6),
+            .spacing(12)
+            .wrap(),
             row![
                 button(
                     text("Search loaded")
