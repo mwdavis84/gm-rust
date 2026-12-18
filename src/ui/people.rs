@@ -476,6 +476,14 @@ impl App {
                         .into(),
                 )
             }
+            Panel::Highlights(feed, days, limit, filter, ..) => (
+                if matches!(feed, crate::app::highlights::Feed::Thread(..)) {
+                    "Reply thread"
+                } else {
+                    "Activity"
+                },
+                self.highlights_view(id, feed, *days, *limit, *filter, p),
+            ),
             Panel::Account => {
                 use crate::app::profile::Edit;
                 let f = &self.desktop.account;
@@ -725,6 +733,8 @@ impl App {
                 482
             } else if matches!(which, Panel::Members(_)) {
                 456
+            } else if matches!(which, Panel::Highlights(..)) {
+                520
             } else {
                 390
             })

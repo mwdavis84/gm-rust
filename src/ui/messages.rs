@@ -104,7 +104,7 @@ impl App {
             content = content.push(self.quote_preview(i, id, r, p))
         }
         if !e.body.is_empty() {
-            content = content.push(self.rich_body(e, p));
+            content = content.push(self.rich_body(id, i, e, p));
         }
         if let Some(pin) = &e.place {
             content = content.push(attachments::place_card(pin, p));

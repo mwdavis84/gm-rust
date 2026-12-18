@@ -30,6 +30,13 @@ pub enum Panel {
     Search(Box<search::Search>),
     Plans(usize),
     Invite(Box<invites::Dialog>),
+    Highlights(
+        highlights::Feed,
+        u32,
+        usize,
+        Option<highlights::Filter>,
+        Option<highlights::Origin>,
+    ),
     Account,
     Discovery(Box<discovery::Browser>),
     Profile(User),
@@ -153,6 +160,7 @@ impl Desktop {
     // Escape dismisses an open list before it can discard the enclosing draft.
     pub(super) fn collapse_choices(&mut self) -> bool {
         match self.panel.as_mut().map(|(_, panel, _)| panel) {
+            Some(Panel::Highlights(_, _, _, filter, _)) => filter.take().is_some(),
             Some(Panel::Alerts(f)) => f.selector.take().is_some(),
             Some(Panel::Campus(f)) => std::mem::take(&mut f.audience_open),
             Some(Panel::Members(_)) => self.manage.selector.take().is_some(),
