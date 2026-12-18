@@ -9,6 +9,7 @@ pub mod activity;
 #[cfg(test)]
 mod tests;
 
+pub mod calendar;
 pub mod profile;
 use crate::media::{Frames, Pool};
 use crate::{branding, compose, viewer};
@@ -264,6 +265,7 @@ pub enum Msg {
     Organize(organization::Change),
     Plan(Box<planning::Op>),
     AccountEdit(profile::Edit),
+    Calendar(Box<calendar::Op>),
     Manage(manage::Edit),
     Desk(Command),
     Tab(Id, bool),
@@ -745,6 +747,13 @@ impl App {
         } else {
             Task::none()
         };
+        if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--my-calendar")
+            && app.chats.len() > 2
+        {
+            app.preview_calendar();
+        }
         let preview = if capture && std::env::args().any(|s| s == "--picker") {
             app.update(Msg::Picker(main, None))
         } else {
@@ -1075,6 +1084,13 @@ impl App {
                 self.desktop.planner.form.picker = None
             }
             Msg::AccountEdit(edit) => return self.edit_account(edit),
+            Msg::Drop(id, _) if id == self.main && self.desktop.calendar.open => {}
+            Msg::View(viewer::Action::Paste(id))
+                if id == self.main && self.desktop.calendar.open => {}
+            Msg::Calendar(op) => return self.calendar_action(*op),
+            Msg::Escape(id) if id == self.main && self.desktop.calendar.open => {
+                return self.calendar_action(calendar::Op::Open(false));
+            }
             Msg::Plan(op) => return self.planning(*op),
             Msg::Escape(id)
                 if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if w==id)
@@ -1092,6 +1108,7 @@ impl App {
             Msg::Desk(action) => return self.desktop_action(action),
             Msg::Next(_) | Msg::Find(_) | Msg::Pop
                 if self.desktop.panel.is_some()
+                    || self.desktop.calendar.open
                     || self.fx.menu.is_some()
                     || self.picker.is_some()
                     || self.layers.open(self.main) => {}

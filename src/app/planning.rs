@@ -129,7 +129,7 @@ impl Form {
         );
         form
     }
-    fn dates(&mut self, start: i64, end: i64) {
+    pub(super) fn dates(&mut self, start: i64, end: i64) {
         let (a, b) = (local(start), local(end - i64::from(self.spec.all_day)));
         self.start_day = REGION.date(a.date_naive());
         self.start_time = REGION.time(a.time());
@@ -441,6 +441,7 @@ impl App {
         match op {
             Clock => {
                 let now = Local::now().timestamp();
+                self.desktop.calendar.tick(&self.chats, now);
                 let mut expired = Vec::new();
                 for (i, c) in self.chats.iter_mut().enumerate() {
                     let mut changed = false;

@@ -1451,6 +1451,109 @@ async fn compose_poll_vote_revote_and_confirm_end_in_local_mode() {
 }
 
 #[tokio::test]
+async fn calendar_loaded_occurrences_and_local_reminders() {
+    use calendar::{Filter, Op, entries, msg};
+    use chat_service::{Phase, PlanKey, Section};
+    let mut app = local().await;
+    assert!(app.chats[2].board.items.is_empty());
+    dispatch(&mut app, msg(Op::Open(true))).await;
+    assert!(app.chats[2].board.pending.is_empty());
+    app.chats[0].unread = 1;
+    let _ = app.read(0);
+    assert_eq!(app.chats[0].unread, 1);
+    assert!(!app.quiet(0));
+    dispatch(&mut app, msg(Op::Open(false))).await;
+    assert!(app.quiet(0));
+    app.preview_calendar();
+    let key = PlanKey(Section::Calendar, "ride".into());
+    let mut copy = app.chats[0].board.items[&key].clone();
+    copy.key.1 = "duplicate".into();
+    app.chats[0]
+        .board
+        .items
+        .insert(copy.key.clone(), copy.clone());
+    app.chats[1].board.items.insert(copy.key.clone(), copy);
+    app.chats[1].archived = true;
+    let rows = entries(&app.chats);
+    let weekly: Vec<_> = rows
+        .iter()
+        .filter(|r| r.event.series.as_deref() == Some("weekly"))
+        .collect();
+    assert_eq!(weekly.len(), 3);
+    assert_ne!(weekly[0].event.spec.zone, weekly[1].event.spec.zone);
+    assert_eq!(weekly[2].item.state, Phase::Cancelled);
+    let start = weekly[0].event.spec.start;
+    let occurrence = weekly[0].occurrence();
+    let cal = &mut app.desktop.calendar;
+    cal.filter = Filter::Unanswered;
+    assert!(cal.matches(weekly[0], &app.chats[0], "me", start - 1200));
+    cal.search = "no match".into();
+    assert!(!cal.matches(weekly[0], &app.chats[0], "me", start - 1200));
+    dispatch(&mut app, msg(Op::Series(Some((0, "weekly".into()))))).await;
+    let _ = app.view(app.main);
+    dispatch(&mut app, msg(Op::Remind(0, occurrence.clone()))).await;
+    for t in [start - 601, start - 600, start - 599] {
+        app.desktop.calendar.tick(&app.chats, t);
+    }
+    assert_eq!(app.desktop.calendar.alerts.len(), 1);
+    dispatch(&mut app, msg(Op::Remind(0, occurrence))).await;
+    app.chats[0]
+        .board
+        .items
+        .get_mut(&PlanKey(Section::Calendar, "duplicate".into()))
+        .unwrap()
+        .state = Phase::Cancelled;
+    app.desktop.calendar.tick(&app.chats, start - 500);
+    assert!(app.desktop.calendar.reminders.is_empty());
+    assert_eq!(app.desktop.calendar.alerts.len(), 1);
+    dispatch(&mut app, msg(Op::Visit(0, key, true))).await;
+    let f = &app.desktop.planner.form;
+    assert_eq!(f.title, "Sunset trail ride");
+    assert!(f.editing.is_none() && f.spec.reminders.is_empty() && f.cadence.is_none());
+    assert!(!app.desktop.calendar.open);
+}
+
+#[tokio::test]
+async fn calendar_rsvp_uses_source_without_switching_chats() {
+    use chat_service::{PlanData, Rsvp, Section::Calendar};
+    use planning::{Field, Op, Page, msg};
+    let mut app = local().await;
+    let w = app.main;
+    dispatch(&mut app, Msg::Select(2)).await;
+    for op in [
+        Op::Open(w, 2, Calendar, Page::Form),
+        Op::Input(Field::Title, "Dinner".into()),
+        Op::Submit,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    let item = app.chats[2]
+        .board
+        .items
+        .values()
+        .find(|p| p.title == "Dinner")
+        .unwrap()
+        .clone();
+    let key = item.key.clone();
+    app.chats[0].board.items.insert(key.clone(), item.clone());
+    dispatch(&mut app, Msg::Select(0)).await;
+    dispatch(&mut app, calendar::msg(calendar::Op::Open(true))).await;
+    dispatch(
+        &mut app,
+        msg(Op::Answer(2, key.clone(), Some(Rsvp::Maybe), false)),
+    )
+    .await;
+    assert_eq!(app.current, 0);
+    assert_eq!(app.chats[0].board.items[&key], item);
+    let PlanData::Event(e) = &app.chats[2].board.items[&key].data else {
+        panic!()
+    };
+    assert_eq!(e.answer(&app.active.me.id), Some(Rsvp::Maybe));
+    dispatch(&mut app, calendar::msg(calendar::Op::Source(2))).await;
+    assert_eq!(app.current, 2);
+}
+
+#[tokio::test]
 async fn calendar_inline_rsvp_create_edit_cancel_and_reopen() {
     use chat_service::{MessageKind, Phase, PlanData, Rsvp, Section::Calendar};
     use planning::{Field, Op, Page, Toggle, msg};
