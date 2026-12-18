@@ -66,6 +66,7 @@ impl App {
                     c.snapshot,
                     &e.id,
                     e.version,
+                    &c.default_reaction,
                     e.mine
                         .then_some((&self.active.me.name, &self.active.me.photo)),
                     day(j),

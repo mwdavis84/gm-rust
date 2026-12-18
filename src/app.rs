@@ -20,6 +20,7 @@ mod roster;
 pub mod search;
 mod sending;
 mod session;
+pub mod signals;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -95,6 +96,7 @@ pub enum Msg {
     EmojiSearch(String),
     Url(String),
     LoadThumbnail(String),
+    Signals(Box<signals::Op>),
     Preview(String),
     Previewed(u64, String, Option<chat_service::LinkPreview>),
     Copy(String),
@@ -427,6 +429,11 @@ impl App {
                 self.welcome = show;
                 self.agreed = false;
                 self.status.clear();
+            }
+            Msg::Signals(op) => return self.signals(*op),
+            Msg::Escape(id) if matches!(&self.desktop.panel,Some((w,desktop::Panel::Signals(_,f),_)) if *w==id && f.picking) =>
+            {
+                return self.signals(signals::Op::Pick(false));
             }
             Msg::Agree(value) if self.welcome && !self.busy => self.agreed = value,
             Msg::Review(op) => return self.review_action(op),

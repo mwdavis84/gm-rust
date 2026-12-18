@@ -254,6 +254,31 @@ impl ChatService for LocalService {
             external_thumbnail: None,
         })
     }
+    async fn group_signals(&self, id: &str, change: Option<(Icon, Icon)>) -> Result<GroupSignals> {
+        self.with_thread(id, |t| {
+            let g = t.group.as_ref().ok_or("Choose a group.")?;
+            let admin = g.admin(&self.user_id);
+            if let Some((old, next)) = change {
+                if !admin || old != t.info.default_reaction {
+                    return Err("Group permissions or icon changed.".into());
+                }
+                if next != Icon::default() && !matches!(next, Icon::Power(0, 0..=1)) {
+                    return Err("Choose a PowerUp.".into());
+                }
+                t.info.default_reaction = next;
+            }
+            Ok(GroupSignals {
+                icon: t.info.default_reaction.clone(),
+                admin,
+                all: Some(false),
+                categories: vec![
+                    ("Membership".into(), vec!["Joined".into(), "Left".into()]),
+                    ("Events".into(), vec!["Created".into()]),
+                ],
+                copilot: Some("Admins".into()),
+            })
+        })
+    }
     async fn packs(&self) -> Result<Vec<Pack>> {
         Ok(vec![Pack {
             cover: None,

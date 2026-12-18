@@ -564,6 +564,7 @@ impl App {
                 )
             }
             Panel::Alerts(form) => ("Notifications", self.alert_form(form, p)),
+            Panel::Signals(i, f) => ("Group like and notices", self.signal_view(id, *i, f, p)),
             Panel::Delete(i, mid) => {
                 let c = &self.chats[*i];
                 let preview = c

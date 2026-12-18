@@ -14,6 +14,7 @@ mod people;
 mod plans;
 mod presence;
 mod reactions;
+mod signals;
 pub mod tab;
 mod timeline;
 #[cfg(windows)]
@@ -445,7 +446,7 @@ impl App {
             && id == *window
         {
             let overlay = mouse_area(
-                container(opaque(self.picker_view(id, target, p)))
+                container(opaque(self.picker_view(id, target, false, p)))
                     .center(Fill)
                     .style(panel(Color::from_rgba(0., 0., 0., 0.3), 0.)),
             )

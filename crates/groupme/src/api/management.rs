@@ -57,6 +57,7 @@ fn member(v: &Value, owner: Option<&str>, inactive: bool) -> Option<Member> {
         status,
     })
 }
+mod signals;
 fn details(v: Value) -> Result<GroupInfo, String> {
     let owner = string(&v["creator_user_id"]);
     let members = v["members"]

@@ -106,6 +106,25 @@ impl App {
                         c.entries.insert(position, tombstone);
                     }
                 }
+                if cfg!(debug_assertions)
+                    && std::env::args().any(|s| s == "--local")
+                    && std::env::args().any(|s| s == "--preview")
+                    && std::env::args().any(|s| s == "--notices")
+                {
+                    use chat_service::{GroupUpdate as U, MessageKind as K};
+                    let target = c.entries.iter().rev().nth(6).map(|e| e.id.clone());
+                    for (e, (kind, label)) in c.entries.iter_mut().rev().take(5).zip([
+                        (U::Pin(target), "Maya pinned the trail map"),
+                        (U::Role, "Alex made Sam an admin"),
+                        (U::Role, "Maya made Alex an admin"),
+                        (U::Topic, "Sam changed the topic to Weekend hikes"),
+                        (U::Topic, "Sam created Trail reports"),
+                    ]) {
+                        e.kind = K::Update(kind);
+                        e.body = label.into();
+                        e.expanded = true;
+                    }
+                }
                 c.regroup();
                 self.organization
                     .layout_mut(&self.active.me.id)

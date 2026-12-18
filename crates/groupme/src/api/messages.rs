@@ -11,10 +11,10 @@ impl Post {
         let kind = if self.deleted_at.is_some() {
             K::Deleted
         } else if let Some(key) = plans::reference(&event, &self.attachments) {
-            if event["type"]
-                .as_str()
-                .is_some_and(|t| t.starts_with("calendar.event.user."))
-            {
+            if event["type"].as_str().is_some_and(|t| {
+                t.starts_with("calendar.event.user.")
+                    || matches!(t, "poll.finished" | "poll.cancelled")
+            }) {
                 K::PlanNotice(key)
             } else {
                 K::Plan(key)
@@ -33,6 +33,30 @@ impl Post {
                     | "membership.announce.joined"
                     | "membership.announce.rejoined",
                 ) => K::Joined,
+                Some("group.role_change_admin" | "group.owner_change") => {
+                    K::Update(chat_service::GroupUpdate::Role)
+                }
+                Some(
+                    "group.topic_change"
+                    | "group.subgroup_created"
+                    | "group.subgroup_removed"
+                    | "group.subgroup_name_change"
+                    | "group.subgroup_description_change",
+                ) => K::Update(chat_service::GroupUpdate::Topic),
+                Some("group.name_change" | "group.avatar_change" | "group.theme_change") => {
+                    K::Update(chat_service::GroupUpdate::Details)
+                }
+                Some("group.like_icon_change") => K::Update(chat_service::GroupUpdate::Like),
+                Some("message.pinned" | "message.unpinned" | "message.pin" | "message.unpin") => {
+                    let d = &event["data"];
+                    let target = d.get("message_id").unwrap_or(&d["message"]["id"]);
+                    let target = target
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| target.as_u64().map(|n| n.to_string()))
+                        .filter(|s| numeric(s).is_ok());
+                    K::Update(chat_service::GroupUpdate::Pin(target))
+                }
                 Some("membership.notifications.exited") => K::Left,
                 Some("membership.notifications.removed") => K::Removed,
                 _ if body.to_ascii_lowercase().contains("deleted a message")

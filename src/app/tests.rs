@@ -57,6 +57,8 @@ async fn dispatch(app: &mut App, msg: Msg) {
     run(app, t).await;
 }
 
+mod group_likes_tests;
+
 mod account;
 mod campus;
 mod composer;

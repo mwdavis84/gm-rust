@@ -13,7 +13,7 @@ pub(super) fn browse(id: Id, i: usize, s: Section) -> Msg {
 pub(super) fn create(id: Id, i: usize, s: Section) -> Msg {
     msg(Op::Open(id, i, s, Page::Form))
 }
-fn detail(id: Id, i: usize, key: &PlanKey) -> Msg {
+pub(super) fn detail(id: Id, i: usize, key: &PlanKey) -> Msg {
     msg(Op::Open(id, i, key.0, Page::Detail(key.1.clone())))
 }
 fn section_name(s: Section) -> &'static str {
