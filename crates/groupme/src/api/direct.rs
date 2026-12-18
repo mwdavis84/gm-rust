@@ -128,12 +128,23 @@ impl Session {
         self.approve_inbox(approved);
         Ok(out)
     }
-    pub(crate) async fn shared(&self, uid: &str) -> Result<Vec<SharedGroup>, String> {
+    pub(crate) async fn viewer_profile(
+        &self,
+        uid: &str,
+    ) -> Result<chat_service::ProfileDetails, String> {
         numeric(uid)?;
+        if self.fetch_profile().await?.id == uid {
+            let data = self
+                .get::<Value>("users/me")
+                .await?
+                .ok_or("Profile unavailable")?;
+            return profile_fields(&data, uid);
+        }
         let v = self
             .http
             .get(format!(
-                "https://v2.groupme.com/users/{uid}?include_shared_groups=true"
+                "{}/users/{uid}?include_shared_groups=true",
+                self.api_host("v2")
             ))
             .header("X-Access-Token", self.token.clone())
             .authed(self)
@@ -144,9 +155,21 @@ impl Session {
             .json::<Value>()
             .await
             .map_err(|_| "Invalid profile")?;
-        Ok(v["response"]["shared_groups"]
-            .as_array()
-            .ok_or("Shared groups unavailable")?
+        profile_fields(v.get("response").unwrap_or(&v), uid)
+    }
+}
+fn profile_fields(data: &Value, uid: &str) -> Result<chat_service::ProfileDetails, String> {
+    let user = data.get("user").unwrap_or(data);
+    if [user, data].iter().any(|v| {
+        ["id", "user_id"].iter().any(|key| {
+            v.get(key)
+                .is_some_and(|id| identifier(id).as_deref() != Some(uid))
+        })
+    }) {
+        return Err("Profile does not match the selected person.".into());
+    }
+    let groups = data["shared_groups"].as_array().map(|groups| {
+        groups
             .iter()
             .filter_map(|g| {
                 Some(SharedGroup {
@@ -155,8 +178,94 @@ impl Session {
                     photo: g["group_avatar"].as_str().map(|s| original(s.into())),
                 })
             })
-            .collect())
+            .collect()
+    });
+    let mut details = chat_service::ProfileDetails {
+        groups,
+        ..Default::default()
+    };
+    let hidden =
+        |v: &Value| matches!(v.as_str(), Some("hidden" | "private" | "none")) || v == false;
+    if data["hidden"] == true
+        || user["hidden"] == true
+        || hidden(&user["profile_visibility"])
+        || hidden(&data["profile_visibility"])
+    {
+        return Ok(Default::default());
     }
+    let withheld = |keys: &[&str]| {
+        [data, user].iter().any(|v| {
+            v["hidden_fields"].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|key| key.as_str().is_some_and(|s| keys.contains(&s)))
+            })
+        })
+    };
+    if withheld(&["shared_groups"]) {
+        details.groups = None;
+    }
+    let field = |k: &str| {
+        if match k {
+            "major" | "major_codes" => withheld(&["major", "major_codes"]),
+            "school" | "directories" => withheld(&["school", "directories"]),
+            "photo_urls" => withheld(&["photos", "photo_urls"]),
+            "song_url" => withheld(&["song", "song_url"]),
+            _ => withheld(&[k]),
+        } {
+            &Value::Null
+        } else {
+            user.get(k).unwrap_or(&data[k])
+        }
+    };
+    let label = |v: &Value| {
+        v.as_str()
+            .or_else(|| v["name"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(1024).collect::<String>())
+    };
+    let labels = |v: &Value, prefix: &str| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .take(24)
+            .filter_map(|v| label(v).or_else(|| v.as_u64().map(|n| format!("{prefix} {n}"))))
+            .collect::<Vec<_>>()
+    };
+    details.bio = label(field("bio"));
+    details.tags = labels(field("tags"), "Tag");
+    details.interests = labels(field("interests"), "Interest code");
+    if ![data, user]
+        .iter()
+        .any(|v| hidden(&v["campus_profile_visibility"]))
+        && !withheld(&["campus_profile_visibility"])
+    {
+        details.schools = labels(field("directories"), "School");
+        if let Some(name) = label(field("school")) {
+            details.schools.push(name);
+        }
+        details.majors = label(field("major"))
+            .map(|s| vec![s])
+            .unwrap_or_else(|| labels(field("major_codes"), "Major code"));
+        details.graduation = identifier(field("graduation_year"))
+            .filter(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()));
+    }
+    details.photos = field("photo_urls")
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| s.starts_with("https://i.groupme.com/"))
+        .take(24)
+        .map(|s| Media::Remote(original(s.into())))
+        .collect();
+    details.spotify_track = field("song_url")
+        .as_str()
+        .and_then(|s| s.strip_prefix("https://open.spotify.com/track/"))
+        .map(|s| s.split(['?', '#']).next().unwrap_or_default().to_owned());
+    Ok(details)
+}
+impl Session {
     pub(crate) async fn erase(&self, id: &str, mid: &str) -> Result<(), String> {
         numeric(mid)?;
         let key = self.conversation_key(id)?;

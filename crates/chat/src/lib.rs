@@ -179,6 +179,27 @@ pub struct Reply {
     pub sender: String,
     pub text: String,
 }
+#[derive(Clone, Default)]
+pub struct ProfileDetails {
+    pub bio: Option<String>,
+    pub photos: Vec<Media>,
+    pub interests: Vec<String>,
+    pub tags: Vec<String>,
+    pub schools: Vec<String>,
+    pub majors: Vec<String>,
+    pub graduation: Option<String>,
+    pub spotify_track: Option<String>,
+    pub groups: Option<Vec<SharedGroup>>,
+}
+impl ProfileDetails {
+    pub fn song_link(&self) -> Option<String> {
+        self.spotify_track
+            .as_ref()
+            .filter(|id| id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .map(|id| format!("https://open.spotify.com/track/{id}"))
+    }
+}
+
 #[derive(Clone)]
 pub struct SharedGroup {
     pub id: String,
@@ -389,8 +410,8 @@ pub trait ChatService: Send + Sync {
     async fn direct(&self, _user: &User) -> Result<Conversation> {
         Err("Direct messages unavailable".into())
     }
-    async fn shared_groups(&self, _user: &str) -> Result<Vec<SharedGroup>> {
-        Ok(vec![])
+    async fn profile_details(&self, _user: &str) -> Result<ProfileDetails> {
+        Err("Profile details unavailable".into())
     }
     async fn delete(&self, _id: &str, _mid: &str) -> Result<()> {
         Err("Deletion unavailable".into())

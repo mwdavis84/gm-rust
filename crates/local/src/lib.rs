@@ -170,8 +170,8 @@ impl ChatService for LocalService {
         });
         Ok(info)
     }
-    async fn shared_groups(&self, user: &str) -> Result<Vec<SharedGroup>> {
-        Ok(self
+    async fn profile_details(&self, user: &str) -> Result<ProfileDetails> {
+        let groups = self
             .threads()?
             .iter()
             .filter(|t| t.group.as_ref().is_some_and(|g| g.find(user).is_some()))
@@ -180,7 +180,26 @@ impl ChatService for LocalService {
                 name: t.info.name.clone(),
                 photo: t.info.photo.clone(),
             })
-            .collect())
+            .collect();
+        let mut details = ProfileDetails {
+            groups: Some(groups),
+            ..Default::default()
+        };
+        if user == "local:Jamie Taylor" || user == "local:Maya Chen" {
+            details.bio =
+                Some("Weekend hiker, film photographer and volunteer trail guide.".into());
+            details.tags = vec!["Trail crew".into(), "Volunteer".into()];
+            details.interests = vec!["Photography".into(), "Hiking".into()];
+            details.schools = vec!["Blue Ridge University".into()];
+            details.majors = vec!["Environmental science".into()];
+            details.graduation = Some("2027".into());
+            details.photos = vec![
+                Media::Illustration(include_bytes!("../assets/ridge.svg")),
+                Media::Illustration(include_bytes!("../assets/trail.svg")),
+            ];
+            details.spotify_track = Some("0000000000000000000000".into());
+        }
+        Ok(details)
     }
     async fn quote(&self, id: &str, mid: &str) -> Option<Message> {
         self.with_thread(id, |t| Ok(t.messages.iter().find(|m| m.id == mid).cloned()))

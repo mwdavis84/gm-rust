@@ -31,6 +31,11 @@ pub enum Panel {
     Account,
     Profile(User),
     Members(usize),
+    Detailed(
+        User,
+        Box<Result<chat_service::ProfileDetails, String>>,
+        bool,
+    ),
     Common(User),
     Recipient(recipient::Picker),
     Delete(usize, String),
@@ -75,7 +80,12 @@ pub enum Command {
     Close,
     Dm(Id, User),
     Direct(u64, Result<Box<Conversation>, String>),
-    Shared(u64, String, Result<Vec<SharedGroup>, String>),
+    Shared(
+        u64,
+        Instant,
+        Box<Result<chat_service::ProfileDetails, String>>,
+    ),
+    ShowPhotos,
     OpenGroup(String),
     Reply(Id, usize, String),
     CancelReply(usize),
@@ -475,21 +485,33 @@ impl App {
             Profile(id, u) => {
                 self.fx.hover = None;
                 let uid = u.id.clone();
-                self.desktop.panel = Some((id, Panel::Profile(u), Instant::now()));
-                if uid != self.active.me.id && !matches!(self.desktop.shared.get(&uid), Some(Ok(_)))
+                let opened = Instant::now();
+                self.desktop.shared.remove(&uid);
+                self.desktop.panel = Some((id, Panel::Profile(u), opened));
+                return Task::perform(
+                    async move { service.profile_details(&uid).await },
+                    move |result| Msg::Desk(Shared(epoch, opened, Box::new(result))),
+                );
+            }
+            Shared(e, opened, mut result) if e == epoch => {
+                if let Some((window, Panel::Profile(u), start)) = &mut self.desktop.panel
+                    && *start == opened
                 {
-                    self.desktop.shared.remove(&uid);
-                    return Task::perform(
-                        async move {
-                            let res = service.shared_groups(&uid).await;
-                            (uid, res)
-                        },
-                        move |(uid, r)| Msg::Desk(Shared(epoch, uid, r)),
-                    );
+                    let groups = result
+                        .as_mut()
+                        .as_mut()
+                        .ok()
+                        .and_then(|v| v.groups.take())
+                        .ok_or_else(|| "Shared groups unavailable".to_owned());
+                    self.desktop.shared.insert(u.id.clone(), groups);
+                    self.desktop.panel =
+                        Some((*window, Panel::Detailed(u.clone(), result, false), opened));
                 }
             }
-            Shared(e, uid, r) if e == epoch => {
-                self.desktop.shared.insert(uid, r);
+            ShowPhotos => {
+                if let Some((_, Panel::Detailed(_, _, show), _)) = &mut self.desktop.panel {
+                    *show = true;
+                }
             }
             Common(id, u) => self.desktop.panel = Some((id, Panel::Common(u), Instant::now())),
             Members(id, i) => {

@@ -86,12 +86,21 @@ impl App {
         }
         if let Some(e) = c.entries.back() {
             if std::env::args().any(|s| s == "--profile") {
-                let u = User {
-                    id: e.author.clone(),
-                    name: e.name.clone(),
-                    photo: e.photo.clone(),
+                let u = if std::env::args().any(|s| s == "--minimal") {
+                    User {
+                        id: "local:Sam".into(),
+                        name: "Sam".into(),
+                        photo: None,
+                    }
+                } else {
+                    User {
+                        id: e.author.clone(),
+                        name: e.name.clone(),
+                        photo: e.photo.clone(),
+                    }
                 };
-                return Some(self.desktop_action(Command::Profile(self.main, u)));
+                let task = self.desktop_action(Command::Profile(self.main, u));
+                return Some(task.chain(Task::done(Msg::Desk(Command::ShowPhotos))));
             }
             if std::env::args().any(|s| s == "--reply") {
                 let mid = e.id.clone();

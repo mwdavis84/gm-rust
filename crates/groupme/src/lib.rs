@@ -160,8 +160,8 @@ impl ChatService for api::Session {
     async fn direct(&self, u: &User) -> Result<Conversation> {
         self.new_direct(u)
     }
-    async fn shared_groups(&self, u: &str) -> Result<Vec<SharedGroup>> {
-        self.shared(u).await
+    async fn profile_details(&self, u: &str) -> Result<ProfileDetails> {
+        self.viewer_profile(u).await
     }
     async fn delete(&self, id: &str, mid: &str) -> Result<()> {
         self.erase(id, mid).await

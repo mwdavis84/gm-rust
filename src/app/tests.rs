@@ -67,5 +67,6 @@ mod media;
 mod notifications;
 mod plans;
 mod presence;
+mod profiles_tests;
 mod session;
 mod windows;
