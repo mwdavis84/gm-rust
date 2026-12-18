@@ -21,6 +21,7 @@ pub struct LocalService {
     me: Mutex<User>,
     user_id: String,
     campus_profile: Mutex<campus::Settings>,
+    chat_pins: Mutex<Vec<String>>,
     threads: Mutex<Vec<Thread>>,
     blocked: Mutex<std::collections::BTreeSet<String>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
@@ -75,6 +76,17 @@ impl LocalService {
 
 #[async_trait]
 impl ChatService for LocalService {
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        Ok(self.chat_pins.lock().unwrap().clone())
+    }
+    async fn replace_chat_pins(&self, expected: &[String], order: &[String]) -> Result<()> {
+        let mut current = self.chat_pins.lock().unwrap();
+        if current.as_slice() != expected {
+            return Err("Pins changed on another device. Refresh to compare.".into());
+        }
+        *current = order.to_vec();
+        Ok(())
+    }
     async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
         self.with_thread(chat, |t| {
             Ok(t.plans

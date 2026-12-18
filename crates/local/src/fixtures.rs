@@ -368,6 +368,12 @@ impl Default for LocalService {
                 majors: vec!["3702".into()],
                 visibility: "major".into(),
             }),
+            chat_pins: Mutex::new(vec![
+                "local-4".into(),
+                "unseen".into(),
+                threads[0].info.id.clone(),
+                "local-2".into(),
+            ]),
             threads: Mutex::new(threads),
             blocked: Default::default(),
             photos: Default::default(),

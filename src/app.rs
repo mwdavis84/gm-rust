@@ -101,6 +101,7 @@ pub enum Msg {
     Pull(bool),
     Former(former::Op),
     Sync,
+    PinsLoaded(u64, u64, Result<Vec<String>, String>),
     Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
     Bottom(Id),
@@ -836,6 +837,10 @@ impl App {
             Msg::Escape(id) if id != self.main => return window::close(id),
             Msg::Alerts(edit) => return self.alert_settings(edit),
             Msg::Organize(change) => return self.organize(change),
+            Msg::PinsLoaded(epoch, serial, r) => return self.pins_loaded(epoch, serial, r),
+            Msg::Escape(id) if id == self.main && self.organization.sync.is_some() => {
+                return self.organize(organization::Change::CancelPins);
+            }
             Msg::Escape(_) if self.organization.menu.is_some() => self.organization.menu = None,
             Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {
                 return self.desktop_action(Command::Back);

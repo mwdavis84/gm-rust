@@ -125,4 +125,5 @@ async fn activity_requires_approved_visible_dm_and_explicit_write() {
     worker.join().unwrap();
 }
 
+mod chat_pins;
 mod topics;

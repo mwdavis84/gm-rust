@@ -1,4 +1,6 @@
 use super::*;
+mod pin_sync;
+pub use pin_sync::PinSync;
 
 #[cfg(test)]
 mod tests {
@@ -131,6 +133,10 @@ pub enum Filter {
 pub enum Change {
     Show(Filter),
     Menu(Option<usize>),
+    ComparePins,
+    CancelPins,
+    PublishPins,
+    RestorePins,
     Pin,
     Move(bool),
     File(Folder),
@@ -146,10 +152,14 @@ pub struct Layout {
     pub backgrounds: HashMap<String, appearance::Backdrop>,
     folders: HashMap<String, Folder>,
     archived: HashMap<String, (Option<String>, i64)>,
+    #[serde(default)]
+    unpinned: std::collections::HashSet<String>,
 }
 
 #[derive(Default)]
 pub struct Organization {
+    pub sync: Option<PinSync>,
+    serial: u64,
     pub filter: Filter,
     pub menu: Option<usize>,
     accounts: HashMap<String, Layout>,
@@ -183,6 +193,7 @@ impl Organization {
     }
     pub fn activate(&mut self, account: &str, chats: &[Chat]) {
         self.menu = None;
+        self.sync = None;
         self.filter = Filter::All;
         let layout = self.accounts.entry(account.to_owned()).or_default();
         for c in chats {
@@ -259,6 +270,12 @@ impl App {
     }
     pub fn organize(&mut self, change: Change) -> Task<Msg> {
         use Change::*;
+        if matches!(change, ComparePins | CancelPins | PublishPins | RestorePins) {
+            return self.pin_sync(change);
+        }
+        if self.organization.sync.is_some() {
+            return Task::none();
+        }
         match change {
             Show(filter) => {
                 self.organization.filter = filter;
@@ -283,7 +300,9 @@ impl App {
                     Pin => {
                         if let Some(rank) = layout.rank(c) {
                             layout.pins.remove(rank);
+                            layout.unpinned.insert(c.id.clone());
                         } else {
+                            layout.unpinned.remove(&c.id);
                             layout.pins.insert(0, c.id.clone());
                         }
                     }

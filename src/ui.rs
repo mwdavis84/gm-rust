@@ -11,6 +11,8 @@ mod discovery;
 mod choices;
 mod conversation;
 mod inbox;
+mod pin_sync;
+
 mod invites;
 mod looks;
 mod manage;

@@ -132,6 +132,12 @@ impl ChatService for api::Session {
     async fn conversations(&self) -> Result<Vec<Conversation>> {
         self.list(false).await
     }
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        self.fetch_chat_pins().await
+    }
+    async fn replace_chat_pins(&self, expected: &[String], order: &[String]) -> Result<()> {
+        self.write_chat_pins(expected, order).await
+    }
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.list(true).await
     }
