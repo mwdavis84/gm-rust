@@ -324,7 +324,7 @@ impl App {
                 .padding(0)
                 .size(14),
             if self.search.is_empty() {
-                View::from(text("Ctrl K").size(12).color(p.muted))
+                View::from(space().width(0))
             } else {
                 button(icon(CLOSE, p.muted, 15., false))
                     .padding(0)
@@ -338,7 +338,18 @@ impl App {
         let top = container(
             column![
                 header,
-                container(search).padding([10, 12]).style(panel(p.base, 7.)),
+                row![
+                    container(search)
+                        .width(Fill)
+                        .padding([10, 10])
+                        .style(panel(p.base, 7.)),
+                    action(
+                        "Messages",
+                        Msg::FindMessage(search::Edit::Open(self.main)),
+                        p
+                    )
+                ]
+                .align_y(Center),
                 self.inbox_controls(p)
             ]
             .spacing(13),

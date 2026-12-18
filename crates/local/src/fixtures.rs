@@ -184,6 +184,10 @@ impl Default for LocalService {
                     }));
                 }
             }
+            if i == 0 {
+                // An illustrated caption beyond the first page for history search.
+                past[1944].body = "Look for the stone bridge on the ridge trail.".into();
+            }
             past.append(&mut t.messages);
             if t.info.kind == Kind::Direct {
                 for m in &mut past {

@@ -283,6 +283,7 @@ impl App {
     pub(super) fn dialog<'a>(&'a self, id: Id, which: &'a Panel, t: f32, p: Colors) -> View<'a> {
         let (title, body): (&str, View<'_>) = match which {
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
+            Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
             Panel::Info(i) => {
                 let rail = crate::motion::slide(opaque(self.info_rail(id, *i, p)), 1. - t);
                 return opaque(
@@ -500,7 +501,7 @@ impl App {
         let card = container(column![header, body].spacing(12))
             .padding(18)
             .width(Fill)
-            .max_width(if matches!(which, Panel::Plans(_)) {
+            .max_width(if matches!(which, Panel::Plans(_) | Panel::Search(_)) {
                 482
             } else if matches!(which, Panel::Members(_)) {
                 456
