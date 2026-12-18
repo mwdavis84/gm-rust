@@ -445,6 +445,7 @@ impl App {
                     scrollable(items).height(260).style(rail_style).into(),
                 )
             }
+            Panel::Alerts(form) => ("Notifications", self.alert_form(form, p)),
             Panel::Delete(i, mid) => {
                 let c = &self.chats[*i];
                 let preview = c
