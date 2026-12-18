@@ -142,7 +142,16 @@ impl App {
         } else {
             Task::batch([app.refresh(app.current), app.roster(app.current)])
         };
-        let tab = if capture && std::env::args().any(|s| s == "--tab") {
+        let tab = if capture && std::env::args().any(|s| s == "--former-groups") {
+            let task = app.update(Msg::Former(former::Op::Open));
+            if std::env::args().any(|s| s == "--review") {
+                task.chain(Task::done(Msg::Former(former::Op::Review(Some(
+                    "past-0".into(),
+                )))))
+            } else {
+                task
+            }
+        } else if capture && std::env::args().any(|s| s == "--tab") {
             Task::perform(
                 tokio::time::sleep(std::time::Duration::from_millis(300)),
                 move |_| Msg::Tab(main, false),

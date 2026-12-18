@@ -202,6 +202,9 @@ impl Layout {
             self.archived.remove(id);
         }
     }
+    pub(super) fn restore(&mut self, id: &str) {
+        self.archived.remove(id);
+    }
     pub fn rank(&self, c: &Chat) -> Option<usize> {
         self.pins.iter().position(|id| id == &c.id)
     }

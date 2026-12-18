@@ -234,6 +234,15 @@ impl ChatService for api::Session {
             .map(|m| m.user)
             .collect())
     }
+    fn supports_former_groups(&self) -> bool {
+        true
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        self.departures().await
+    }
+    async fn rejoin(&self, id: &str) -> Result<Rejoin> {
+        self.rejoin_group(id).await
+    }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.details(id).await
     }

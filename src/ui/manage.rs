@@ -302,6 +302,109 @@ impl App {
         .style(panel(p.side, 0.))
         .into()
     }
+    pub(super) fn former_groups(&self, p: Colors) -> View<'_> {
+        use crate::app::former::{HELP, Op};
+        use chat_service::Eligibility::*;
+        let f = &self.desktop.former;
+        let search = text_input("Search former groups", &f.query)
+            .style(field_style(p))
+            .size(14)
+            .padding(10)
+            .on_input_maybe(
+                f.joining
+                    .is_none()
+                    .then_some(|q| Msg::Former(Op::Search(q))),
+            );
+        let mut body = column![].spacing(9);
+        if f.loading {
+            body = body.push(text("Checking former groups…").color(p.muted));
+        }
+        if !f.error.is_empty() {
+            body = body.push(text(&f.error).color(p.ink).size(14));
+        }
+        if !f.loading && f.error.is_empty() && f.filtered().next().is_none() {
+            body = body.push(
+                text(if f.groups.is_empty() {
+                    "No former groups"
+                } else {
+                    "No matching groups"
+                })
+                .color(p.muted),
+            );
+        }
+        for (index, g) in f.filtered().enumerate() {
+            let label = match g.eligibility {
+                Left => "You left this group",
+                Removed => "Removed · A member must add you back",
+                Pending => "Waiting for approval",
+                Unavailable => "Rejoining unavailable",
+                Denied => "Request declined · Check GroupMe",
+            };
+            let mut tile = column![
+                text(&g.name).size(15).font(font(true)).color(p.ink),
+                text(label).size(13).color(p.muted)
+            ]
+            .spacing(5);
+            if f.joining.as_ref() == Some(&g.id) {
+                tile = tile.push(text("Checking membership…").size(13).color(p.blue));
+            } else if f.confirm.as_ref() == Some(&g.id) {
+                tile = tile
+                    .push(
+                        text("Rejoin this group? Approval may be required.")
+                            .size(14)
+                            .color(p.ink),
+                    )
+                    .push(
+                        row![
+                            action("Cancel", Msg::Former(Op::Review(None)), p),
+                            container(primary(
+                                "Confirm rejoin",
+                                Some(Msg::Former(Op::Confirm)),
+                                p,
+                                false
+                            ))
+                            .width(132)
+                        ]
+                        .spacing(8),
+                    );
+            } else if g.eligibility == Left && f.joining.is_none() {
+                tile = tile.push(action(
+                    "Rejoin",
+                    Msg::Former(Op::Review(Some(g.id.clone()))),
+                    p,
+                ));
+            }
+            if index > 0 {
+                body = body.push(line(p));
+            }
+            body = body.push(
+                row![avatar(&g.name, 36., None, true), tile.width(Fill)]
+                    .spacing(12)
+                    .align_y(Center),
+            );
+        }
+        let mut tools = row![
+            action("GroupMe help ↗", Msg::Url(HELP.into()), p),
+            space().width(Fill)
+        ];
+        if !f.loading && f.joining.is_none() {
+            tools = tools.push(action("Refresh", Msg::Former(Op::Open), p));
+        }
+        container(
+            column![
+                search,
+                scrollable(body.padding([0, 6]))
+                    .height(Fill)
+                    .direction(rail_direction())
+                    .style(rail_style),
+                tools
+            ]
+            .spacing(12),
+        )
+        .height(Fill)
+        .max_height(534)
+        .into()
+    }
     fn edit_page(&self, id: Id, g: &GroupInfo, p: Colors) -> View<'static> {
         let uid = &self.active.me.id;
         let f = &self.desktop.manage;
