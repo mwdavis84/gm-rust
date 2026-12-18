@@ -318,12 +318,12 @@ impl Default for LocalService {
                 note.body.clear();
                 note.other_attachment = true;
                 note.voice_notes.push(VoiceNote {
-                    seconds: Some(17),
+                    seconds: Some(3),
                     peaks: vec![
                         10, 24, 38, 65, 40, 19, 47, 79, 100, 75, 50, 28, 12, 22, 51, 33, 71, 54,
                         32, 66, 93, 77, 50, 24, 18, 40, 65, 57, 34, 19, 12, 5,
                     ],
-                    audio_link: true,
+                    audio: Some("fixture:voice".into()),
                     transcript_link: i == 0,
                 });
                 if index == last {

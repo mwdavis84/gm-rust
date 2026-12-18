@@ -5,6 +5,18 @@ impl App {
         let epoch = self.epoch;
         let c = &mut self.chats[i];
 
+        #[cfg(windows)]
+        if std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--voice-player")
+            && let Some(e) = c
+                .entries
+                .iter()
+                .rev()
+                .find(|e| e.voice_notes.iter().any(|v| v.audio.is_some()))
+        {
+            let mid = e.id.clone();
+            return Some(self.media_action(viewer::Action::Listen(self.main, i, mid, 0)));
+        }
         if std::env::args().any(|s| s == "--message-search") {
             use search::{Edit, Field};
             let _ = self.message_search(Edit::Open(self.main));

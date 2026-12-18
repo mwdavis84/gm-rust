@@ -10,7 +10,7 @@ async fn voice_notes_decode_in_group_and_dm_history_without_requesting_media() {
         (
             "groups/8/messages?limit=40",
             200,
-            r#"{"response":{"messages":[{"id":"1","created_at":10,"text":"Listen https://example.invalid/voice","attachments":[{"type":"audio","duration":12.3,"peaks":[0,0.25,1],"url":"https://example.invalid/voice","transcript_url":"https://example.invalid/text"},{"type":"link","url":"https://example.invalid/text"}]}]}}"#,
+            r#"{"response":{"messages":[{"id":"1","created_at":10,"text":"Listen https://m.groupme.com/test/group/synthetic.m4a","attachments":[{"type":"audio","duration":12.3,"peaks":[0,0.25,1],"url":"https://m.groupme.com/test/group/synthetic.m4a","transcript_url":"https://example.invalid/text"},{"type":"link","url":"https://example.invalid/text"}]}]}}"#,
         ),
         (
             "direct_messages?other_user_id=9&limit=40",
@@ -25,10 +25,10 @@ async fn voice_notes_decode_in_group_and_dm_history_without_requesting_media() {
     let note = &group.voice_notes[0];
     assert_eq!(note.seconds, Some(13));
     assert_eq!(note.peaks, [0, 25, 100]);
-    assert!(note.audio_link && note.transcript_link);
+    assert!(note.audio.is_some() && note.transcript_link);
     let mut dm = s.history("dm:9").await.unwrap().pop().unwrap();
     let note = &dm.voice_notes[0];
-    assert!(!note.audio_link && !note.transcript_link);
+    assert!(note.audio.is_none() && !note.transcript_link);
     assert_eq!(note.seconds, None);
     assert_eq!(note.peaks, [50, 100]);
     dm.tombstone();
@@ -60,7 +60,26 @@ fn voice_notes_bound_peaks_and_tolerate_incomplete_fields() {
     ]}))
     .unwrap();
     let notes = post.message("42", &Icon::default()).voice_notes;
-    assert!(notes[0].seconds.is_none() && notes[0].peaks.is_empty() && !notes[0].audio_link);
-    assert!(notes[1].audio_link && !notes[1].transcript_link);
+    assert!(notes[0].seconds.is_none() && notes[0].peaks.is_empty() && notes[0].audio.is_none());
+    assert!(notes[1].audio.is_none() && !notes[1].transcript_link);
     assert_eq!(notes[1].peaks, vec![20; 32]);
+}
+
+#[tokio::test]
+async fn voice_download_rejects_untrusted_sources_before_network() {
+    let s = Session::new("fixture").unwrap();
+    for url in [
+        "http://m.groupme.com/a/b/x.m4a",
+        "https://m.groupme.com.example.org/a/b/x.m4a",
+        "https://user@m.groupme.com/a/b/x.m4a",
+        "https://m.groupme.com:444/a/b/x.m4a",
+        "https://m.groupme.com/a/b/x.html",
+        "https://m.groupme.com/a/b/x.m4a?token=bad",
+        "https://m.groupme.com/other.m4a",
+    ] {
+        assert_eq!(
+            s.download_voice(url).await.unwrap_err(),
+            "Unsupported voice note source"
+        );
+    }
 }

@@ -291,6 +291,9 @@ impl ChatService for api::Session {
     async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
         self.manage(id, change).await
     }
+    async fn voice_audio(&self, key: &str) -> Result<Bytes> {
+        self.download_voice(key).await
+    }
     async fn video(&self, key: &str) -> Result<Bytes> {
         self.download(key, true).await
     }

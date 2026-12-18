@@ -1,12 +1,38 @@
 # Incoming voice notes
 
-[GroupMe voice notes](https://groupme.com/blog/groupme-voice-notes-no-typing-required) and [transcripts](https://groupme.com/blog/voice-messages-now-silent%E2%80%91mode-friendly) are available in GroupMe. The [public API](https://dev.groupme.com/docs/v3) does not establish CrabMe OAuth access to the audio or transcript. The client recognizes the audio attachment described in [community messaging notes](https://tangled.org/dunkirk.sh/group-me-not/blob/main/docs/messaging.md) and the [GroupMe library attachment model](https://pkg.go.dev/github.com/beeper/groupme-lib#Attachment). Duration is interpreted in seconds. Normalized peaks may arrive as an array or a JSON string.
+Choose **Play** on a voice note to download it. On Windows the player shows
+the waveform when present and supports pause, seek, playback speed and replay.
+Press Escape to dismiss an open speed selector or close the player. Other
+platforms hand the temporary M4A to the default media player.
 
-| Conversation | Synthetic history | Playback and transcript retrieval |
+| Conversation | Evidence | Playback |
 | --- | --- | --- |
-| Group | Audio card, duration, waveform and transcript link presence | Unsupported in CrabMe |
-| Direct message | Audio card, including missing audio and transcript | Unsupported in CrabMe |
+| Group | An authorized read-only check of a sent note using the remembered CrabMe sign-in | The authenticated M4A download succeeded and Windows MediaPlayer reached the end. |
+| Direct message | Synthetic history and audio only | The same controls apply to recognized attachments. Live DM access is unverified. |
 
-Only synthetic responses were tested. The cards use metadata and never request either URL. As with other attachments, the existing history cache can contain raw attachment metadata. Listening, seeking, playback speed and transcript display remain disabled until authorized media origins, access requirements and transcript formats can be verified. Use GroupMe to listen or check for a transcript.
+The [public API](https://dev.groupme.com/docs/v3) does not document a general
+voice download contract. The adapter recognizes the observed three-segment
+M4A path on `https://m.groupme.com`. A missing or unfamiliar source leaves
+Play disabled. Only an explicit playback request uses the authenticated media
+client. A known CDN redirect gets a fresh request without credentials.
+The client limits voice audio to 25 MiB and checks the ISO media signature.
+It bypasses the image cache. Windows releases the temporary file when the
+player closes. Other platforms keep the latest file for the external player
+until another voice note replaces it or the session ends.
+
+Duration is in seconds. Normalized peaks can be an array or JSON string.
+The history cache can include raw attachment metadata. CrabMe suppresses
+duplicate audio and transcript links in other media and link previews.
+A transcript link can be present, but the client does not request it.
+Check [GroupMe](https://groupme.com/blog/voice-messages-now-silent%E2%80%91mode-friendly)
+for transcripts.
+
+## Local checks
+
+Use `--local --preview --voice-notes` for a group or add `--voice-dm` for a
+direct message. On Windows, add `--voice-player` to exercise the player.
+The fixture is a generated three-second 392 Hz tone with fades. To run the
+native playback test, use
+`cargo test --locked --bin CrabMe voice_player_pause_seek_speed_and_replay -- --ignored`.
 
 [Back to the guide](../guide.md)

@@ -49,7 +49,7 @@ impl Attachment {
         chat_service::VoiceNote {
             seconds,
             peaks,
-            audio_link: present(&self.url),
+            audio: self.url.clone().filter(|key| downloads::voice_source(key)),
             transcript_link: present(&self.transcript_url),
         }
     }

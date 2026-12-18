@@ -344,12 +344,12 @@ pub enum MessageKind {
     Deleted,
     Deletion(String),
 }
-/// Display metadata only. Media and transcript URLs stay out of the UI.
+/// An opaque audio key. Resolve it through the originating service only on Play.
 #[derive(Clone, Default)]
 pub struct VoiceNote {
     pub seconds: Option<u32>,
     pub peaks: Vec<u8>,
-    pub audio_link: bool,
+    pub audio: Option<String>,
     pub transcript_link: bool,
 }
 #[derive(Clone)]
@@ -649,6 +649,9 @@ pub trait ChatService: Send + Sync {
     }
     async fn gallery(&self, _conversation: &str, _before: Option<&str>) -> Result<GalleryPage> {
         Ok(GalleryPage::default())
+    }
+    async fn voice_audio(&self, _key: &str) -> Result<Bytes> {
+        Err("Voice note unavailable".into())
     }
     async fn video(&self, _url: &str) -> Result<Bytes> {
         Err("Video unavailable".into())

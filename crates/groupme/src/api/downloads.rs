@@ -1,5 +1,38 @@
 use super::*;
+
+/// Only accept the authenticated M4A form observed on the media service.
+/// Never submit a token to an attachment-supplied alternate origin.
+pub(super) fn voice_source(key: &str) -> bool {
+    let Ok(url) = url::Url::parse(key) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.host_str() == Some("m.groupme.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path().ends_with(".m4a")
+        && url
+            .path_segments()
+            .is_some_and(|mut parts| parts.clone().count() == 3 && parts.all(|s| !s.is_empty()))
+}
 impl Session {
+    pub async fn download_voice(&self, key: &str) -> Result<Bytes, String> {
+        if !voice_source(key) {
+            return Err("Unsupported voice note source".into());
+        }
+        let audio = self
+            .download_media(key, false, true)
+            .await
+            .map_err(|_| "Voice note unavailable. It may have expired.")?;
+        if audio.get(4..8) != Some(b"ftyp") {
+            return Err("Unsupported voice note format".into());
+        }
+        Ok(audio)
+    }
+
     pub async fn catalog(&self) -> Result<Vec<Pack>, String> {
         let cache = self.account.cache.get();
         let data = if let Some(c) = cache
@@ -49,6 +82,9 @@ impl Session {
         Ok(packs)
     }
     pub async fn download(&self, key: &str, video: bool) -> Result<Bytes, String> {
+        self.download_media(key, video, false).await
+    }
+    async fn download_media(&self, key: &str, video: bool, voice: bool) -> Result<Bytes, String> {
         let url = url::Url::parse(key).map_err(|_| "Invalid image URL")?;
         if video
             && !matches!(
@@ -84,7 +120,7 @@ impl Session {
         {
             return Err("Unsupported image source".into());
         }
-        let cache = self.account.cache.get().filter(|_| !video);
+        let cache = self.account.cache.get().filter(|_| !video && !voice);
         if let Some(c) = cache
             && let Some(b) = c.get(key, DAY * 3).await
         {
