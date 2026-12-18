@@ -1,6 +1,7 @@
 mod auth;
 mod blocks;
 mod direct;
+mod discovery;
 mod files;
 
 mod campus;

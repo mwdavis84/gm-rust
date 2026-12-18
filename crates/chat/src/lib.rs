@@ -1,9 +1,11 @@
 //! UI-independent contract. IDs are opaque and unique within one service session.
 
+mod discovery;
 mod groups;
 mod plans;
 use async_trait::async_trait;
 pub use bytes::Bytes;
+pub use discovery::*;
 pub use groups::*;
 pub mod campus;
 pub use plans::*;
@@ -494,6 +496,12 @@ pub trait ChatService: Send + Sync {
         for (id, last) in markers {
             self.mark_read(id, last).await
         }
+    }
+    async fn discover(&self, _query: DiscoveryQuery) -> Result<DiscoveryPage> {
+        Err("Group discovery is unavailable.".into())
+    }
+    async fn discovery_preview(&self, _id: &str) -> Result<Listing> {
+        Err("Preview unavailable.".into())
     }
     async fn mark_read(&self, _id: &str, _last: &str) {}
     async fn listen(&self, _tx: tokio::sync::mpsc::Sender<Live>) {

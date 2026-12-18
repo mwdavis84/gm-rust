@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod campus;
 mod chat;
 pub mod desktop;
+pub mod discovery;
 mod events;
 
 pub mod former;
@@ -99,6 +100,7 @@ pub enum Msg {
     Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
     Bottom(Id),
+    Discover(Box<discovery::Op>),
     EmojiSearch(String),
     Url(String),
     LoadThumbnail(String),
@@ -494,6 +496,7 @@ impl App {
                     self.desktop.panel = None;
                 }
             }
+            Msg::Discover(op) => return self.discover(*op),
             Msg::Focused(id, yes) => return self.focus_changed(id, yes),
             Msg::Scrolled(id, i, away, moving) if i == self.index(id) && i < self.chats.len() => {
                 return self.scrolled(id, i, away, moving);

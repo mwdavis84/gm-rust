@@ -360,6 +360,7 @@ impl Default for LocalService {
         })
         .collect();
         Self {
+            featured_group: threads[0].info.id.clone(),
             user_id: me.id.clone(),
             me: Mutex::new(me),
             campus_profile: Mutex::new(campus::Settings {

@@ -4,6 +4,14 @@ impl App {
     pub(super) fn focus_changed(&mut self, id: Id, yes: bool) -> Task<Msg> {
         if yes {
             let resumed = self.fx.unfocused.remove(&id);
+            let discovery = if resumed
+                && id == self.main
+                && matches!(&self.desktop.panel,Some((_,desktop::Panel::Discovery(d),_)) if d.returning)
+            {
+                self.discover(discovery::Op::Refresh)
+            } else {
+                Task::none()
+            };
             let i = self.index(id);
             self.active.service.check_live();
             let refresh = if resumed
@@ -18,6 +26,7 @@ impl App {
             };
             return Task::batch([
                 refresh,
+                discovery,
                 if self.showing(id, i) && i < self.chats.len() {
                     self.read(i)
                 } else {

@@ -4,7 +4,10 @@ mod attachments;
 mod map;
 
 mod body;
+
 mod campus;
+mod discovery;
+
 mod choices;
 mod conversation;
 mod inbox;
