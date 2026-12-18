@@ -198,6 +198,8 @@ impl App {
     }
     pub(super) fn live(&mut self, event: Live) -> Task<Msg> {
         match event {
+            Live::Typing(id, uid, until) => self.incoming_activity(id, uid, until),
+            Live::Seen(id, mid) => self.seen(id, mid),
             Live::PlanChanged(chat, key) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == chat)
                     && self.chats[i].board.items.contains_key(&key)
@@ -224,6 +226,7 @@ impl App {
                     if self.chats[i].archived {
                         return Task::none();
                     }
+                    self.chats[i].presence.posted(&m.author.id);
                     if let chat_service::MessageKind::Deletion(target) = &m.kind {
                         self.chats[i].deleted(target);
                         self.chats[i].regroup();

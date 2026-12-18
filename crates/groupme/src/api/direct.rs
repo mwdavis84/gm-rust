@@ -97,6 +97,7 @@ impl Session {
     pub(crate) async fn fetch_directs(&self) -> Result<Vec<Conversation>, String> {
         let mut out = vec![];
         let mut seen = HashSet::new();
+        let mut approved = HashSet::new();
         for page in 1..=100 {
             let Some(batch) = self
                 .get::<Vec<Value>>(&format!(
@@ -108,16 +109,23 @@ impl Session {
             };
             let start = out.len();
             for v in batch {
-                if let Some(row) = self.chat(v).await
-                    && seen.insert(row.id.clone())
-                {
-                    out.push(row)
+                let accepted = v["requires_approval"] == false && v["message_request"].is_null();
+                if let Some(row) = self.chat(v).await {
+                    if accepted {
+                        approved.insert(row.id.clone());
+                    } else {
+                        self.block_request(&row.id);
+                    }
+                    if seen.insert(row.id.clone()) {
+                        out.push(row)
+                    }
                 }
             }
             if start == out.len() {
                 break;
             }
         }
+        self.approve_inbox(approved);
         Ok(out)
     }
     pub(crate) async fn shared(&self, uid: &str) -> Result<Vec<SharedGroup>, String> {

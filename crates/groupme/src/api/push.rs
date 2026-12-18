@@ -8,6 +8,8 @@ use tokio::{
 };
 use tokio_tungstenite::{connect_async, tungstenite::Message as Frame};
 
+mod presence;
+pub(super) use presence::Hub;
 const FAYE: &str = "https://push.groupme.com/faye";
 const WAIT: Duration = Duration::from_secs(70);
 type Socket =
@@ -76,6 +78,9 @@ impl Session {
     }
 
     fn event(&self, channel: &str, frame: &Value) -> Option<Live> {
+        if let Some(event) = self.activity_event(channel, frame) {
+            return Some(event);
+        }
         if frame["channel"] != channel {
             return None;
         }
@@ -193,53 +198,56 @@ impl Session {
             return None;
         }
 
-        let mut seq = 2_u64;
-        let mut connect = true;
-        let mut ready = false;
-        for r in sub {
-            if let Some(event) = self.event(&channel, &r) {
-                tx.send(event).await.ok()?;
-            }
-        }
-        loop {
-            let request = if connect {
-                seq += 1;
-                let mut packet = json!({"channel":"/meta/connect","clientId":client,"connectionType":kind,"id":seq.to_string()});
-                packet["advice"] = json!({"timeout":if ready{30000}else{0}});
-                Some(packet)
-            } else {
-                None
-            };
-            let frames = self.exchange(&mut ws, request).await?;
-            connect = !socket;
-            let mut delay = 0;
-            for r in frames {
-                if r["channel"] == "/meta/connect" {
-                    if r["successful"] != true
-                        || matches!(
-                            r["advice"]["reconnect"].as_str(),
-                            Some("none" | "handshake")
-                        )
-                    {
-                        return None;
-                    }
-                    if !ready {
-                        ready = true;
-                        tx.send(Live::Connected).await.ok()?;
-                    }
-                    delay = r["advice"]["interval"]
-                        .as_u64()
-                        .unwrap_or_default()
-                        .min(60_000);
-                    connect = true;
-                } else if let Some(event) = self.event(&channel, &r) {
+        let receive = async {
+            let mut seq = 2_u64;
+            let mut connect = true;
+            let mut ready = false;
+            for r in sub {
+                if let Some(event) = self.event(&channel, &r) {
                     tx.send(event).await.ok()?;
                 }
             }
-            if connect {
-                sleep(Duration::from_millis(delay.max(100))).await
+            loop {
+                let request = if connect {
+                    seq += 1;
+                    let mut packet = json!({"channel":"/meta/connect","clientId":client,"connectionType":kind,"id":seq.to_string()});
+                    packet["advice"] = json!({"timeout":if ready{30000}else{0}});
+                    Some(packet)
+                } else {
+                    None
+                };
+                let frames = self.exchange(&mut ws, request).await?;
+                connect = !socket;
+                let mut delay = 0;
+                for r in frames {
+                    if r["channel"] == "/meta/connect" {
+                        if r["successful"] != true
+                            || matches!(
+                                r["advice"]["reconnect"].as_str(),
+                                Some("none" | "handshake")
+                            )
+                        {
+                            return None;
+                        }
+                        if !ready {
+                            ready = true;
+                            tx.send(Live::Connected).await.ok()?;
+                        }
+                        delay = r["advice"]["interval"]
+                            .as_u64()
+                            .unwrap_or_default()
+                            .min(60_000);
+                        connect = true;
+                    } else if let Some(event) = self.event(&channel, &r) {
+                        tx.send(event).await.ok()?;
+                    }
+                }
+                if connect {
+                    sleep(Duration::from_millis(delay.max(100))).await
+                }
             }
-        }
+        };
+        tokio::select! { r=receive=>r, _=self.channels(client,&channel,tx)=>None }
     }
 
     pub(crate) async fn push_loop(&self, tx: Sender<Live>) {

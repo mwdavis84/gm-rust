@@ -413,7 +413,7 @@ impl App {
     }
     pub(super) fn member_button(&self, id: Id, i: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
-        let label = text(c.subtitle.clone())
+        let label = text(c.activity_label())
             .size(13)
             .color(if c.group { p.blue } else { p.muted })
             .wrapping(text::Wrapping::None);
