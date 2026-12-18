@@ -219,6 +219,16 @@ impl App {
             } else {
                 Task::none()
             }
+        } else if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--pin-sync")
+        {
+            app.desktop.open = !app.desktop.narrow;
+            if std::env::args().any(|s| s == "--unpin") {
+                app.organization.menu = Some(4);
+                let _ = app.organize(organization::Change::Pin);
+            }
+            app.organize(organization::Change::ComparePins)
         } else if capture && std::env::args().any(|s| s == "--wrap") {
             let line = "A message with several lines of text :gm_0_0: and a longer thought that wraps around. ";
             let _ = app.update(Msg::Draft(0, line.repeat(5)));

@@ -59,6 +59,7 @@ async fn dispatch(app: &mut App, msg: Msg) {
 
 mod account;
 mod campus;
+mod chat_pins_tests;
 mod composer;
 mod direct_messages_tests;
 mod groups;

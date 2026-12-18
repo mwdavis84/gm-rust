@@ -1,0 +1,7 @@
+# Sync chat pins
+
+Choose **… → Sync chat pins** to compare this device with [GroupMe’s ordered pin list](https://groupme-js.github.io/GroupMeCommunityDocs/api/account/). Pin, unpin and reorder work offline. Sync is manual. **Sync this order** publishes the preview, keeping unloaded and remote-only pins unless you explicitly unpin a loaded chat. **Restore from GroupMe** replaces this device’s loaded pins and discards offline edits. Cancel leaves both lists alone. The client checks the remote order again before replacing it, then verifies the result. Changes made in the brief interval between the check and write can still race.
+
+[Archive](https://support.microsoft.com/en-us/groupme/how-do-i-delete-or-archive-entire-chats-in-groupme) is supported by GroupMe for groups and DMs. CrabMe’s archive stays on this device because a writable remote archive flag is unverified. Microsoft describes [clearing history](https://support.microsoft.com/en-us/groupme/how-do-i-delete-my-chat-history-in-groupme) as irreversible on the device, leaving other participants’ histories intact. The [reported group and DM clear routes](https://tangled.org/dunkirk.sh/group-me-not/blob/main/docs/endpoints.md) have unverified cross-device effects. [DM removal](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) may clear history. Its effect on the other participant and restoration after new messages are unconfirmed. CrabMe leaves these actions unavailable.
+
+[Back to the guide](../guide.md)

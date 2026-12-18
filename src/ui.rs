@@ -6,6 +6,8 @@ mod campus;
 mod choices;
 mod conversation;
 mod inbox;
+mod pin_sync;
+
 mod invites;
 mod manage;
 mod message_search;

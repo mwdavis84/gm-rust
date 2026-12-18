@@ -409,6 +409,13 @@ pub trait ChatService: Send + Sync {
         Err("Account profile editing unavailable".into())
     }
     async fn conversations(&self) -> Result<Vec<Conversation>>;
+    /// Ordered inbox pins. DMs use the same dm:peer keys as the inbox.
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        Err("Chat pin sync unavailable".into())
+    }
+    async fn replace_chat_pins(&self, _expected: &[String], _order: &[String]) -> Result<()> {
+        Err("Chat pin sync unavailable".into())
+    }
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.conversations().await
     }

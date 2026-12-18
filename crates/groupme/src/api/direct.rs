@@ -94,6 +94,80 @@ impl Session {
         }
         Some(row)
     }
+    pub(crate) async fn fetch_chat_pins(&self) -> Result<Vec<String>, String> {
+        let me = self.account.user_id.get().ok_or("Sign in first")?;
+        let data = self
+            .http
+            .get(format!("{}/pinned_conversations", self.api_host("v4")))
+            .header("X-Access-Token", self.token.clone())
+            .authed(self)
+            .await
+            .map_err(|_| "Could not load pins. Local pins are unchanged.")?
+            .error_for_status()
+            .map_err(|_| "GroupMe pin sync unavailable. Local pins are unchanged.")?
+            .json::<Value>()
+            .await
+            .map_err(|_| "Unreadable pin list.")?;
+        let data = data.get("response").unwrap_or(&data);
+        let pins = data["pinned_conversation_ids"]
+            .as_array()
+            .ok_or("Missing pin list.")?;
+        let mut seen = HashSet::new();
+        pins.iter()
+            .map(|value| {
+                let raw = value.as_str().ok_or("Invalid pin. Sync cancelled.")?;
+                let key = if let Some((a, b)) = raw.split_once('+') {
+                    numeric(a)?;
+                    numeric(b)?;
+                    let peer = if a == me && a != b {
+                        b
+                    } else if b == me && a != b {
+                        a
+                    } else {
+                        return Err("Unrecognized direct pin. Sync cancelled.".into());
+                    };
+                    self.remember_key(peer, raw);
+                    format!("dm:{peer}")
+                } else {
+                    numeric(raw)?;
+                    raw.to_owned()
+                };
+                if !seen.insert(key.clone()) {
+                    return Err("Duplicate pin. Sync cancelled.".into());
+                }
+                Ok(key)
+            })
+            .collect()
+    }
+    pub(crate) async fn write_chat_pins(
+        &self,
+        expected: &[String],
+        order: &[String],
+    ) -> Result<(), String> {
+        // Replacement has no revision parameter. Refuse to overwrite a newer snapshot.
+        if self.fetch_chat_pins().await? != expected {
+            return Err("Pins changed on another device. Refresh to compare.".into());
+        }
+        let ids = order
+            .iter()
+            .map(|id| self.conversation_key(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let res = self
+            .http
+            .put(format!("{}/pinned_conversations", self.api_host("v4")))
+            .header("X-Access-Token", self.token.clone())
+            .json(&json!({"pinned_conversation_ids":ids}))
+            .authed(self)
+            .await
+            .map_err(|_| "Could not confirm pin changes. Refresh to compare.")?;
+        if !res.status().is_success() {
+            return Err("GroupMe declined the change. Local pins are unchanged.".into());
+        }
+        if self.fetch_chat_pins().await? != order {
+            return Err("GroupMe returned a different order. Refresh to compare.".into());
+        }
+        Ok(())
+    }
     pub(crate) async fn fetch_directs(&self) -> Result<Vec<Conversation>, String> {
         let mut out = vec![];
         let mut seen = HashSet::new();

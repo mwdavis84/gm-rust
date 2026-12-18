@@ -216,7 +216,8 @@ impl App {
                     false
                 )),
                 folder_row(Some(i)),
-                text("New messages restore archived chats.")
+                action("Sync chat pins…", Msg::Organize(Change::ComparePins), p),
+                text("Archive is local. New messages restore chats.")
                     .size(12)
                     .color(p.muted)
             ]
@@ -494,32 +495,41 @@ impl App {
                 footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
             }
         }
-        container(column![
-            top,
-            Element::new(crate::motion::Pull {
-                at_top: self.sidebar.offset <= 1.,
-                child: scrollable(container(list).padding([0, 9]).width(Fill))
-                    .height(Fill)
-                    .direction(rail_direction())
-                    .style(rail_style)
-                    .id("chats")
-                    .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height))
-                    .into()
-            }),
-            line(p),
-            container(footer).padding([12, 20])
-        ])
-        .width(if self.desktop.narrow {
-            Fill
+        let rail: View<'_> = if let Some(sync) = &self.organization.sync {
+            self.pin_review(sync, p)
         } else {
-            iced::Length::Fixed(if self.desktop.compact_header {
-                278.
+            column![
+                top,
+                Element::new(crate::motion::Pull {
+                    at_top: self.sidebar.offset <= 1.,
+                    child: scrollable(container(list).padding([0, 9]).width(Fill))
+                        .height(Fill)
+                        .direction(rail_direction())
+                        .style(rail_style)
+                        .id("chats")
+                        .on_scroll(|v| Msg::SidebarScrolled(
+                            v.absolute_offset().y,
+                            v.bounds().height
+                        ))
+                        .into()
+                }),
+                line(p),
+                container(footer).padding([12, 20])
+            ]
+            .into()
+        };
+        container(rail)
+            .width(if self.desktop.narrow {
+                Fill
             } else {
-                316.
+                iced::Length::Fixed(if self.desktop.compact_header {
+                    278.
+                } else {
+                    316.
+                })
             })
-        })
-        .height(Fill)
-        .style(panel(p.side, 0.))
-        .into()
+            .height(Fill)
+            .style(panel(p.side, 0.))
+            .into()
     }
 }
