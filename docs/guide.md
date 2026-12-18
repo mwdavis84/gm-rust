@@ -32,6 +32,10 @@ After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMe
 
 Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply, or focus it with Tab and press the Menu key or Shift+F10. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
 
+## Typing and seen receipts
+
+Open conversation info to choose **Share when I’m typing** for that chat. Only a typing signal leaves your device. In an approved DM, **Show seen receipts** displays incoming acknowledgments in the chat header. Both settings start off and reset on sign-out. **Share seen receipt** tells the other person you read the latest incoming message shown above the button. Opening a conversation, scrolling and **Mark all read** never send a receipt. Pending and unverified requests have no sharing controls.
+
 ## Mentions and reactions
 
 Opening a group fetches its roster asynchronously. Type `@` to search the roster. Select a name by click or keyboard. Sent and received [mention attachments](https://groupme-js.github.io/GroupMeCommunityDocs/api/common/attachments/) use IDs and text ranges. Mentions appear in bold in history. Edits inside a name unlink it.

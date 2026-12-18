@@ -66,6 +66,18 @@ async fn reopen(store: &Store, open: impl FnOnce(&str) -> Result<api::Session>) 
 
 #[async_trait]
 impl ChatService for api::Session {
+    fn activity_available(&self, id: &str) -> bool {
+        self.allowed(id)
+    }
+    fn watch_activity(&self, visible: Vec<(String, bool)>) {
+        self.watch(visible)
+    }
+    fn typing(&self, id: &str) {
+        self.signal(id)
+    }
+    async fn share_seen(&self, id: &str, mid: &str) -> Result<()> {
+        self.receipt(id, mid).await
+    }
     async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
         self.load_plans(chat, section, id).await
     }

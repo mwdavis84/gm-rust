@@ -339,6 +339,7 @@ impl Post {
 }
 #[derive(Deserialize)]
 struct History {
+    message_request: Option<Value>,
     #[serde(alias = "direct_messages")]
     messages: Vec<Post>,
 }
@@ -466,6 +467,7 @@ fn adjust_unread(
 }
 #[derive(Default)]
 struct Account {
+    activity: push::Hub,
     unauthorized: auth::Unauthorized,
     dm_keys: std::sync::RwLock<std::collections::HashMap<String, String>>,
     health: tokio::sync::Notify,
@@ -738,7 +740,12 @@ impl Session {
         let mut posts = self
             .get::<History>(&path)
             .await?
-            .map(|h| h.messages)
+            .map(|h| {
+                if h.message_request.is_some() {
+                    self.block_request(id);
+                }
+                h.messages
+            })
             .unwrap_or_default();
         posts.reverse();
         if before.is_none()

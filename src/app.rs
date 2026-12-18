@@ -12,6 +12,8 @@ pub mod activity;
 mod tests;
 
 pub mod profile;
+
+pub mod presence;
 use crate::media::{Frames, Pool};
 use crate::{branding, compose, viewer};
 use chat_service::{Bytes, Icon, PAGE, Pack, Reaction, replace_reaction};
@@ -172,6 +174,7 @@ pub struct Chat {
     search_key: String,
     pub revision: u64,
     pub subtitle: String,
+    pub presence: presence::Presence,
     pub group: bool,
     pub avatar: Option<&'static [u8]>,
     pub photo: Option<String>,
@@ -265,6 +268,7 @@ impl Chat {
 pub enum Msg {
     Organize(organization::Change),
     Plan(Box<planning::Op>),
+    Presence(u64, usize, presence::Action),
     AccountEdit(profile::Edit),
     Manage(manage::Edit),
     Desk(Command),
@@ -869,6 +873,7 @@ impl App {
         Subscription::batch([
             window::close_events().map(Msg::Closed),
             self.feed(),
+            self.activity_subscription(),
             if std::iter::once(self.current)
                 .chain(self.windows.values().copied())
                 .any(|i| self.chats.get(i).is_some_and(|c| c.pending.is_some()))
@@ -1606,12 +1611,14 @@ impl App {
                 return open;
             }
             Msg::Draft(i, value) if self.active.caps.send => {
+                self.draft_activity(i, &value);
                 let c = &mut self.chats[i];
                 c.edit(value);
                 if c.query.is_some() {
                     return self.roster(i);
                 }
             }
+            Msg::Presence(epoch, i, a) => return self.presence_action(epoch, i, a),
             Msg::Expand(i, mid) => self.chats[i].toggle_events(&mid),
             Msg::Members(epoch, i, r) if epoch == self.epoch => {
                 let c = &mut self.chats[i];
@@ -2146,6 +2153,31 @@ impl App {
                                     compose::attachment("target/color-sample.mp4".into())
                             {
                                 return self.media_action(viewer::Action::Play(self.main, i, clip));
+                            }
+                            if std::env::args().any(|s| s == "--typing")
+                                && std::env::args().any(|s| s == "--local")
+                            {
+                                if std::env::args().any(|s| s == "--receipt") {
+                                    if i == 0 {
+                                        self.chats[1].unread = 0;
+                                        return self.update(Msg::Select(1));
+                                    }
+                                    c.presence.display = true;
+                                    c.presence.seen = c
+                                        .entries
+                                        .iter()
+                                        .rev()
+                                        .find(|e| e.mine)
+                                        .map(|e| e.id.clone());
+                                    return self.update(Msg::Desk(Command::Info(self.main, i)));
+                                }
+                                if let Some(e) = c.entries.iter().rev().find(|e| !e.mine) {
+                                    c.presence.typing.insert(
+                                        e.author.clone(),
+                                        std::time::Instant::now()
+                                            + std::time::Duration::from_secs(5),
+                                    );
+                                }
                             }
                             if std::env::args().any(|s| s == "--attach") {
                                 return self.desktop_action(Command::Add(self.main, i));

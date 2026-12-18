@@ -580,6 +580,46 @@ async fn dm_list_history_reply_and_confirmed_delete_use_distinct_ids() {
     assert!(s.history("dm:../../outside").await.is_err());
     server.join().unwrap()
 }
+#[tokio::test]
+async fn activity_requires_approved_visible_dm_and_explicit_write() {
+    use chat_service::ChatService;
+    let (s, worker) = session_fixture(vec![
+        PROFILE,
+        (
+            "chats?page=1&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[{"other_user":{"id":"99"},"requires_approval":false},{"other_user":{"id":"98"},"requires_approval":true},{"other_user":{"id":"97"}},{"other_user":{"id":"96"},"requires_approval":false}]}"#,
+        ),
+        (
+            "chats?page=2&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[{"other_user":{"id":"96"},"requires_approval":true}]}"#,
+        ),
+        (
+            r#"POST v2/read_receipts|{"read_receipt":{"chat_id":"42+99","message_id":"123"}}"#,
+            200,
+            r#"{"read_receipt":{"chat_id":"42+99","message_id":"123","user_id":"42","read_at":120}}"#,
+        ),
+    ]);
+    s.profile().await.unwrap();
+    s.fetch_directs().await.unwrap();
+    assert!(s.share_seen("dm:99", "123").await.is_err());
+    s.watch_activity(vec![
+        ("dm:99".into(), false),
+        ("dm:98".into(), true),
+        ("dm:97".into(), true),
+        ("dm:96".into(), true),
+    ]);
+    for id in ["dm:98", "dm:97", "dm:96", "7"] {
+        assert!(s.share_seen(id, "123").await.is_err());
+    }
+    s.mark_read("dm:99", "123").await;
+    s.mark_all_read(&[("dm:99".into(), "123".into())]).await;
+    s.share_seen("dm:99", "123").await.unwrap();
+    s.block_request("dm:99");
+    assert!(!s.activity_available("dm:99"));
+    worker.join().unwrap();
+}
 const PROFILE: (&str, u16, &str) = ("users/me", 200, r#"{"response":{"id":"42","name":"Test"}}"#);
 const GROUP: (&str, u16, &str) = (
     "groups/1",

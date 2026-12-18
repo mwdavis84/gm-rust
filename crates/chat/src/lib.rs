@@ -215,6 +215,8 @@ pub struct LinkPreview {
 
 #[derive(Clone)]
 pub enum Live {
+    Typing(String, String, std::time::Instant),
+    Seen(String, String),
     Connected,
     Message(String, Box<Message>),
     Changed(String),
@@ -409,6 +411,14 @@ pub trait ChatService: Send + Sync {
     async fn mark_read(&self, _id: &str, _last: &str) {}
     async fn listen(&self, _tx: tokio::sync::mpsc::Sender<Live>) {
         std::future::pending::<()>().await;
+    }
+    fn activity_available(&self, _id: &str) -> bool {
+        false
+    }
+    fn watch_activity(&self, _visible: Vec<(String, bool)>) {}
+    fn typing(&self, _id: &str) {}
+    async fn share_seen(&self, _id: &str, _mid: &str) -> Result<()> {
+        Err("Unavailable".into())
     }
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
     async fn send_with_progress(

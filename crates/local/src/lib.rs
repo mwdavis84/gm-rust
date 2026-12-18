@@ -544,6 +544,21 @@ impl ChatService for LocalService {
             Ok(())
         })
     }
+    fn activity_available(&self, id: &str) -> bool {
+        id.starts_with("local-")
+    }
+    async fn share_seen(&self, id: &str, mid: &str) -> Result<()> {
+        self.with_thread(id, |t| {
+            if t.messages
+                .iter()
+                .any(|m| m.id == mid && Some(&m.author.id) == t.info.peer.as_ref())
+            {
+                Ok(())
+            } else {
+                Err("Unavailable".into())
+            }
+        })
+    }
     async fn history(&self, id: &str) -> Result<Vec<Message>> {
         self.with_thread(id, |t| {
             t.info.unread = 0;

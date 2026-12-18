@@ -7,6 +7,7 @@ use welcome::policy_links;
 mod manage;
 mod people;
 mod plans;
+mod presence;
 pub mod tab;
 #[cfg(windows)]
 mod trim_track;

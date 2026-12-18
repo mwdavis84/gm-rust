@@ -184,7 +184,8 @@ impl App {
                 .size(21)
                 .color(p.ink)
                 .font(font(true))
-                .center()
+                .center(),
+            self.presence_controls(i, p)
         ]
         .align_x(Center)
         .spacing(12);
