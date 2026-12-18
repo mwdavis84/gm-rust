@@ -241,6 +241,7 @@ impl App {
     }
     pub(super) fn alert(&mut self, i: usize, m: &Message) -> Task<Msg> {
         if self.desktop.notifier.is_none()
+            || self.chats[i].archived
             || self.quiet(i)
             || m.author.id == self.active.me.id
             || matches!(
@@ -422,6 +423,7 @@ impl App {
         let epoch = self.epoch;
         let service = self.active.service.clone();
         match action {
+            Ready(_, i, ..) if self.chats.get(i).is_some_and(|c| c.archived) => {}
             Add(id, i) if self.showing(id, i) => return crate::ui::tab::anchor(id, i),
             Anchor(id, i, pt) if self.showing(id, i) => {
                 self.fx.hover = None;

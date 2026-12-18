@@ -91,6 +91,8 @@ pub(super) enum InboxHead {
 
 #[derive(Default)]
 pub struct Chat {
+    pub topic: Option<chat_service::Topic>,
+    pub(super) topic_dirty: bool,
     pub(super) inbox_head: InboxHead,
     pub pending: Option<Pending>,
     pub reviews: std::collections::VecDeque<crate::prepare::Review>,
@@ -181,9 +183,16 @@ impl Chat {
         self.revision += 1;
     }
     pub(super) fn from_info(c: Conversation, me: &str) -> Self {
-        let subtitle = match c.kind {
+        let subtitle = match &c.kind {
+            Kind::Topic(t) => {
+                if t.access == chat_service::TopicAccess::Admins {
+                    "Announcement topic".into()
+                } else {
+                    "Group topic".into()
+                }
+            }
             Kind::Direct => "Direct message".into(),
-            Kind::Group { members: Some(n) } if n > 0 => format!("{n} members"),
+            Kind::Group { members: Some(n) } if *n > 0 => format!("{n} members"),
             Kind::Group { .. } => "Group".into(),
         };
         Self {
@@ -192,6 +201,11 @@ impl Chat {
             search_key: c.name.to_lowercase(),
             name: c.name,
             group: c.kind != Kind::Direct,
+            topic: if let Kind::Topic(t) = c.kind {
+                Some(t)
+            } else {
+                None
+            },
             avatar: c.avatar,
             photo: c.photo,
             default_reaction: c.default_reaction,

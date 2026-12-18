@@ -31,11 +31,14 @@ impl App {
                 column![
                     {
                         let label = container(
-                            text(clip(&c.name, if compact { 15 } else { 56 }))
-                                .wrapping(text::Wrapping::None)
-                                .font(font(true))
-                                .size(if compact { 16 } else { 18 })
-                                .color(p.ink),
+                            text(clip(
+                                c.topic.as_ref().map_or(&c.name, |t| &t.name),
+                                if compact { 15 } else { 56 },
+                            ))
+                            .wrapping(text::Wrapping::None)
+                            .font(font(true))
+                            .size(if compact { 16 } else { 18 })
+                            .color(p.ink),
                         )
                         .clip(true)
                         .height(25)
@@ -66,7 +69,7 @@ impl App {
             header = header.push(tool(POP, "Open in new window  ·  Ctrl O", Msg::Pop, p));
         }
         if !wide {
-            if c.group {
+            if c.group && c.topic.is_none() {
                 header = header.push(tool(
                     manage::SETTINGS,
                     "Group settings",
@@ -118,9 +121,16 @@ impl App {
         }
         if !c.can_post(&self.active.me.id) {
             footer = footer.push(
-                text("Only admins can post in this announcement group.")
-                    .color(p.muted)
-                    .size(13),
+                text(match &c.topic {
+                    Some(t) if t.access == chat_service::TopicAccess::Unknown => {
+                        "Read only · Topic permissions unavailable"
+                    }
+                    Some(_) if c.details.is_none() => "Read only · Checking topic membership",
+                    Some(_) => "Only authorized members can post in this topic.",
+                    None => "Only admins can post in this announcement group.",
+                })
+                .color(p.muted)
+                .size(13),
             );
         } else if !self.active.caps.send {
             footer = footer.push(

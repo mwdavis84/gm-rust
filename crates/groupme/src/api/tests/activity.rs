@@ -124,3 +124,5 @@ async fn activity_requires_approved_visible_dm_and_explicit_write() {
     assert!(!s.activity_available("dm:99"));
     worker.join().unwrap();
 }
+
+mod topics;

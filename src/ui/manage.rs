@@ -220,10 +220,47 @@ impl App {
         ]
         .align_x(Center)
         .spacing(12);
-        if let Some(g) = &c.details
+        if let Some(topic) = &c.topic {
+            panel_body = panel_body.push(item(
+                "M19 12H5m6-6-6 6 6 6",
+                "Parent group",
+                Msg::Desk(Cmd::OpenGroup(topic.parent.clone())),
+            ));
+        } else if let Some(g) = &c.details
             && !g.topic.trim().is_empty()
         {
             panel_body = panel_body.push(text(clip(&g.topic, 160)).center().size(14).color(p.muted))
+        }
+        let mut topics = self
+            .chats
+            .iter()
+            .filter(|g| !g.archived && g.topic.as_ref().is_some_and(|t| t.parent == c.id))
+            .peekable();
+        if topics.peek().is_some() {
+            panel_body = panel_body.push(
+                text("Topics")
+                    .color(p.muted)
+                    .size(14)
+                    .font(font(true))
+                    .width(Fill),
+            );
+            for child in topics {
+                let t = child.topic.as_ref().unwrap();
+                let label = if child.unread > 0 {
+                    format!("{}  ·  {}", t.name, child.unread)
+                } else {
+                    t.name.clone()
+                };
+                panel_body = panel_body.push(item(
+                    if t.access == chat_service::TopicAccess::Admins {
+                        "M3 9h5l12-5v16L8 15H3ZM6 15l2 6h4l-2-5"
+                    } else {
+                        "M10 3 6 21M18 3l-4 18M4 9h17M3 15h17"
+                    },
+                    &label,
+                    Msg::Desk(Cmd::OpenGroup(child.id.clone())),
+                ));
+            }
         }
         panel_body = panel_body.push(space().height(10)).push(item(
             attachments::GALLERY,
@@ -235,7 +272,7 @@ impl App {
             "Calendar",
             plans::browse(id, i, chat_service::Section::Calendar),
         ));
-        if c.group {
+        if c.group && c.topic.is_none() {
             panel_body = panel_body.push(item(
                 plans::POLL,
                 "Polls",

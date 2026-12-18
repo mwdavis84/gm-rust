@@ -133,6 +133,7 @@ impl Session {
             }
             groups
         };
+        self.append_topics(&mut groups).await;
         let reads = self.account.reads.lock().await;
         let mut counts = self.account.counts.write().unwrap();
         for g in &mut groups {

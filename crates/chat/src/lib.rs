@@ -21,8 +21,22 @@ pub struct User {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
+    Topic(Topic),
     Group { members: Option<usize> },
     Direct,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Topic {
+    pub parent: String,
+    pub name: String,
+    pub access: TopicAccess,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TopicAccess {
+    Members,
+    Admins,
+    Unknown,
 }
 
 #[derive(Clone)]

@@ -184,3 +184,5 @@ async fn notifications_clear_only_after_read_and_ignore_late_avatars() {
     dispatch(&mut app, Msg::Desk(Command::MarkAll)).await;
     assert!(sink.visible.lock().unwrap().is_empty());
 }
+
+mod topics;

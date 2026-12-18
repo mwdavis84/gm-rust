@@ -262,9 +262,9 @@ impl api::Session {
                 peer: None,
                 id: g.id,
                 name: g.name,
-                kind: Kind::Group {
+                kind: g.topic.map(Kind::Topic).unwrap_or(Kind::Group {
                     members: g.members_count,
-                },
+                }),
                 avatar: None,
                 photo: g.image_url.map(api::original),
                 default_reaction: g.like_icon.map(|i| i.icon()).unwrap_or_default(),

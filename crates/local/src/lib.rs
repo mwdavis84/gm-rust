@@ -127,9 +127,8 @@ impl ChatService for LocalService {
         Ok(me.clone())
     }
     async fn conversations(&self) -> Result<Vec<Conversation>> {
-        Ok(self
-            .threads()?
-            .iter()
+        let threads = self.threads()?;
+        Ok(threads.iter().filter(|t|!matches!(&t.info.kind,Kind::Topic(topic) if !threads.iter().any(|p|p.info.id==topic.parent)))
             .map(|t| Conversation {
                 latest: t.messages.last().cloned(),
                 ..t.info.clone()
@@ -418,6 +417,34 @@ impl ChatService for LocalService {
         if draft.body.trim().is_empty() && draft.images.is_empty() {
             return Err("Empty message".into());
         }
+        let topic_author = {
+            let threads = self.threads()?;
+            if let Some(Kind::Topic(topic)) = threads
+                .iter()
+                .find(|t| t.info.id == id)
+                .map(|t| &t.info.kind)
+            {
+                let parent = threads
+                    .iter()
+                    .find(|t| t.info.id == topic.parent)
+                    .and_then(|p| p.group.as_ref())
+                    .ok_or("Parent unavailable")?;
+                if topic.access == TopicAccess::Unknown
+                    || (topic.access == TopicAccess::Admins && !parent.admin(&self.user_id))
+                {
+                    return Err("Posting not allowed".into());
+                }
+                Some(
+                    parent
+                        .find(&self.user_id)
+                        .ok_or("Not a member")?
+                        .user
+                        .clone(),
+                )
+            } else {
+                None
+            }
+        };
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
@@ -430,11 +457,13 @@ impl ChatService for LocalService {
                     "{id}-{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()
                 ),
-                author: t
-                    .group
-                    .as_ref()
-                    .and_then(|g| g.find(&self.user_id))
-                    .map(|m| m.user.clone())
+                author: topic_author
+                    .or_else(|| {
+                        t.group
+                            .as_ref()
+                            .and_then(|g| g.find(&self.user_id))
+                            .map(|m| m.user.clone())
+                    })
                     .unwrap_or_else(|| self.me.lock().unwrap().clone()),
                 timestamp: Utc::now().timestamp(),
                 body: draft.body,

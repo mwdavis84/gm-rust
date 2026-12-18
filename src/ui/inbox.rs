@@ -39,6 +39,16 @@ impl App {
         } else {
             preview
         };
+        let preview = if let Some(t) = &c.topic {
+            let parent = self
+                .chats
+                .iter()
+                .find(|g| g.id == t.parent)
+                .map_or("Group", |g| g.name.as_str());
+            format!("{} · {preview}", clip(parent, 16))
+        } else {
+            preview
+        };
         let stamp = latest.map_or("", |m| {
             if m.day == "Today" {
                 m.time.as_str()
@@ -77,13 +87,16 @@ impl App {
         }
         let labels = column![
             row![
-                text(clip(&c.name, if stamp.is_empty() { 22 } else { 17 }))
-                    .wrapping(text::Wrapping::None)
-                    .height(21)
-                    .font(font(selected || c.unread > 0))
-                    .size(15)
-                    .color(p.ink)
-                    .width(Fill),
+                text(clip(
+                    c.topic.as_ref().map_or(&c.name, |t| &t.name),
+                    if stamp.is_empty() { 22 } else { 17 }
+                ))
+                .wrapping(text::Wrapping::None)
+                .height(21)
+                .font(font(selected || c.unread > 0))
+                .size(15)
+                .color(p.ink)
+                .width(Fill),
                 text(stamp.to_owned())
                     .size(12)
                     .color(if c.unread > 0 { p.blue } else { p.muted })
