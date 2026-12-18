@@ -240,6 +240,11 @@ impl App {
                     }
                     use chat_service::MessageKind as K;
                     let membership = matches!(m.kind, K::Joined | K::Removed | K::Left | K::System);
+                    let topics = if membership {
+                        self.invalidate_topics(i)
+                    } else {
+                        Task::none()
+                    };
                     let refresh = if membership && self.chats[i].group {
                         self.chats[i].members = None;
                         self.desktop.shared.clear();
@@ -262,7 +267,7 @@ impl App {
                         Task::none()
                     };
                     let notify = self.alert(i, &m);
-                    return Task::batch([plan, refresh, notify, self.arrival(i, *m)]);
+                    return Task::batch([topics, plan, refresh, notify, self.arrival(i, *m)]);
                 }
                 if matches!(m.kind, chat_service::MessageKind::Deletion(_)) {
                     return Task::none();
@@ -311,8 +316,38 @@ impl App {
             refresh.insert(self.current);
         }
         refresh.extend(self.windows.values().copied());
+        // Hide missing topic routes without destroying drafts. A later directory
+        // can restore them after a temporary listing failure.
+        let present: HashSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
+        let mut hidden = Vec::new();
+        for (i, c) in self.chats.iter_mut().enumerate() {
+            if !c.archived
+                && let Some(t) = &c.topic
+                && present.contains(t.parent.as_str())
+                && !present.contains(c.id.as_str())
+            {
+                c.archived = true;
+                c.members = None;
+                c.details = None;
+                hidden.push(i);
+                if self.current == i {
+                    self.desktop.open = false;
+                }
+            }
+        }
+        let clear = self.dismiss_notices(hidden.iter().copied());
+        let close = Task::batch(
+            self.windows
+                .iter()
+                .filter_map(|(id, i)| hidden.contains(i).then_some(window::close(*id))),
+        );
         for row in rows {
             let fresh = Chat::from_info(row, &self.active.me.id);
+            if let Some(t) = &fresh.topic
+                && self.chats.iter().any(|c| c.id == t.parent && c.archived)
+            {
+                continue;
+            }
             self.organization
                 .layout_mut(&self.active.me.id)
                 .check(&fresh.id, fresh.latest());
@@ -328,6 +363,12 @@ impl App {
                 c.subtitle = fresh.subtitle;
                 c.default_reaction = fresh.default_reaction;
                 c.peer = fresh.peer;
+                c.topic = fresh.topic;
+                if c.topic.is_some() {
+                    c.archived = false;
+                    c.details = None;
+                    c.topic_dirty = c.loading_members;
+                }
                 if c.group && !c.loading_members {
                     c.members = None;
                 }
@@ -360,7 +401,7 @@ impl App {
                 self.chats.push(fresh)
             }
         }
-        let mut tasks = Vec::new();
+        let mut tasks = vec![clear, close];
         for i in refresh {
             if i < self.chats.len() {
                 tasks.push(self.refresh(i));
@@ -380,15 +421,38 @@ impl App {
         }
         Task::batch(tasks)
     }
+    pub(super) fn invalidate_topics(&mut self, i: usize) -> Task<Msg> {
+        let parent = self.chats[i].id.clone();
+        let mut reload = Vec::new();
+        for (index, c) in self.chats.iter_mut().enumerate() {
+            if !c.archived && c.topic.as_ref().is_some_and(|t| t.parent == parent) {
+                c.members = None;
+                c.details = None;
+                c.topic_dirty = c.loading_members;
+                if (self.desktop.open && index == self.current)
+                    || self.windows.values().any(|j| *j == index)
+                {
+                    reload.push(index);
+                }
+            }
+        }
+        Task::batch(reload.into_iter().map(|j| self.roster(j)))
+    }
     pub(super) fn roster(&mut self, i: usize) -> Task<Msg> {
         let c = &mut self.chats[i];
-        if c.members.is_some() || c.loading_members || !c.group {
+        if c.archived || c.members.is_some() || c.loading_members || !c.group {
             return Task::none();
         }
         c.loading_members = true;
         let epoch = self.epoch;
         let service = self.active.service.clone();
-        let key = c.id.clone();
+        let key = c
+            .topic
+            .as_ref()
+            .map_or_else(|| c.id.clone(), |t| t.parent.clone());
+        if c.topic.is_some() {
+            c.details = None;
+        }
         Task::perform(
             async move { service.group_info(&key).await.map(Box::new) },
             move |r| Msg::Members(epoch, i, r),

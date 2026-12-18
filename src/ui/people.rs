@@ -418,6 +418,18 @@ impl App {
             .size(13)
             .color(if c.group { p.blue } else { p.muted })
             .wrapping(text::Wrapping::None);
+        if let Some(topic) = &c.topic {
+            let parent = self
+                .chats
+                .iter()
+                .find(|g| g.id == topic.parent)
+                .map_or("Parent group", |g| g.name.as_str());
+            return button(text(clip(parent, 28)).size(13).color(p.blue))
+                .padding(0)
+                .style(styles::text)
+                .on_press(Msg::Desk(Cmd::OpenGroup(topic.parent.clone())))
+                .into();
+        }
         if c.group {
             button(label)
                 .padding(0)

@@ -33,6 +33,18 @@ impl Chat {
             .is_none_or(|g| g.self_delete != Some(false))
     }
     pub fn can_post(&self, uid: &str) -> bool {
+        if let Some(t) = &self.topic {
+            use chat_service::TopicAccess;
+            return !self.archived
+                && self.details.as_ref().is_some_and(|g| {
+                    g.find(uid).is_some()
+                        && match t.access {
+                            TopicAccess::Admins => g.admin(uid),
+                            TopicAccess::Members => true,
+                            TopicAccess::Unknown => false,
+                        }
+                });
+        }
         !self.archived
             && self
                 .details

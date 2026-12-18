@@ -8,11 +8,19 @@ impl App {
     ) -> Task<Msg> {
         let c = &mut self.chats[i];
         c.loading_members = false;
+        if c.archived {
+            return Task::none();
+        }
+        if std::mem::take(&mut c.topic_dirty) {
+            return self.roster(i);
+        }
         match r {
             Ok(mut m) => {
                 use chat_service::Role;
-                c.subtitle = format!("{} members", m.members.len());
-                if !m.name.is_empty() {
+                if c.topic.is_none() {
+                    c.subtitle = format!("{} members", m.members.len());
+                }
+                if c.topic.is_none() && !m.name.is_empty() {
                     c.name = m.name.clone();
                     c.search_key = c.name.to_lowercase();
                     c.photo = m.photo.clone();
@@ -59,6 +67,9 @@ impl App {
                 }
             }
             Err(e) => {
+                if c.topic.is_some() {
+                    c.details = None;
+                }
                 c.query = None;
                 c.notice = e
             }

@@ -121,10 +121,21 @@ impl App {
                 .seeking
                 .insert(main, (0, desktop::Target::Unread));
         }
+        if capture
+            && std::env::args().any(|a| a == "--topic-chat")
+            && let Some(i) = app.chats.iter().position(|c| {
+                c.topic
+                    .as_ref()
+                    .is_some_and(|t| t.access == chat_service::TopicAccess::Admins)
+                    && c.name.starts_with("Pick-up")
+            })
+        {
+            app.current = i;
+        }
         let load = if !app.desktop.open {
             Task::none()
         } else {
-            Task::batch([app.refresh(0), app.roster(0)])
+            Task::batch([app.refresh(app.current), app.roster(app.current)])
         };
         let tab = if capture && std::env::args().any(|s| s == "--tab") {
             Task::perform(

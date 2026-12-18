@@ -213,7 +213,12 @@ impl App {
         use Edit::*;
         let epoch = self.epoch;
         if let Open(id, i, page) = edit {
-            if self.showing(id, i) && self.chats.get(i).is_some_and(|c| c.group && !c.archived) {
+            if self.showing(id, i)
+                && self
+                    .chats
+                    .get(i)
+                    .is_some_and(|c| c.group && c.topic.is_none() && !c.archived)
+            {
                 self.fx.hover = None;
                 return self.manage_page(id, i, page, true);
             }
@@ -272,7 +277,20 @@ impl App {
                 c.known.clear();
                 c.attachments.clear();
                 c.draft.clear();
-                if self.current == i {
+                let parent = c.id.clone();
+                let mut affected = vec![i];
+                for (j, child) in self.chats.iter_mut().enumerate() {
+                    if child.topic.as_ref().is_some_and(|t| t.parent == parent) {
+                        affected.push(j);
+                        child.archived = true;
+                        child.details = None;
+                        child.draft.clear();
+                        child.attachments.clear();
+                        child.entries.clear();
+                        child.known.clear();
+                    }
+                }
+                if self.chats[self.current].archived {
                     self.desktop.open = false;
                     self.desktop.transition = None;
                     self.fx.clear(self.main);
@@ -282,11 +300,14 @@ impl App {
                 let close: Vec<_> = self
                     .windows
                     .iter()
-                    .filter_map(|(id, j)| (*j == i).then_some(window::close(*id)))
+                    .filter_map(|(id, j)| self.chats[*j].archived.then_some(window::close(*id)))
                     .collect();
-                return Task::batch(close);
+                return Task::batch([
+                    Task::batch(close),
+                    self.dismiss_notices(affected.into_iter()),
+                ]);
             }
-            return self.roster(i);
+            return Task::batch([self.invalidate_topics(i), self.roster(i)]);
         }
         let Some((id, Panel::Members(i), _)) = &self.desktop.panel else {
             return Task::none();

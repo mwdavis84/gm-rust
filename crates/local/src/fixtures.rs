@@ -296,6 +296,26 @@ impl Default for LocalService {
             }
             t.messages = past;
         }
+        // Same label, independent destinations, read markers and parent permissions.
+        for (index, parent, name, access) in [
+            (68, 0, "Weekend plans", TopicAccess::Members),
+            (69, 0, "Ride share", TopicAccess::Members),
+            (70, 0, "Trail notices", TopicAccess::Admins),
+            (71, 3, "Weekend plans", TopicAccess::Admins),
+        ] {
+            let parent_id = threads[parent].info.id.clone();
+            let parent_name = threads[parent].info.name.clone();
+            let t = &mut threads[index];
+            t.info.kind = Kind::Topic(Topic {
+                parent: parent_id,
+                name: name.into(),
+                access,
+            });
+            t.info.name = format!("{parent_name} › {name}");
+            t.info.unread = if index == 68 { 2 } else { 1 };
+            t.messages.last_mut().unwrap().body =
+                format!("{parent_name} · {name} starts Saturday at 9.");
+        }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
         Self {
             user_id: me.id.clone(),

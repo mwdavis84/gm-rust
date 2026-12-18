@@ -28,7 +28,7 @@ impl App {
 
     pub(super) fn cached_history(&mut self, i: usize, rows: Vec<Message>) -> Task<Msg> {
         let c = &mut self.chats[i];
-        if !c.loaded && c.loading && c.arrivals.is_empty() {
+        if !c.archived && !c.loaded && c.loading && c.arrivals.is_empty() {
             c.revision += 1;
             c.loaded = true;
             c.snapshot += 1;
@@ -48,6 +48,9 @@ impl App {
     ) -> Task<Msg> {
         let c = &mut self.chats[i];
         c.loading = false;
+        if c.archived {
+            return Task::none();
+        }
         match result {
             Ok(mut rows) => {
                 c.inbox_head = InboxHead::Timeline;

@@ -12,6 +12,7 @@ mod plans;
 mod previews;
 mod push;
 mod send;
+mod topics;
 mod video;
 use crate::cache::{Cache, DAY};
 use auth::Authed;
@@ -40,6 +41,9 @@ pub struct Profile {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Group {
+    pub children_count: Option<usize>,
+    #[serde(skip)]
+    pub topic: Option<chat_service::Topic>,
     pub id: String,
     pub name: String,
     pub image_url: Option<String>,
