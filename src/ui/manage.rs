@@ -300,7 +300,15 @@ impl App {
                 row![
                     picture,
                     if f.photo.is_some() {
-                        action("Undo photo", edit(Edit::ClearPhoto), p)
+                        row![
+                            action(
+                                "Edit",
+                                picture::msg(picture::Op::Open(id, picture::Target::Group)),
+                                p
+                            ),
+                            action("Undo photo", edit(Edit::ClearPhoto), p)
+                        ]
+                        .into()
                     } else {
                         action("Choose photo", edit(Edit::Pick), p)
                     }

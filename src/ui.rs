@@ -11,6 +11,7 @@ mod manage;
 mod message_search;
 mod messages;
 mod people;
+mod picture;
 mod plans;
 mod presence;
 mod reactions;
@@ -333,6 +334,11 @@ impl App {
             };
         }
         let d = &self.desktop;
+        if let Some(e) = &d.picture
+            && e.window == id
+        {
+            return tab::layer(id, self.photo_editor(e, p), true);
+        }
         let active = (id != self.main || d.open || d.transition.is_some())
             && self.index(id) < self.chats.len();
         let empty = || -> View<'_> {

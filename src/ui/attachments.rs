@@ -198,9 +198,22 @@ impl App {
                 .style(flat(rgb(0x25292f), rgb(0xc44154), 13.))
                 .padding(0)
                 .on_press(Msg::Remove(i, j));
+            let edit: View<'static> = if matches!(m, Media::Encoded(..)) {
+                button(text("Edit").size(12).font(font(true)).color(Color::WHITE))
+                    .padding([3, 7])
+                    .style(flat(rgb(0x164970), rgb(0x007ab9), 6.))
+                    .on_press(picture::msg(picture::Op::Open(
+                        id,
+                        picture::Target::Draft(i, j),
+                    )))
+                    .into()
+            } else {
+                space().width(0).into()
+            };
             tray = tray.push(stack![
                 container(card).width(72).height(72).align_bottom(72),
-                container(remove).align_right(72)
+                container(remove).align_right(72),
+                container(edit).align_bottom(72)
             ]);
         }
         if !c.reviews.is_empty() {

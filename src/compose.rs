@@ -502,6 +502,11 @@ pub fn attachment(path: PathBuf) -> Result<Media, String> {
 }
 pub fn file(path: PathBuf) -> Result<Media, String> {
     use std::io::Read;
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let file = std::fs::File::open(path).map_err(|_| "Cannot open image.")?;
     if !file
         .metadata()
@@ -513,7 +518,7 @@ pub fn file(path: PathBuf) -> Result<Media, String> {
     file.take(MAX as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Cannot read image.")?;
-    encoded(bytes)
+    encoded(crate::photo::import(bytes, &ext)?)
 }
 #[derive(Clone)]
 pub enum Paste {

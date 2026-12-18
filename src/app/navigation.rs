@@ -86,6 +86,14 @@ impl App {
             }
             return iced::exit();
         }
+        if self
+            .desktop
+            .picture
+            .as_ref()
+            .is_some_and(|e| e.window == id)
+        {
+            self.desktop.picture = None;
+        }
         self.layers.remove(id);
         self.desktop.seeking.remove(&id);
         if self.desktop.panel.as_ref().is_some_and(|p| p.0 == id) {
