@@ -594,6 +594,7 @@ impl App {
                     .into(),
                 )
             }
+            Panel::Former => ("Former groups", self.former_groups(p)),
         };
         let roster = matches!(which, Panel::Members(_))
             && self.desktop.manage.page.roster()

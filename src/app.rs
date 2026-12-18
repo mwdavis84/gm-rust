@@ -5,6 +5,9 @@ pub mod campus;
 mod chat;
 pub mod desktop;
 mod events;
+
+pub mod former;
+
 mod files;
 mod history;
 pub mod invites;
@@ -88,6 +91,7 @@ pub enum Msg {
     Live(u64, chat_service::Live),
     Campus(Box<campus::Op>),
     Pull(bool),
+    Former(former::Op),
     Sync,
     Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
@@ -433,6 +437,7 @@ impl App {
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
                 return self.review_action(uploads::Op::Cancel);
             }
+            Msg::Former(op) => return self.former(op),
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
             Msg::Escape(id)
                 if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if id==w)

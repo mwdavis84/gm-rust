@@ -8,6 +8,7 @@ use chat_service::*;
 use chrono::Utc;
 use std::sync::{Mutex, MutexGuard};
 
+#[derive(Clone)]
 struct Thread {
     plans: Vec<Plan>,
     group: Option<GroupInfo>,
@@ -21,6 +22,7 @@ pub struct LocalService {
     campus_profile: Mutex<campus::Settings>,
     threads: Mutex<Vec<Thread>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
+    past_groups: Mutex<Vec<(FormerGroup, Thread)>>,
 }
 
 fn user(name: &str) -> User {
@@ -287,6 +289,46 @@ impl ChatService for LocalService {
             .into_iter()
             .map(|m| m.user)
             .collect())
+    }
+    fn supports_former_groups(&self) -> bool {
+        true
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        Ok(self
+            .past_groups
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(g, _)| g.clone())
+            .collect())
+    }
+    async fn rejoin(&self, id: &str) -> Result<Rejoin> {
+        let uid = self.profile().await?.id;
+        let mut threads = self.threads()?;
+        let mut past = self.past_groups.lock().unwrap();
+        let i = past
+            .iter()
+            .position(|(g, _)| g.id == id)
+            .ok_or("Group unavailable")?;
+        if id == "past-4" {
+            past[i].0.eligibility = Eligibility::Denied;
+        }
+        if past[i].0.eligibility != Eligibility::Left {
+            return Ok(Rejoin::Inactive(past[i].0.eligibility));
+        }
+        if past[i]
+            .1
+            .group
+            .as_ref()
+            .and_then(|g| g.find(&uid))
+            .is_none()
+        {
+            return Ok(Rejoin::Inactive(Eligibility::Unavailable));
+        }
+        let (_, thread) = past.remove(i);
+        let info = thread.info.clone();
+        threads.push(thread);
+        Ok(Rejoin::Active(Box::new(info)))
     }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.with_thread(id, |t| {

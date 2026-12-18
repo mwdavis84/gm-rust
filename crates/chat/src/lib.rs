@@ -476,6 +476,15 @@ pub trait ChatService: Send + Sync {
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
     }
+    fn supports_former_groups(&self) -> bool {
+        false
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        Err("Former groups unavailable".into())
+    }
+    async fn rejoin(&self, _id: &str) -> Result<Rejoin> {
+        Err("Rejoining unavailable".into())
+    }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         let members = self
             .members(id)

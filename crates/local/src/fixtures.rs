@@ -327,6 +327,37 @@ impl Default for LocalService {
                 format!("{parent_name} · {name} starts Saturday at 9.");
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
+        let past_groups = [
+            ("Book exchange", Eligibility::Left),
+            ("Neighborhood walks", Eligibility::Pending),
+            ("City volunteers", Eligibility::Removed),
+            ("Summer league", Eligibility::Unavailable),
+            ("Alumni network", Eligibility::Left),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, eligibility))| {
+            let id = format!("past-{i}");
+            let mut thread = threads[2].clone();
+            thread.messages.clear();
+            thread.plans.clear();
+            thread.info.id = id.clone();
+            thread.info.name = name.into();
+            thread.info.unread = 0;
+            thread.info.latest = None;
+            let group = thread.group.as_mut().unwrap();
+            group.name = name.into();
+            group.topic.clear();
+            (
+                FormerGroup {
+                    id,
+                    name: name.into(),
+                    eligibility,
+                },
+                thread,
+            )
+        })
+        .collect();
         Self {
             user_id: me.id.clone(),
             me: Mutex::new(me),
@@ -337,6 +368,7 @@ impl Default for LocalService {
             }),
             threads: Mutex::new(threads),
             photos: Default::default(),
+            past_groups: Mutex::new(past_groups),
         }
     }
 }

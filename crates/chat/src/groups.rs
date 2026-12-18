@@ -124,6 +124,27 @@ pub enum GroupChange {
     Leave,
     Delete,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Eligibility {
+    Left,
+    Removed,
+    Pending,
+    Unavailable,
+    Denied,
+}
+
+#[derive(Clone)]
+pub struct FormerGroup {
+    pub id: String,
+    pub name: String,
+    pub eligibility: Eligibility,
+}
+
+#[derive(Clone)]
+pub enum Rejoin {
+    Active(Box<super::Conversation>),
+    Inactive(Eligibility),
+}
 impl GroupInfo {
     pub fn find(&self, uid: &str) -> Option<&Member> {
         self.members

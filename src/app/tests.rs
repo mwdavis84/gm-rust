@@ -61,6 +61,7 @@ mod account;
 mod campus;
 mod composer;
 mod direct_messages_tests;
+mod former_groups_tests;
 mod groups;
 mod history;
 mod invite_links_tests;

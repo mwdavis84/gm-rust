@@ -445,6 +445,13 @@ impl App {
                 "Invitations",
                 Msg::Invite(crate::app::invites::Op::Open(None)),
             )));
+            if self.active.service.supports_former_groups() {
+                footer = footer.push(shortcut(
+                    "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
+                    "Former groups",
+                    Msg::Former(former::Op::Open),
+                ));
+            }
         }
         let signed_in = self.pending.is_some() || self.previous.is_some();
         if signed_in || !self.busy {

@@ -31,6 +31,7 @@ pub enum Panel {
     Invite(Box<invites::Dialog>),
     Account,
     Profile(User),
+    Former,
     Members(usize),
     Detailed(
         User,
@@ -64,6 +65,7 @@ pub struct Desktop {
     pub campus_serial: u64,
     pub campus_saving: bool,
     pub seeking: HashMap<Id, (usize, Target)>,
+    pub former: former::Former,
     pub notifier: Option<Queue>,
     pub pending_events: Vec<(String, Message)>,
 }
@@ -199,6 +201,7 @@ impl Desktop {
         self.transition = None;
         self.panel = None;
         self.shared.clear();
+        self.former = Default::default();
         self.seeking.clear();
         self.pending_events.clear();
     }
