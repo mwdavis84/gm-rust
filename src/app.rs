@@ -431,6 +431,13 @@ impl App {
             Msg::Agree(value) if self.welcome && !self.busy => self.agreed = value,
             Msg::Review(op) => return self.review_action(op),
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
+                if let Some((_, i)) = self.layers.editing
+                    && let Some(crate::prepare::Review::Movie(cut)) =
+                        self.chats[i].reviews.front_mut()
+                    && cut.menu.take().is_some()
+                {
+                    return Task::none();
+                }
                 return self.review_action(uploads::Op::Cancel);
             }
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),

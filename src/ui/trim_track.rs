@@ -19,7 +19,7 @@ struct Track {
     positions: [u64; 3],
     accent: Color,
 }
-pub(super) fn view(cut: &crate::trim::Cut, ms: u64, accent: Color) -> View<'static> {
+pub(super) fn view(cut: &crate::export::Cut, ms: u64, accent: Color) -> View<'static> {
     View::new(Track {
         duration: cut.duration,
         positions: [cut.start, ms.clamp(cut.start, cut.end), cut.end],

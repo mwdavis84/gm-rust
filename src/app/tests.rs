@@ -70,4 +70,5 @@ mod plans;
 mod presence;
 mod profiles_tests;
 mod session;
+mod video_export_tests;
 mod windows;

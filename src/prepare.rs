@@ -18,8 +18,7 @@ pub enum Review {
         width: u32,
         height: u32,
     },
-    #[cfg(windows)]
-    Movie(crate::trim::Cut),
+    Movie(crate::export::Cut),
 }
 impl Review {
     pub fn finish(&self) -> Result<Media, String> {
@@ -29,7 +28,6 @@ impl Review {
                 width,
                 height,
             } => compress_photo(bytes, *width, *height),
-            #[cfg(windows)]
             Self::Movie(cut) => cut.finish(),
         }
     }
@@ -53,9 +51,16 @@ pub fn prepare(path: PathBuf) -> Result<Prepared, String> {
     let max = match ext.as_str() {
         "mp4" => {
             #[cfg(windows)]
-            return crate::trim::Cut::read(&path).map(|cut| Prepared::Review(Review::Movie(cut)));
+            return crate::export::Cut::read(&path).map(|cut| Prepared::Review(Review::Movie(cut)));
             #[cfg(not(windows))]
-            return compose::attachment(path).map(Prepared::Ready);
+            {
+                if let Some(exe) = crate::export::encoder()
+                    && let Ok(cut) = crate::export::Cut::portable(&path, exe)
+                {
+                    return Ok(Prepared::Review(Review::Movie(cut)));
+                }
+                return compose::attachment(path).map(Prepared::Ready);
+            }
         }
         _ if image => 256 * 1024 * 1024,
         _ => MAX_FILE_BYTES,

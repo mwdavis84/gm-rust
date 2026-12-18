@@ -38,3 +38,7 @@ Run `./scripts/check-ui.ps1` on a visible Windows desktop when changing these pa
 The benchmark drives chat switches, alternating search and composer focus, incremental queries, sidebar scrolling and timeline scrolling through the normal update loop. Each scroll sequence includes a large scrollbar jump. It discards 40 warm-up frames and measures 48 samples per action. The metric is the time from dispatch until the event loop processes the next frame. Physical keyboard, mouse and display latency are outside that measurement. Run `cargo run --profile ui-bench -- --bench-ui --large` for the larger case alone. The most recent run writes `target/ui-benchmark.csv`.
 
 See the [benchmark driver](../src/benchmark.rs) and [PowerShell runner](../scripts/check-ui.ps1) for the actions and thresholds.
+
+### Video exports
+
+On Windows, generate the six-second blue, green and red clip with Windows PowerShell using `scripts/make-video-fixture.ps1`. With [FFmpeg configured](features/video-export.md), run `cargo test --locked -p CrabMe synthetic_exports -- --ignored`. This checks GIF frame count, timing, dimensions, colors and size, a JPEG near the selection end, a rotated double-speed MP4 and unchanged input. Open `target/54-result.gif` in a second local GIF viewer. The loop should show one second of blue and about 1.5 seconds of green. Red is outside the selection. For a Windows UI capture use `cargo run --locked -- --local --preview --trim-test --export-gif`.

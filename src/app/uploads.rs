@@ -1,7 +1,6 @@
 use super::*;
 use crate::prepare::Prepared;
 
-#[cfg(windows)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Grip {
     Start,
@@ -14,7 +13,8 @@ pub enum Op {
     Metadata(u64, usize, Vec<(String, String, u64)>),
     Cancel,
     Apply(bool),
-    #[cfg(windows)]
+    Settings(crate::export::Options),
+    Menu(crate::export::Field),
     Scrub(Grip, u64),
     Finished(u64, usize, Result<Media, String>),
 }
@@ -75,6 +75,16 @@ impl App {
         {
             if std::env::args().any(|s| s == "--trim-card") {
                 return self.review_action(Op::Apply(false));
+            }
+            if std::env::args().any(|s| s == "--export-gif")
+                && std::env::args().any(|s| s == "--local")
+            {
+                let _ = self.review_action(Op::Scrub(Grip::Start, 1000));
+                let _ = self.review_action(Op::Scrub(Grip::End, 3500));
+                return self.review_action(Op::Settings(crate::export::Options {
+                    format: crate::export::Format::Gif,
+                    ..Default::default()
+                }));
             }
             if std::env::args().any(|s| s == "--trim-edited") {
                 let _ = self.review_action(Op::Scrub(Grip::Start, 1000));
@@ -155,6 +165,15 @@ impl App {
                 return Task::none();
             }
             self.chats[i].rendering = false;
+            if let Some(crate::prepare::Review::Movie(cut)) = self.chats[i].reviews.front_mut()
+                && cut.stopped()
+            {
+                cut.cancelled = Default::default();
+                self.chats[i].edit_error =
+                    "Export cancelled. Adjust the selection or try again.".into();
+                self.show_review(i);
+                return Task::none();
+            }
             match result {
                 Ok(item) => {
                     self.end_review(i);
@@ -172,6 +191,12 @@ impl App {
         };
         let chat = &mut self.chats[i];
         if chat.rendering {
+            if matches!(op, Op::Cancel)
+                && let Some(crate::prepare::Review::Movie(cut)) = chat.reviews.front()
+                && cut.options.format != crate::export::Format::Original
+            {
+                cut.stop();
+            }
             return Task::none();
         }
         let Some(review) = chat.reviews.front_mut() else {
@@ -179,7 +204,22 @@ impl App {
         };
         match op {
             Op::Cancel => self.end_review(i),
-            #[cfg(windows)]
+            Op::Menu(field) => {
+                if let crate::prepare::Review::Movie(cut) = review
+                    && cut.encoder.is_some()
+                {
+                    cut.menu = (cut.menu != Some(field)).then_some(field);
+                }
+            }
+            Op::Settings(opts) => {
+                if let crate::prepare::Review::Movie(cut) = review
+                    && cut.encoder.is_some()
+                {
+                    cut.menu = None;
+                    cut.options = opts;
+                    chat.edit_error.clear();
+                }
+            }
             Op::Scrub(grip, ms) => {
                 if let crate::prepare::Review::Movie(cut) = review {
                     let position = match grip {
@@ -193,23 +233,39 @@ impl App {
                         }
                         Grip::Playhead => ms.clamp(cut.start, cut.end),
                     };
+                    cut.poster_ms = position.clamp(cut.start, cut.end - 1);
+                    #[cfg(windows)]
                     if let Some(player) = &self.layers.player {
                         player.scrub(cut.start, cut.end, position);
                     }
                 }
             }
             Op::Apply(compress) => {
-                #[cfg(windows)]
                 if let crate::prepare::Review::Movie(cut) = review {
+                    cut.menu = None;
                     cut.compress = compress;
+                    #[cfg(not(windows))]
+                    if cut.options.format == crate::export::Format::Original
+                        && (cut.changed() || compress)
+                    {
+                        cut.options = crate::export::Options {
+                            format: crate::export::Format::Mp4,
+                            edge: if cut.compress {
+                                640
+                            } else {
+                                cut.width.max(cut.height)
+                            },
+                            ..Default::default()
+                        };
+                    }
+                    #[cfg(windows)]
                     if let Some(player) = &self.layers.player
                         && player.state.lock().unwrap().playing
                     {
                         player.send(crate::player::Control::Toggle);
                     }
                 }
-                #[cfg(not(windows))]
-                let _ = compress;
+
                 let review = review.clone();
                 chat.rendering = true;
                 chat.edit_error.clear();
