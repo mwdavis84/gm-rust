@@ -284,6 +284,16 @@ impl App {
         let header = row![
             heading,
             space().width(Fill),
+            if self.active.caps.send {
+                tool(
+                    "M13 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-8M17 3l4 4-10 10-5 1 1-5z",
+                    "New direct message",
+                    Msg::Recipient(recipient::Edit::Open),
+                    p
+                )
+            } else {
+                View::from(space().width(0))
+            },
             tool(
                 plans::CALENDAR,
                 "My Calendar",

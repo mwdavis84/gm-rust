@@ -60,6 +60,7 @@ async fn dispatch(app: &mut App, msg: Msg) {
 mod account;
 mod campus;
 mod composer;
+mod direct_messages_tests;
 mod groups;
 mod history;
 mod media;

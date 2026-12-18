@@ -243,7 +243,8 @@ impl App {
                     let refresh = if membership && self.chats[i].group {
                         self.chats[i].members = None;
                         self.desktop.shared.clear();
-                        if (self.desktop.open && self.current == i)
+                        if self.recipient_roster() == Some(i)
+                            || (self.desktop.open && self.current == i)
                             || self.windows.values().any(|j| *j == i)
                         {
                             self.roster(i)
@@ -366,6 +367,9 @@ impl App {
                 tasks.push(self.refresh(i));
                 tasks.push(self.roster(i));
             }
+        }
+        if let Some(i) = self.recipient_roster() {
+            tasks.push(self.roster(i));
         }
         for (key, m) in std::mem::take(&mut self.desktop.pending_events) {
             if let Some(i) = self.chats.iter().position(|c| c.id == key) {

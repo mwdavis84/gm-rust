@@ -31,6 +31,7 @@ pub enum Panel {
     Profile(User),
     Members(usize),
     Common(User),
+    Recipient(recipient::Picker),
     Delete(usize, String),
 }
 pub enum Target {
@@ -49,6 +50,7 @@ pub struct Desktop {
     pub compact_header: bool,
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
+    pub recipient_generation: u64,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
     pub campus_serial: u64,
     pub campus_saving: bool,
@@ -482,7 +484,12 @@ impl App {
                 self.desktop.panel = None;
                 self.status = "This group is not in the active chat list.".into();
             }
-            Dm(id, u) if u.id != self.active.me.id && self.showing(id, self.index(id)) => {
+            Dm(id, u)
+                if !u.id.is_empty()
+                    && u.id != self.active.me.id
+                    && (self.showing(id, self.index(id))
+                        || matches!(self.desktop.panel,Some((w,Panel::Recipient(_),_)) if id==w)) =>
+            {
                 if let Some(i) = self
                     .chats
                     .iter()
@@ -500,7 +507,9 @@ impl App {
                     let i = self
                         .chats
                         .iter()
-                        .position(|c| c.id == info.id)
+                        .position(|c| {
+                            c.id == info.id || (info.peer.is_some() && c.peer == info.peer)
+                        })
                         .unwrap_or_else(|| {
                             self.chats.push(Chat::from_info(*info, &self.active.me.id));
                             self.chats.len() - 1

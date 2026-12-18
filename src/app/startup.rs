@@ -155,6 +155,18 @@ impl App {
                 chat_service::campus::Tab::Groups
             };
             app.campus(campus::Op::Browse(tab))
+        } else if capture && std::env::args().any(|s| s == "--new-dm") {
+            let load = app.update(Msg::Recipient(recipient::Edit::Open));
+            if std::env::args().any(|s| s == "--dm-group") {
+                Task::batch([
+                    load,
+                    app.update(Msg::Recipient(recipient::Edit::Browse(
+                        recipient::Source::Roster(0),
+                    ))),
+                ])
+            } else {
+                load
+            }
         } else {
             Task::none()
         };

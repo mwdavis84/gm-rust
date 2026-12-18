@@ -141,6 +141,114 @@ impl App {
             fallback
         }
     }
+    fn recipient_picker<'a>(
+        &'a self,
+        id: Id,
+        picker: &'a recipient::Picker,
+        p: Colors,
+    ) -> View<'a> {
+        use recipient::{Edit, Match, Source};
+        let rows = std::rc::Rc::new(self.recipients(picker));
+        let keys = rows.clone();
+        let (hint, back) = match picker.source {
+            Source::People => ("Search people", ("Browse groups", Source::Groups)),
+            Source::Groups => ("Search groups", ("All people", Source::People)),
+            Source::Roster(_) => ("Search members", ("All groups", Source::Groups)),
+        };
+        let heading = match picker.source {
+            Source::People => "People".to_string(),
+            Source::Groups => "Groups".to_string(),
+            Source::Roster(i) => clip(&self.chats[i].name, 22),
+        };
+        let mut body = column![
+            row![
+                text(heading)
+                    .size(14)
+                    .font(font(true))
+                    .color(p.ink)
+                    .width(Fill),
+                action(back.0, Msg::Recipient(Edit::Browse(back.1)), p)
+            ]
+            .align_y(Center),
+            text_input(hint, &picker.query)
+                .id("recipient")
+                .on_input(|s| Msg::Recipient(Edit::Search(s)))
+                .on_submit(Msg::Recipient(Edit::First))
+                .style(input(p))
+                .padding(10)
+                .size(15)
+        ]
+        .spacing(9);
+        let status = match picker.source {
+            Source::People => match &picker.contacts {
+                None => "Loading contacts…",
+                Some(Err(_)) => "Contacts unavailable. Try a recent chat or browse groups.",
+                Some(Ok(_)) => "Recent chats, contacts and loaded group members",
+            },
+            Source::Groups => "Choose a group to see its members.",
+            Source::Roster(i) if self.chats[i].loading_members => "Loading members…",
+            Source::Roster(i) if self.chats[i].members.is_none() => "Members unavailable.",
+            _ => "Choose a member to open a private chat.",
+        };
+        body = body.push(text(status).size(13).color(p.muted));
+        if rows.is_empty() {
+            if !matches!(picker.source,Source::People if picker.contacts.is_none())
+                && !matches!(picker.source,Source::Roster(i) if self.chats[i].members.is_none())
+            {
+                body =
+                    body.push(container(text("No matches").size(14).color(p.muted)).center(Fill));
+            }
+        } else {
+            let list: View<'a> = Element::new(List {
+                len: rows.len(),
+                fixed: Some(52.),
+                seek: None,
+                measure: None,
+                revision: 0,
+                from_bottom: false,
+                prefetch: None,
+                key: Box::new(move |j| match &keys[j] {
+                    Match::Peer(u) => hash((
+                        self.epoch,
+                        &u.id,
+                        &u.name,
+                        &u.photo,
+                        self.dark,
+                        self.scale(id).to_bits(),
+                    )),
+                    Match::Group(i) => hash((
+                        self.epoch,
+                        i,
+                        self.chats[*i].revision,
+                        self.dark,
+                        self.scale(id).to_bits(),
+                    )),
+                }),
+                build: Box::new(move |j| {
+                    let msg = rows[j].message(id);
+                    match &rows[j] {
+                        Match::Peer(u) => self.person_row(id, u.name, u.photo, false, msg, p),
+                        Match::Group(i) => {
+                            let c = &self.chats[*i];
+                            self.person_row(id, &c.name, c.photo.as_deref(), true, msg, p)
+                        }
+                    }
+                }),
+            });
+            body = body.push(
+                scrollable(list)
+                    .id("recipient-list")
+                    .height(Fill)
+                    .style(rail_style),
+            );
+        }
+        body.push(
+            text("Nothing is sent until you choose Send.")
+                .size(12)
+                .color(p.muted),
+        )
+        .into()
+    }
     fn person_row(
         &self,
         id: Id,
@@ -186,6 +294,9 @@ impl App {
                     )
                     .on_press(Msg::Desk(Cmd::Close)),
                 );
+            }
+            Panel::Recipient(picker) => {
+                ("New direct message", self.recipient_picker(id, picker, p))
             }
             Panel::Plans(i) => self.plans_dialog(id, *i, p),
             Panel::Profile(u) => {
@@ -397,7 +508,7 @@ impl App {
                 390
             })
             .style(panel(p.side, 16.));
-        let card = if roster {
+        let card = if roster || matches!(which, Panel::Recipient(_)) {
             card.height(Fill).max_height(608)
         } else {
             card
