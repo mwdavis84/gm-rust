@@ -36,6 +36,15 @@ async fn first_open_offline_preserves_preview_until_a_live_message_arrives() {
     let _ = app.update(Msg::History(app.epoch, i, Err("offline".into())));
     assert_eq!(app.filtered(), order);
     assert_eq!(app.chats[i].inbox_preview().unwrap().id, latest);
+    let _ = app.update(Msg::FindMessage(search::Edit::Open(app.main)));
+    let _ = app.update(Msg::FindMessage(search::Edit::Run));
+    assert!(
+        message_search::search_state(&app)
+            .hits
+            .iter()
+            .any(|h| h.mid == latest)
+    );
+    let _ = app.update(Msg::Escape(app.main));
     let _ = app.read(i);
     assert!(app.chats[i].last_read.is_none());
     let _ = app.update(event(&app, i, "new"));
@@ -294,3 +303,5 @@ async fn a_reaction_popover_remains_anchored_on_reentry() {
     dispatch(&mut app, msg).await;
     assert_eq!(app.fx.hover.unwrap().1, start);
 }
+
+mod message_search;

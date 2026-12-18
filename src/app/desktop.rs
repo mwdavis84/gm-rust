@@ -26,6 +26,7 @@ pub enum Panel {
     Add(usize, iced::Point),
     Info(usize),
     Campus(Box<campus::Form>),
+    Search(Box<search::Search>),
     Plans(usize),
     Account,
     Profile(User),
@@ -39,6 +40,7 @@ pub enum Target {
 }
 #[derive(Default)]
 pub struct Desktop {
+    pub search_serial: u64,
     pub planner: planning::Planner,
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,

@@ -95,7 +95,7 @@ impl App {
         self.windows.remove(&id);
         Task::none()
     }
-    pub(super) fn select_chat(&mut self, i: usize) -> Task<Msg> {
+    pub(super) fn select_chat(&mut self, i: usize, target: Option<String>) -> Task<Msg> {
         self.active.service.check_live();
         self.organization.menu = None;
         self.desktop.set_open(true);
@@ -106,7 +106,11 @@ impl App {
         self.fx.clear(self.main);
         self.current = i;
         self.show_review(i);
-        if self.chats[i].unread > 0 || self.chats[i].reminder.is_some() {
+        if let Some(mid) = target {
+            self.desktop
+                .seeking
+                .insert(self.main, (i, desktop::Target::Message(mid)));
+        } else if self.chats[i].unread > 0 || self.chats[i].reminder.is_some() {
             self.desktop
                 .seeking
                 .insert(self.main, (i, desktop::Target::Unread));

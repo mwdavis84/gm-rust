@@ -14,6 +14,7 @@ pub mod presence;
 mod preview;
 pub mod profile;
 mod roster;
+pub mod search;
 mod sending;
 mod session;
 mod startup;
@@ -111,6 +112,8 @@ pub enum Msg {
     Remember(Option<iced::Size>, Option<iced::Point>, bool),
     Select(usize),
     Search(String),
+    FindMessage(search::Edit),
+    SelectResult(usize, String),
     Find(Id),
     Next(bool),
     First,
@@ -747,8 +750,16 @@ impl App {
                     operation::focus("compose"),
                 ]);
             }
-            Msg::Select(i) if i < self.chats.len() && !self.chats[i].archived => {
-                return self.select_chat(i);
+            Msg::FindMessage(edit) => return self.message_search(edit),
+            Msg::Select(i) | Msg::SelectResult(i, _)
+                if i < self.chats.len() && !self.chats[i].archived =>
+            {
+                let target = if let Msg::SelectResult(_, mid) = msg {
+                    Some(mid)
+                } else {
+                    None
+                };
+                return self.select_chat(i, target);
             }
             Msg::Search(s) => {
                 self.organization.menu = None;
@@ -930,6 +941,9 @@ pub(crate) fn shortcut(
         Key::Named(Named::ArrowDown) => Some(Msg::Suggest(id, false)),
         Key::Character("v") if modifiers.command() && status == iced::event::Status::Ignored => {
             Some(Msg::View(viewer::Action::Paste(id)))
+        }
+        Key::Character("f") if modifiers.command() => {
+            Some(Msg::FindMessage(search::Edit::Open(id)))
         }
         Key::Character("k") if modifiers.command() => Some(Msg::Find(id)),
         Key::Character("o") if modifiers.command() => Some(Msg::Pop),

@@ -5,6 +5,12 @@ impl App {
         let epoch = self.epoch;
         let c = &mut self.chats[i];
 
+        if std::env::args().any(|s| s == "--message-search") {
+            use search::{Edit, Field};
+            let _ = self.message_search(Edit::Open(self.main));
+            let _ = self.message_search(Edit::Input(Field::Text, "meet".into()));
+            return Some(self.message_search(Edit::Run));
+        }
         if std::env::args().any(|s| s == "--trim-test") {
             return Some(self.update(Msg::Files(epoch, i, vec!["target/color-sample.mp4".into()])));
         }
