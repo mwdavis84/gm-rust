@@ -28,7 +28,7 @@ Group details stay beside the timeline. The light example opens the member list 
 
 ## Reproduce the captures
 
-Use a graphical desktop and the default debug target directory. Run each command from the repository root. The [preview code](../src/app.rs) opens the app, captures the main window and exits. Copy each result before generating another image in the same theme. The commands overwrite `target/light.png` or `target/dark.png`.
+Use a graphical desktop and the default debug target directory. Run each command from the repository root. The [preview scenarios](../src/app/preview.rs) opens the app, captures the main window and exits. Copy each result before generating another image in the same theme. The commands overwrite `target/light.png` or `target/dark.png`.
 
 ```powershell
 cargo run --locked -- --local --preview --narrow --light --empty
