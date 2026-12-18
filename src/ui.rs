@@ -14,6 +14,7 @@ mod trim_track;
 use crate::app::desktop::{Command as Cmd, Panel};
 pub use body::{urls, web_url};
 use tab::button;
+mod agenda;
 mod attachments;
 use crate::app::*;
 use crate::branding;
@@ -594,6 +595,12 @@ impl App {
         let header = row![
             heading,
             space().width(Fill),
+            tool(
+                plans::CALENDAR,
+                "My Calendar",
+                calendar::msg(calendar::Op::Open(true)),
+                p
+            ),
             tool(
                 "M2 12l5 5L18 6M10 15l3 3L23 8",
                 "Mark all read",
@@ -1713,11 +1720,36 @@ impl App {
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
         let modal = confirm
+            || (id == self.main && d.calendar.open)
             || self.layers.open(id)
             || dialog
             || self.picker.as_ref().is_some_and(|x| x.0 == id)
             || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
         let mut scene = stack![tab::layer(id, base, !modal)];
+        if !confirm && id == self.main && d.calendar.open {
+            return scene.push(tab::layer(id, self.agenda(p), true)).into();
+        }
+        if id == self.main
+            && !modal
+            && let Some(alert) = d.calendar.alerts.last()
+        {
+            scene = scene.push(
+                container(opaque(
+                    container(
+                        row![
+                            text(alert.clone()).width(Fill).color(p.ink),
+                            action("Dismiss", calendar::msg(calendar::Op::Dismiss), p)
+                        ]
+                        .align_y(Center),
+                    )
+                    .max_width(480)
+                    .padding(12)
+                    .style(panel(p.active, 12.)),
+                ))
+                .padding(12)
+                .center_x(Fill),
+            );
+        }
         if confirm {
             return scene.push(welcome::sign_out(id, p)).into();
         }

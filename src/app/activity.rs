@@ -108,6 +108,7 @@ impl App {
             .chain(self.windows.keys().copied())
             .any(|id| {
                 self.showing(id, i)
+                    && (id != self.main || !self.desktop.calendar.open)
                     && !self.fx.unfocused.contains(&id)
                     && !self.layers.open(id)
                     && !self.desktop.seeking.contains_key(&id)

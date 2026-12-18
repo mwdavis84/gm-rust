@@ -56,6 +56,10 @@ Keep local interaction within one display refresh whenever possible. Chat select
 
 [Branding assets](../assets/branding) include the Windows ICO, macOS ICNS, editable SVGs, PNG exports, and light and dark versions of the mascot and wordmark. The wordmark SVGs use Segoe UI Bold. The in-app header uses native text.
 
+## Personal calendar coverage
+
+The [community endpoint inventory](https://tangled.org/dunkirk.sh/group-me-not/blob/main/docs/endpoints.md) reports GET `/v4/user/events` with `start_date`, `end_date` and `limit`. The [reported event model](https://tangled.org/dunkirk.sh/group-me-not/blob/main/docs/models.md) associates conversation and event IDs with a personal RSVP status. Neither establishes OAuth access for CrabMe, pending invite inclusion, pagination completeness or inclusive range boundaries. Keep this feed disabled until verified. My Calendar reads existing per-chat boards only. It does not fan out requests on startup or calendar navigation.
+
 ## Adding a service
 
 Only the desktop entry point selects concrete services. To add one, implement `ChatService` in its own crate, return an `Arc<dyn ChatService>` and wire the factory in `src/main.rs`. Treat IDs as opaque strings and return history in chronological order. Advertise supported actions in `capabilities()`. Unsupported writes fail by default. Keep network payloads, credentials and fixture data out of the UI. Keep window state, drafts, search and presentation out of the services.

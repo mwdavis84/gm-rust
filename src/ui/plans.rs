@@ -269,7 +269,7 @@ fn reminder(n: u32) -> &'static str {
         _ => "Custom",
     }
 }
-fn when(e: &Event) -> String {
+pub(super) fn when(e: &Event) -> String {
     let s = &e.spec;
     let (start, end) = (local(s.start), local(s.end - i64::from(s.all_day)));
     let same = start.date_naive() == end.date_naive();
@@ -688,7 +688,7 @@ impl App {
                     if !s.reminders.is_empty() {
                         out = out.push(caption(
                             format!(
-                                "Reminders   {}",
+                                "GroupMe reminders   {}",
                                 s.reminders
                                     .iter()
                                     .map(|n| reminder(*n))
@@ -705,6 +705,11 @@ impl App {
                             Toggle::Series,
                             p,
                         ));
+                        let count = calendar::entries(std::slice::from_ref(c))
+                            .iter()
+                            .filter(|r| r.event.series == e.series)
+                            .count();
+                        out=out.push(caption(if self.desktop.planner.series {format!("Entire series · {count} loaded. Other occurrences may also change.")}else{format!("Only this occurrence · {count} loaded in this series.")},p));
                     }
                 }
                 let answer = e.answer(me);
@@ -722,39 +727,13 @@ impl App {
                     p,
                 ));
                 if active && e.deadline.is_none_or(|d| d > now) {
-                    let mut choices = row![].spacing(5);
-                    for (a, mut label) in [
-                        (Rsvp::Going, "Going"),
-                        (Rsvp::Maybe, "Maybe"),
-                        (Rsvp::Declined, "Can’t go"),
-                    ] {
-                        let chosen = answer == Some(a) || (waiting && a == Rsvp::Going);
-                        let mut enabled = can;
-                        if a == Rsvp::Going && waiting {
-                            label = "Waiting";
-                        } else if a == Rsvp::Going && e.full() && !chosen {
-                            if s.waitlist {
-                                label = "Waitlist";
-                            } else {
-                                label = "Full";
-                                enabled = false;
-                            }
-                        }
-                        choices = choices.push(chip(
-                            label,
-                            chosen,
-                            enabled.then(|| {
-                                msg(Op::Answer(
-                                    i,
-                                    key.clone(),
-                                    (!chosen).then_some(a),
-                                    full && self.desktop.planner.series,
-                                ))
-                            }),
-                            p,
-                        ));
-                    }
-                    out = out.push(choices);
+                    out = out.push(self.rsvp_choices(
+                        i,
+                        item,
+                        e,
+                        full && self.desktop.planner.series,
+                        p,
+                    ));
                     if full && answer.is_some() {
                         out = out.push(caption("Select your response again to clear it.", p));
                     }
@@ -983,5 +962,49 @@ impl App {
         })
         .max_height(430);
         (title, column![header, scroll, footer].spacing(8).into())
+    }
+}
+
+impl App {
+    pub(super) fn rsvp_choices(
+        &self,
+        i: usize,
+        item: &Plan,
+        e: &Event,
+        series: bool,
+        p: Colors,
+    ) -> View<'static> {
+        let c = &self.chats[i];
+        let can = !c.board.busy && !c.archived && self.active.caps.send;
+        let answer = e.answer(&self.active.me.id);
+        let waiting = answer == Some(Rsvp::Waiting);
+        let s = &e.spec;
+        let key = &item.key;
+        let mut choices = row![].spacing(5);
+        for (a, mut label) in [
+            (Rsvp::Going, "Going"),
+            (Rsvp::Maybe, "Maybe"),
+            (Rsvp::Declined, "Can’t go"),
+        ] {
+            let chosen = answer == Some(a) || (waiting && a == Rsvp::Going);
+            let mut enabled = can;
+            if a == Rsvp::Going && waiting {
+                label = "Waiting";
+            } else if a == Rsvp::Going && e.full() && !chosen {
+                if s.waitlist {
+                    label = "Waitlist";
+                } else {
+                    label = "Full";
+                    enabled = false;
+                }
+            }
+            choices = choices.push(chip(
+                label,
+                chosen,
+                enabled.then(|| msg(Op::Answer(i, key.clone(), (!chosen).then_some(a), series))),
+                p,
+            ));
+        }
+        choices.into()
     }
 }

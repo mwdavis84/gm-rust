@@ -40,6 +40,7 @@ pub enum Target {
 #[derive(Default)]
 pub struct Desktop {
     pub planner: planning::Planner,
+    pub calendar: calendar::Calendar,
     pub manage: manage::Management,
     pub account: profile::Editor,
     pub open: bool,
@@ -165,6 +166,7 @@ impl Desktop {
     }
     pub fn reset(&mut self) {
         self.account = Default::default();
+        self.calendar = Default::default();
         self.planner = Default::default();
         self.manage = Default::default();
         self.open = false;
@@ -186,7 +188,11 @@ impl App {
     pub(super) fn quiet(&self, i: usize) -> bool {
         std::iter::once(self.main)
             .chain(self.windows.keys().copied())
-            .any(|id| self.showing(id, i) && !self.fx.unfocused.contains(&id))
+            .any(|id| {
+                self.showing(id, i)
+                    && (id != self.main || !self.desktop.calendar.open)
+                    && !self.fx.unfocused.contains(&id)
+            })
     }
     fn notify_desktop(&self, request: Request) -> Task<Msg> {
         let Some(queue) = &self.desktop.notifier else {
