@@ -16,33 +16,15 @@ impl App {
                     .color(p.ink),
             );
         } else {
-            let mut tabs = row![].spacing(5);
-            for (target, label) in [
-                (Tab::Groups, "Groups"),
-                (Tab::Students, "Students"),
-                (Tab::Profile, "My profile"),
-            ] {
-                tabs = tabs.push(
-                    button(
-                        text(label)
-                            .size(14)
-                            .font(font(true))
-                            .color(if tab == target { p.blue } else { p.muted }),
-                    )
-                    .padding([7, 9])
-                    .style(flat(
-                        if target == tab {
-                            p.active
-                        } else {
-                            Color::TRANSPARENT
-                        },
-                        p.active,
-                        7.,
-                    ))
-                    .on_press(msg(Op::Switch(target))),
-                );
-            }
-            panel = panel.push(tabs);
+            panel = panel.push(choices::tabs(
+                [
+                    (Tab::Groups, "Groups"),
+                    (Tab::Students, "Students"),
+                    (Tab::Profile, "My profile"),
+                ]
+                .map(|(target, label)| (label, target == tab, msg(Op::Switch(target)))),
+                p,
+            ));
         }
         let mut body = column![].spacing(9);
         if !f.school.is_empty() {
@@ -156,12 +138,16 @@ impl App {
                 }
                 Tab::Profile => {
                     if let (Some(old), Some(d)) = (&page.profile, &f.draft) {
-                        let audience = match d.visibility.as_str() {
-                            "visible" => "Everyone at school",
-                            "graduation_year" => "My class year",
-                            "major" => "My major",
-                            _ => "Nobody",
-                        };
+                        let audiences = [
+                            ("hidden", "Nobody"),
+                            ("major", "My major"),
+                            ("graduation_year", "My class year"),
+                            ("visible", "Everyone at school"),
+                        ];
+                        let audience = audiences
+                            .iter()
+                            .find(|(key, _)| *key == d.visibility)
+                            .map_or("Unavailable", |(_, label)| *label);
                         if f.confirm {
                             let year = if d.year.is_empty() {
                                 "Not shown"
@@ -193,32 +179,17 @@ impl App {
                                     &d.majors.join(","),
                                     Op::EditMajors,
                                 ))
-                                .push(hint("Who can find you in the directory?"));
-                            for (value, label) in [
-                                ("hidden", "Nobody"),
-                                ("major", "My major"),
-                                ("graduation_year", "My class year"),
-                                ("visible", "Everyone at school"),
-                            ] {
-                                body =
-                                    body.push(
-                                        button(text(label).size(14).color(
-                                            if value == d.visibility { p.blue } else { p.ink },
-                                        ))
-                                        .width(Fill)
-                                        .padding([6, 9])
-                                        .style(flat(
-                                            if value == d.visibility {
-                                                p.active
-                                            } else {
-                                                p.field
-                                            },
-                                            p.active,
-                                            6.,
-                                        ))
-                                        .on_press(msg(Op::Visibility(value.into()))),
-                                    );
-                            }
+                                .push(line(p))
+                                .push(choices::section(choices::LOCK, "Directory privacy", p))
+                                .push(choices::selector(
+                                    "Visible to",
+                                    d.visibility.as_str(),
+                                    audiences,
+                                    f.audience_open,
+                                    msg(Op::Audience),
+                                    |v| msg(Op::Visibility(v.into())),
+                                    p,
+                                ));
                             body = body.push(manage::primary(
                                 "Review changes",
                                 (old != d).then(|| msg(Op::Review)),
@@ -258,13 +229,17 @@ impl App {
         panel = panel.push(
             scrollable(body.padding(iced::Padding::default().right(12)))
                 .id("campus-results")
-                .height(Fill)
+                .height(if tab == Tab::Profile {
+                    iced::Length::Shrink
+                } else {
+                    Fill
+                })
                 .direction(rail_direction())
                 .style(rail_style),
         );
         if tab == Tab::Profile && !f.message.is_empty() {
             panel = panel.push(text(&f.message).size(14).color(p.ink));
         }
-        container(panel).height(450).into()
+        container(panel).max_height(460).into()
     }
 }

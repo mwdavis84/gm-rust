@@ -4,8 +4,15 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use planning::local;
 use std::collections::HashSet;
 
+#[derive(Clone, PartialEq)]
+pub enum Selector {
+    Event(usize, PlanKey),
+    Status,
+    Conversation,
+}
 #[derive(Clone)]
 pub enum Op {
+    Expand(Selector),
     Open(bool),
     Week(bool),
     Step(i8),
@@ -32,6 +39,7 @@ pub enum Filter {
 }
 #[derive(Default)]
 pub struct Calendar {
+    pub selector: Option<Selector>,
     pub open: bool,
     pub week: bool,
     pub anchor: Option<NaiveDate>,
@@ -214,13 +222,21 @@ impl App {
         }
         self.desktop.calendar.open = true;
         self.desktop.calendar.anchor = Some(local(base).date_naive());
+        if std::env::args().any(|s| s == "--event-actions") {
+            self.desktop.calendar.selector = Some(Selector::Event(
+                0,
+                PlanKey(Section::Calendar, "ride".into()),
+            ));
+        }
         self.desktop.calendar.week = std::env::args().any(|s| s == "--week");
     }
 
     pub(super) fn calendar_action(&mut self, op: Op) -> Task<Msg> {
         use Op::*;
         let c = &mut self.desktop.calendar;
+        let previous = c.selector.take();
         match op {
+            Expand(field) => c.selector = (previous.as_ref() != Some(&field)).then_some(field),
             Open(value) => {
                 c.open = value;
                 if !value && self.current < self.chats.len() {

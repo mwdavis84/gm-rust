@@ -608,13 +608,33 @@ impl App {
         .align_y(Center);
         if roster
             && let Panel::Members(i) = which
-            && self.chats[*i]
-                .details
-                .as_ref()
-                .is_some_and(|g| g.manage(&self.active.me.id))
+            && let Some(g) = &self.chats[*i].details
         {
             use crate::app::manage::{Edit, Page};
-            header = header.push(action("+ Add", Msg::Manage(Edit::Go(Page::Invite)), p));
+            let uid = &self.active.me.id;
+            if g.find(uid).is_some() {
+                header = header.push(tool(
+                    "M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l2-2M16 13l2-2a4 4 0 0 0-6-6l-2 2",
+                    "Share invitation",
+                    Msg::Invite(crate::app::invites::Op::Share(*i)),
+                    p,
+                ));
+            }
+            if g.manage(uid) {
+                header = header.push(
+                    button(
+                        row![
+                            icon("M12 5v14M5 12h14", p.blue, 16., false),
+                            text("Add").size(14).font(font(true)).color(p.blue)
+                        ]
+                        .align_y(Center)
+                        .spacing(4),
+                    )
+                    .on_press(Msg::Manage(Edit::Go(Page::Invite)))
+                    .padding([7, 9])
+                    .style(flat(p.active, p.field, 7.)),
+                );
+            }
         }
         let header = header.push(tool(CLOSE, "Close", Msg::Desk(Cmd::Close), p));
         let card = container(column![header, body].spacing(12))

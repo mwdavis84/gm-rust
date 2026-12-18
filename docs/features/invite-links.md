@@ -1,8 +1,8 @@
 # Invite links
 
-In **Group invitations**, paste a GroupMe invitation or select one QR image (PNG, JPEG or WebP, up to 10 MiB and 4096 pixels per side). Review the group number before opening GroupMe. For an existing group, **Open chat** verifies membership. Otherwise finish the preview, questions and join request in GroupMe. Return to refresh the chat list. If approval is pending, use **Refresh chats** later. Ask a member for a new link if yours expired. **New group in GroupMe** opens the web app for creation or cloning.
+Choose **Invitations** in the sidebar. In **Group invitations**, paste a GroupMe invitation or select one QR image (PNG, JPEG or WebP, up to 10 MiB and 4096 pixels per side). Review the group number before opening GroupMe. For an existing group, **Open chat** verifies membership. Otherwise finish the preview, questions and join request in GroupMe. Return to refresh the chat list. If approval is pending, use **Refresh chats** later. Ask a member for a new link if yours expired. **New group in GroupMe** opens the web app for creation or cloning.
 
-In **Members → Share invitation**, copy the existing link, show its QR code or use Windows sharing. Keep invitation links, QR codes and clipboard contents private. The local fixture provides a synthetic invitation for Blue Ridge Crew. Try `crabme://join_group/900001/FixtureOnly` in the invitation field. Avoid sending the fixture to a real recipient.
+In **Members**, choose the link icon (**Share invitation**) to copy the existing link, show its QR code or use Windows sharing. Keep invitation links, QR codes and clipboard contents private. The local fixture provides a synthetic invitation for Blue Ridge Crew. Try `crabme://join_group/900001/FixtureOnly` in the invitation field. Avoid sending the fixture to a real recipient.
 
 ## Implementation and limits
 

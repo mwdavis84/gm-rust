@@ -13,6 +13,7 @@ pub enum Page {
     Admission,
     Requests,
     Settings,
+    Details,
     Personal,
     Transfer,
     Actions,
@@ -35,8 +36,14 @@ pub enum Field {
     Nickname,
     Search,
 }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Selector {
+    Visibility,
+    Joining,
+}
 #[derive(Default)]
 pub struct Management {
+    pub selector: Option<Selector>,
     pub page: Page,
     pub policy: Option<(Admission, Admission)>,
     pub requests: Vec<JoinRequest>,
@@ -81,7 +88,7 @@ impl Management {
                 .map(str::to_owned)
         };
         match self.page {
-            Page::Settings => Some(GroupChange::Details {
+            Page::Details => Some(GroupChange::Details {
                 name: diff(&self.name, &g.name),
                 topic: diff(&self.topic, &g.topic),
                 avatar,
@@ -100,6 +107,7 @@ pub enum Edit {
     Open(Id, usize, Page),
     Go(Page),
     Policy(Admission, Admission),
+    Expand(Selector),
     RequestsLoaded(u64, u64, Result<Vec<JoinRequest>, String>),
     Choose(JoinRequest),
     Input(Field, String),
@@ -321,7 +329,10 @@ impl App {
         let serial = f.generation;
         if f.page.access()
             && (c.loading_members || c.members.is_none())
-            && matches!(edit, Approve | Review(_) | Choose(_) | Policy(..))
+            && matches!(
+                edit,
+                Approve | Review(_) | Choose(_) | Policy(..) | Expand(_)
+            )
         {
             return Task::none();
         }
@@ -329,7 +340,13 @@ impl App {
             Go(page) if f.confirm.is_none() || (f.page.access() && c.members.is_none()) => {
                 return self.manage_page(id, i, page, false);
             }
-            Policy(before, after) if f.page == Page::Admission => f.policy = Some((before, after)),
+            Expand(field) if f.page == Page::Admission && f.confirm.is_none() => {
+                f.selector = (f.selector != Some(field)).then_some(field)
+            }
+            Policy(before, after) if f.page == Page::Admission => {
+                f.selector = None;
+                f.policy = Some((before, after))
+            }
             RequestsLoaded(e, n, result)
                 if epoch == e && serial == n && f.page == Page::Requests =>
             {
@@ -412,6 +429,7 @@ impl App {
             }
             Cancel => f.confirm = None,
             Review(change) => {
+                f.selector = None;
                 if let Some(g) = &c.details {
                     match g.validate(&self.active.me.id, &change) {
                         Ok(()) => {

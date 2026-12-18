@@ -1,10 +1,11 @@
 use super::*;
 use crate::app::alerts::{Edit, Form, Mode, Preview};
 use iced::widget::column;
+const BELL: &str = "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0";
 impl App {
     pub(super) fn alert_button(&self, i: Option<usize>, p: Colors) -> View<'static> {
         tool(
-            "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0",
+            BELL,
             if i.is_some() {
                 "Chat notifications"
             } else {
@@ -15,127 +16,130 @@ impl App {
         )
     }
     pub(super) fn alert_form(&self, f: &Form, p: Colors) -> View<'static> {
-        let option = |name: &'static str, selected: bool, edit: Edit| {
-            button(
-                container(text(name).size(13).font(font(selected)).color(if selected {
-                    p.blue
-                } else {
-                    p.ink
-                }))
-                .center_x(Fill),
-            )
-            .on_press(Msg::Alerts(edit))
-            .padding([8, 2])
-            .width(Fill)
-            .style(flat(
-                if selected { p.active } else { p.field },
-                p.active,
-                6.,
-            ))
-        };
+        use crate::app::alerts::Selector;
         let field = |hint: &str, value: &str, edit: fn(String) -> Edit| {
-            container(
-                text_input(hint, value)
-                    .style(input(p))
-                    .size(14)
-                    .padding(9)
-                    .on_input(move |s| Msg::Alerts(edit(s))),
-            )
-            .style(panel(p.field, 6.))
-            .width(Fill)
+            text_input(hint, value)
+                .style(manage::field_style(p))
+                .size(14)
+                .padding(8)
+                .on_input(move |s| Msg::Alerts(edit(s)))
         };
-        let label = |s: &'static str| text(s).size(13).font(font(true)).color(p.ink);
+        let note = |s: &'static str| text(s).size(13).color(p.muted);
         let scope = f.chat.map_or_else(
             || "All chats on this device".into(),
             |i| clip(&self.chats[i].name, 34),
         );
         let mut body = column![
-            text(scope).size(15).font(font(true)).color(p.ink),
-            row![
-                option("All", f.rule.mode == Mode::All, Edit::Mode(Mode::All)),
-                option(
-                    "Mentions",
-                    f.rule.mode == Mode::Direct,
-                    Edit::Mode(Mode::Direct)
-                ),
-                option("Mute", f.rule.mode == Mode::Muted, Edit::Mode(Mode::Muted))
-            ]
-            .spacing(5),
-            text("Mentions includes replies to your loaded messages.")
-                .size(12)
-                .color(p.muted),
-            label("Snooze until · local time"),
-            row![
-                field("Off", &f.snooze, Edit::Snooze),
-                action("Clear", Msg::Alerts(Edit::Snooze(String::new())), p)
-            ]
-            .align_y(Center),
+            choices::section(BELL, &scope, p),
+            choices::selector(
+                "Notify me",
+                f.rule.mode,
+                [
+                    (Mode::All, "All messages"),
+                    (Mode::Direct, "Mentions and replies"),
+                    (Mode::Muted, "Mute")
+                ],
+                f.selector == Some(Selector::Delivery),
+                Msg::Alerts(Edit::Expand(Selector::Delivery)),
+                |v| Msg::Alerts(Edit::Mode(v)),
+                p
+            )
         ]
-        .spacing(9);
+        .spacing(10);
+        if f.chat.is_some() {
+            body = body.push(note("Account mute, snooze and mention rules still apply."));
+        }
+        if f.rule.mode == Mode::Direct {
+            body = body.push(note("Includes replies to messages loaded in CrabMe."));
+        }
+        let mut snooze = row![
+            text("Snooze until").size(14).color(p.ink).width(Fill),
+            field("Off", &f.snooze, Edit::Snooze).width(108)
+        ]
+        .align_y(Center)
+        .spacing(5);
+        if !f.snooze.is_empty() {
+            snooze = snooze.push(tool(
+                CLOSE,
+                "Clear snooze",
+                Msg::Alerts(Edit::Snooze(String::new())),
+                p,
+            ))
+        }
+        body = body
+            .push(line(p))
+            .push(choices::section(choices::CLOCK, "Schedule · local time", p))
+            .push(snooze);
         if f.chat.is_none() {
             body = body
-                .push(label("Quiet hours · leave both blank to turn off"))
+                .push(text("Quiet hours").size(14).color(p.ink))
                 .push(
                     row![
                         field("Start", &f.start, Edit::Start),
+                        note("to"),
                         field("End", &f.end, Edit::End)
                     ]
-                    .spacing(8),
-                );
+                    .align_y(Center)
+                    .spacing(9),
+                )
+                .push(note("Clear both times to turn off quiet hours."));
         }
         let exception = if f.chat.is_some() {
             "Allow this chat during quiet hours"
         } else {
             "Allow mentions and replies during quiet hours"
         };
-        body = body
-            .push(option(
-                if f.rule.exception {
-                    "Exception enabled"
-                } else {
-                    "No exception"
-                },
-                f.rule.exception,
-                Edit::Exception,
-            ))
-            .push(text(exception).size(12).color(p.muted));
+        body = body.push(choices::check(
+            exception,
+            f.rule.exception,
+            Msg::Alerts(Edit::Exception),
+            p,
+        ));
         if f.chat.is_none() {
+            let (sender, content) = match f.preview {
+                Preview::Full => ("Maya Chen", "Meet at the trailhead at 6?"),
+                Preview::Sender => ("Maya Chen", "New message"),
+                Preview::Private => (branding::NAME, "New message"),
+            };
+            let sample = container(
+                row![
+                    icon(BELL, p.blue, 19., false),
+                    column![
+                        text(sender).size(14).font(font(true)).color(p.ink),
+                        text(content).size(13).color(p.muted)
+                    ]
+                    .spacing(2)
+                    .width(Fill),
+                    note("Example")
+                ]
+                .align_y(Center)
+                .spacing(10),
+            )
+            .padding([10, 12])
+            .style(panel(p.field, 8.));
             body = body
-                .push(label("Preview"))
-                .push(
-                    row![
-                        option(
-                            "Full",
-                            f.preview == Preview::Full,
-                            Edit::Preview(Preview::Full)
-                        ),
-                        option(
-                            "Sender",
-                            f.preview == Preview::Sender,
-                            Edit::Preview(Preview::Sender)
-                        ),
-                        option(
-                            "Generic",
-                            f.preview == Preview::Private,
-                            Edit::Preview(Preview::Private)
-                        )
-                    ]
-                    .spacing(5),
-                )
-                .push(label("Sound"))
-                .push(
-                    row![
-                        option("System", !f.silent, Edit::Sound(false)),
-                        option("Silent", f.silent, Edit::Sound(true))
-                    ]
-                    .spacing(5),
-                );
-        } else {
-            body = body.push(
-                text("Account-wide mute, snooze and mentions rules still apply.")
-                    .size(12)
-                    .color(p.muted),
-            );
+                .push(line(p))
+                .push(choices::section(choices::LOCK, "On this device", p))
+                .push(choices::selector(
+                    "Preview",
+                    f.preview,
+                    [
+                        (Preview::Full, "Sender and message"),
+                        (Preview::Sender, "Sender only"),
+                        (Preview::Private, "Hide details"),
+                    ],
+                    f.selector == Some(Selector::Content),
+                    Msg::Alerts(Edit::Expand(Selector::Content)),
+                    |v| Msg::Alerts(Edit::Preview(v)),
+                    p,
+                ))
+                .push(sample)
+                .push(choices::check(
+                    "Play system sound",
+                    !f.silent,
+                    Msg::Alerts(Edit::Sound(!f.silent)),
+                    p,
+                ));
         }
         let mut footer = column![].spacing(6);
         if !f.error.is_empty() {
@@ -153,17 +157,22 @@ impl App {
             .spacing(6)
             .align_y(Center),
         );
+        // Allocate the footer first so an expanded list or validation error
+        // can only shrink the scroll area on a short window.
         column![
-            container(
-                scrollable(body.padding(iced::Padding::new(0.).right(14)))
-                    .style(rail_style)
-                    .height(Fill)
-            )
-            .height(Fill)
-            .max_height(if f.chat.is_some() { 310 } else { 495 }),
+            scrollable(body.padding(iced::Padding::ZERO.right(12)))
+                .height(Fill)
+                .direction(rail_direction())
+                .style(rail_style),
+            line(p),
             footer
         ]
         .spacing(10)
+        .height(if f.chat.is_some() {
+            if f.selector.is_some() { 440 } else { 330 }
+        } else {
+            565
+        })
         .into()
     }
 }

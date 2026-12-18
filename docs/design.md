@@ -77,6 +77,34 @@ selector with the current output. Animated GIF reveals animation settings,
 MP4 reveals video settings and Still image shows the chosen frame. Name
 the final action after the output, for example Save GIF.
 
+### Examples from the local client
+
+| Find a destination | Change a setting |
+| --- | --- |
+| ![Group settings grouped by identity, membership and ownership](screenshots/group-settings.png) | ![Access settings with the audience shown before review](screenshots/admission-policy.png) |
+
+| Scan the calendar | Act on one event |
+| --- | --- |
+| ![Month agenda with response and chat filters collapsed](screenshots/calendar-month.png) | ![Week agenda with one event expanded for replies and reminders](screenshots/calendar-week.png) |
+
+| A short window with the delivery list open | Incoming receipt and outgoing action kept separate |
+| --- | --- |
+| ![Notification selector with Apply still visible](screenshots/notification-selector.png) | ![DM privacy switches and a one-time receipt action beside the message](screenshots/dm-receipt.png) |
+
+## Implement with the shared controls
+
+Use [choices.rs](../src/ui/choices.rs) for tabs, selectors, staged checks
+and immediate switches. Keep the selected value in the feature model.
+Store the expanded field separately in the current form. Only one field
+opens at a time. Escape collapses the list first, and keyboard focus returns
+to its trigger. Selecting an option updates the draft without submitting it.
+
+Use the [settings rows](../src/ui/manage/settings.rs) for navigation and
+the [notification form](../src/ui/alerts.rs) for a scrollable form with a
+fixed action area. These examples use the same tab stops as the rest of
+the client. To inspect a crowded case, run
+`cargo run --locked -- --local --preview --narrow --alerts --show-choices`.
+
 ## Review with fixtures
 
 1. In a screenshot, identify the subject, current state and next action

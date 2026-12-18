@@ -186,3 +186,31 @@ async fn notifications_clear_only_after_read_and_ignore_late_avatars() {
 }
 
 mod topics;
+
+#[tokio::test]
+async fn notification_choices_leave_the_draft_intact_until_apply() {
+    use alerts::{Edit, Mode, Selector};
+    let mut app = local().await;
+    let id = app.main;
+    for edit in [
+        Edit::Open(None),
+        Edit::Mode(Mode::Muted),
+        Edit::Start("invalid".into()),
+        Edit::Apply,
+        Edit::Expand(Selector::Delivery),
+        Edit::Expand(Selector::Content),
+    ] {
+        dispatch(&mut app, Msg::Alerts(edit)).await;
+    }
+    let _ = app.view(id);
+    assert!(
+        matches!(&app.desktop.panel,Some((_,desktop::Panel::Alerts(f),_)) if f.selector==Some(Selector::Content))
+    );
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(
+        matches!(&app.desktop.panel,Some((_,desktop::Panel::Alerts(f),_)) if f.selector.is_none() && !f.error.is_empty() && f.start=="invalid" && f.rule.mode==Mode::Muted)
+    );
+    dispatch(&mut app, Msg::Escape(id)).await;
+    assert!(app.desktop.panel.is_none());
+    assert!(app.layout().alerts.global.mode == Mode::All);
+}

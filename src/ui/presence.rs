@@ -1,19 +1,16 @@
 use super::*;
 use crate::app::presence::Action as Activity;
-use iced::widget::{checkbox, column};
+use iced::widget::column;
 impl App {
     pub(super) fn presence_controls(&self, i: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
         let epoch = self.epoch;
         let mut items = column![
-            space().height(10),
-            text("Activity in this chat")
-                .size(15)
-                .font(font(true))
-                .color(p.ink)
+            line(p),
+            choices::section(choices::LOCK, "Activity in this chat", p)
         ]
-        .spacing(10)
-        .padding(iced::Padding::default().right(14));
+        .spacing(6)
+        .width(Fill);
         let hint = |s: String| text(s).size(13).color(p.muted);
         if !self.active.service.activity_available(&c.id) {
             return items
@@ -21,40 +18,57 @@ impl App {
                 .into();
         }
         if c.can_post(&self.active.me.id) {
-            items = items.push(
-                checkbox(c.presence.share)
-                    .label("Share when I’m typing")
-                    .text_size(14)
-                    .on_toggle(move |on| Msg::Presence(epoch, i, Activity::Share(on))),
-            );
+            items = items.push(choices::switch(
+                "Share when I’m typing",
+                c.presence.share,
+                Msg::Presence(epoch, i, Activity::Share(!c.presence.share)),
+                p,
+            ));
         }
         if c.peer.is_some() {
-            items = items.push(
-                checkbox(c.presence.display)
-                    .label("Show seen receipts")
-                    .text_size(14)
-                    .on_toggle(move |on| Msg::Presence(epoch, i, Activity::Display(on))),
-            );
-            let explanation =
-                "Reading won’t send a receipt. Share once to say you’ve seen their latest message.";
-            items = items.push(hint(explanation.into()));
+            items = items.push(choices::switch(
+                "Show seen receipts",
+                c.presence.display,
+                Msg::Presence(epoch, i, Activity::Display(!c.presence.display)),
+                p,
+            ));
+            items = items
+                .push(hint("Reading a message never sends a receipt.".into()))
+                .push(line(p));
             if let Some(e) = c.receipt_target() {
                 let label = if e.body.is_empty() {
                     "Attachment".into()
                 } else {
                     e.body.chars().take(48).collect::<String>()
                 };
-                items = items.push(text(format!("“{label}”")).size(14).color(p.ink));
+
+                items = items
+                    .push(
+                        text("Latest message")
+                            .color(p.muted)
+                            .size(13)
+                            .font(font(true)),
+                    )
+                    .push(
+                        row![
+                            container(space())
+                                .width(3)
+                                .height(20)
+                                .style(panel(p.blue, 2.)),
+                            text(label).size(14).color(p.ink).width(Fill)
+                        ]
+                        .spacing(8)
+                        .align_y(Center),
+                    );
                 if let Some((mid, status)) = &c.presence.result
                     && (*status == "Sharing…" || mid == &e.id)
                 {
                     items = items.push(hint(status.to_string()));
                 } else {
-                    items = items.push(manage::primary(
-                        "Share seen receipt",
-                        Some(Msg::Presence(epoch, i, Activity::Send(e.id.clone()))),
+                    items = items.push(action(
+                        "Send seen receipt once",
+                        Msg::Presence(epoch, i, Activity::Send(e.id.clone())),
                         p,
-                        false,
                     ));
                 }
             } else {
@@ -62,7 +76,8 @@ impl App {
             }
         }
         items
-            .push(hint("Settings reset on sign-out.".into()))
+            .push(hint("Preferences reset on sign-out.".into()))
+            .push(line(p))
             .into()
     }
 }

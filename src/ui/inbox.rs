@@ -413,79 +413,86 @@ impl App {
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
         }
-        if self.active.caps.edit_profile && self.pending.is_none() && !self.busy {
-            footer = footer.push(if self.desktop.account.saving {
-                text("Saving account profile…")
-                    .size(13)
-                    .color(p.muted)
-                    .into()
-            } else {
-                action(
+        let can_edit = self.active.caps.edit_profile && self.pending.is_none() && !self.busy;
+        let shortcut = |path: &str, label: &'static str, message| {
+            button(
+                row![
+                    icon(path, p.muted, 17., false),
+                    text(label).size(14).color(p.ink)
+                ]
+                .spacing(7)
+                .align_y(Center),
+            )
+            .padding([7, 5])
+            .on_press(message)
+            .style(flat(Color::TRANSPARENT, p.active, 6.))
+        };
+        if !self.welcome && self.pending.is_none() && !self.busy {
+            let mut shortcuts = row![].align_y(Center);
+            if can_edit {
+                shortcuts = shortcuts
+                    .push(shortcut(
+                        "M2 9l10-5 10 5-10 5ZM6 12v5q6 5 12 0v-5M22 9v7",
+                        "Campus",
+                        crate::app::campus::msg(crate::app::campus::Op::Browse(
+                            chat_service::campus::Tab::Groups,
+                        )),
+                    ))
+                    .push(space().width(Fill));
+            }
+            footer = footer.push(shortcuts.push(shortcut(
+                "M3 5h18v14H3ZM3 6l9 7 9-7",
+                "Invitations",
+                Msg::Invite(crate::app::invites::Op::Open(None)),
+            )));
+        }
+        let signed_in = self.pending.is_some() || self.previous.is_some();
+        if signed_in || !self.busy {
+            let user = &self.pending.as_ref().unwrap_or(&self.active).me;
+            let mut identity = column![
+                container(
+                    text(&user.name)
+                        .color(p.ink)
+                        .font(font(true))
+                        .size(14)
+                        .wrapping(text::Wrapping::None)
+                )
+                .clip(true)
+                .width(Fill)
+            ]
+            .spacing(2)
+            .width(Fill);
+            if self.desktop.account.saving {
+                identity = identity.push(text("Saving profile…").size(12).color(p.muted));
+            } else if !signed_in {
+                identity = identity.push(text("Local only").size(12).color(p.muted));
+            }
+            let mut account = row![
+                self.face(self.main, &user.name, 34., user.photo.as_deref(), false),
+                identity
+            ]
+            .align_y(Center)
+            .spacing(6);
+            if can_edit && !self.desktop.account.saving {
+                account = account.push(tool(
+                    "M4 16L16 4l4 4-12 12H4ZM14 6l4 4",
                     "Edit account profile",
                     Msg::AccountEdit(crate::app::profile::Edit::Open),
                     p,
-                )
-            });
-            footer = footer.push(action(
-                "Campus",
-                crate::app::campus::msg(crate::app::campus::Op::Browse(
-                    chat_service::campus::Tab::Groups,
-                )),
-                p,
-            ));
-        }
-        if !self.welcome && self.pending.is_none() && !self.busy {
-            footer = footer.push(action(
-                "Group invitations",
-                Msg::Invite(crate::app::invites::Op::Open(None)),
-                p,
-            ));
-        }
-        if self.pending.is_some() || self.previous.is_some() {
-            let user = &self.pending.as_ref().unwrap_or(&self.active).me;
-            footer = footer.push(
-                row![
-                    self.face(self.main, &user.name, 34., user.photo.as_deref(), false),
-                    container(
-                        text(&user.name)
-                            .color(p.ink)
-                            .font(font(true))
-                            .size(15)
-                            .wrapping(text::Wrapping::None)
-                    )
-                    .clip(true)
-                    .width(Fill),
-                    self.alert_button(None, p),
-                ]
-                .align_y(Center)
-                .spacing(10),
-            );
+                ));
+            }
+            footer = footer.push(account.push(self.alert_button(None, p)));
             let mut links = row![].align_y(Center);
-            if !self.busy {
+            if signed_in && !self.busy {
                 links = links.push(action("Sign out", Msg::Logout, p));
             }
-            footer = footer
-                .push(links.push(policy_links(p)))
-                .push(text("powered by GroupMe®").size(11).color(p.muted));
-        } else if !self.busy {
-            let mut actions = row![
-                text("Local only").size(14).color(p.muted),
-                space().width(Fill)
-            ]
-            .align_y(Center);
-            if self.connect.is_some() {
-                actions = actions.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
+            if !signed_in && self.connect.is_some() {
+                footer = footer.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
             }
-            footer = footer.push(policy_links(p)).push(actions).push(
-                row![
-                    text(&self.active.me.name)
-                        .size(12)
-                        .color(p.muted)
-                        .width(Fill),
-                    self.alert_button(None, p)
-                ]
-                .align_y(Center),
-            );
+            footer = footer.push(links.push(policy_links(p)));
+            if signed_in {
+                footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
+            }
         }
         container(column![
             top,

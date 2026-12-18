@@ -1,8 +1,8 @@
 # Desktop notifications
 
-Use the bell beside your account for all chats. Choose … beside a conversation and then its bell for one chat. Mute and snooze always take precedence. Mentions includes replies when the original post is loaded and belongs to you. A quiet-hours exception lets mentions and replies through, or allows a selected chat during quiet hours.
+Use the bell beside your account for all chats. Choose … beside a conversation and then its bell for one chat. Mute and snooze always take precedence. **Notify me → Mentions and replies** includes replies when the original post is loaded and belongs to you. A quiet-hours exception lets mentions and replies through, or allows a selected chat during quiet hours.
 
-Enter a local time to snooze until its next occurrence. Leave both quiet-hours fields blank to turn the schedule off. **Sender** hides message content. **Generic** also hides names. Both omit avatars. Choose **Apply** to activate the settings on this device. They persist on normal exit.
+Enter a local time to snooze until its next occurrence. Leave both quiet-hours fields blank to turn the schedule off. Select **Preview** to see a sample. **Sender only** hides message content. **Hide details** also hides names. Both omit avatars. Choose **Apply** to activate the settings on this device. They persist on normal exit.
 
 ## Implementation and limits
 

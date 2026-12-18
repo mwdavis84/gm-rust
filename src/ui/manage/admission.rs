@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::manage::Management;
+use crate::app::manage::{Management, Selector};
 use iced::widget::column;
 
 fn note(s: impl Into<String>, p: Colors) -> View<'static> {
@@ -32,14 +32,11 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
         for r in &f.requests {
             let chosen = f.chosen.contains(r);
             let mut content = column![
-                row![
-                    heading(&r.user.name, p),
-                    space().width(Fill),
-                    text(if chosen { "Selected" } else { "Pending" })
-                        .color(p.blue)
-                        .size(13)
-                ]
-                .align_y(Center),
+                text(r.user.name.clone())
+                    .size(15)
+                    .font(font(true))
+                    .color(p.ink)
+                    .width(Fill),
                 note(
                     r.mutuals.map_or_else(
                         || "Mutual groups unavailable".into(),
@@ -52,12 +49,30 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
             if let Some(answer) = &r.answer {
                 content = content.push(text(answer.clone()).size(14).color(p.ink))
             }
-            body = body.push(
-                button(content)
-                    .width(Fill)
-                    .padding(14)
-                    .style(flat(if chosen { p.active } else { p.field }, p.active, 10.))
-                    .on_press_maybe(allowed.then(|| edit(Edit::Choose(r.clone())))),
+            body = body.push(line(p)).push(
+                button(
+                    row![
+                        avatar(&r.user.name, 36., None, false),
+                        content.width(Fill),
+                        if !allowed {
+                            View::from(space().width(0))
+                        } else if chosen {
+                            icon(choices::CHECK, p.blue, 20., false)
+                        } else {
+                            icon("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0", p.muted, 20., false)
+                        }
+                    ]
+                    .align_y(Center)
+                    .spacing(10),
+                )
+                .width(Fill)
+                .padding([10, 7])
+                .style(flat(
+                    if chosen { p.active } else { Color::TRANSPARENT },
+                    p.field,
+                    7.,
+                ))
+                .on_press_maybe(allowed.then(|| edit(Edit::Choose(r.clone())))),
             )
         }
         if allowed && !f.requests.is_empty() {
@@ -73,8 +88,18 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                 .push(note("Select one or more requests to review.", p))
                 .push(
                     row![
-                        primary("Approve", decide(true), p, false),
-                        primary("Decline", decide(false), p, true)
+                        primary(
+                            &format!("Approve ({})", f.chosen.len()),
+                            decide(true),
+                            p,
+                            false
+                        ),
+                        primary(
+                            &format!("Decline ({})", f.chosen.len()),
+                            decide(false),
+                            p,
+                            true
+                        )
                     ]
                     .spacing(8),
                 )
@@ -84,59 +109,56 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
             .policy
             .clone()
             .unwrap_or_else(|| (g.admission.clone(), g.admission.clone()));
-        let update = |next| Some(edit(Edit::Policy(before.clone(), next)));
-        body = body.push(heading("Who can find this group", p));
+
+        body = body.push(choices::section(choices::LOCK, "Group access", p));
         if let Some(on) = policy.searchable
             && !policy.campus
         {
-            let visibility = |value| {
-                let mut next = policy.clone();
-                next.searchable = Some(value);
-                update(next)
-            };
-            body = body.push(
-                row![
-                    chip("Hidden", !on, visibility(false), p),
-                    chip("Searchable", on, visibility(true), p)
-                ]
-                .spacing(6),
-            )
+            body = body.push(choices::selector(
+                "Discovery",
+                on,
+                [(false, "Hidden"), (true, "Searchable")],
+                f.selector == Some(Selector::Visibility),
+                edit(Edit::Expand(Selector::Visibility)),
+                |value| {
+                    let mut next = policy.clone();
+                    next.searchable = Some(value);
+                    edit(Edit::Policy(before.clone(), next))
+                },
+                p,
+            ));
         }
-        body = body.push(heading("Who can join", p));
         if let Some(on) = policy.approval {
-            let join = |value| {
-                let mut next = policy.clone();
-                next.approval = Some(value);
-                if !value {
-                    next.ask = before.ask;
-                    next.question = before.question.clone()
-                }
-                update(next)
-            };
-            body = body.push(
-                row![
-                    chip("Anyone", !on, join(false), p),
-                    chip("Approval required", on, join(true), p)
-                ]
-                .spacing(6),
-            );
+            body = body.push(choices::selector(
+                "Who can join",
+                on,
+                [(false, "Anyone"), (true, "Approval required")],
+                f.selector == Some(Selector::Joining),
+                edit(Edit::Expand(Selector::Joining)),
+                |value| {
+                    let mut next = policy.clone();
+                    next.approval = Some(value);
+                    if !value {
+                        next.ask = before.ask;
+                        next.question = before.question.clone()
+                    }
+                    edit(Edit::Policy(before.clone(), next))
+                },
+                p,
+            ));
             if on {
                 if let Some(ask) = policy.ask {
-                    let question = |value| {
-                        let mut next = policy.clone();
-                        next.ask = Some(value);
-                        if !value {
-                            next.question = before.question.clone()
-                        }
-                        update(next)
-                    };
-                    body = body.push(
-                        row![
-                            chip("No question", !ask, question(false), p),
-                            chip("Ask a question", ask, question(true), p)
-                        ]
-                        .spacing(6),
-                    );
+                    let mut next = policy.clone();
+                    next.ask = Some(!ask);
+                    if ask {
+                        next.question = before.question.clone()
+                    }
+                    body = body.push(choices::check(
+                        "Ask a join question",
+                        ask,
+                        edit(Edit::Policy(before.clone(), next)),
+                        p,
+                    ));
                     if ask {
                         let old = before.clone();
                         let current = policy.clone();
@@ -152,7 +174,8 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                                 .style(field_style(p)),
                         );
                         if policy.question != before.question && policy.question.trim().is_empty() {
-                            body = body.push(note("Enter a question or choose No question.", p))
+                            body =
+                                body.push(note("Enter a question or clear Ask a join question.", p))
                         }
                     }
                 } else {
@@ -191,7 +214,7 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                 p,
                 false,
             ))
-            .push(link("Join requests", go(Page::Requests), p, false))
+            .push(settings::requests(p))
             .push(line(p))
             .push(heading("Group details", p));
         if let Some(n) = g.limit {
@@ -211,6 +234,6 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
     container(
         scrollable(container(body).padding(iced::Padding::default().right(12))).style(rail_style),
     )
-    .max_height(410)
+    .max_height(540)
     .into()
 }
