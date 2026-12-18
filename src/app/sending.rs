@@ -10,6 +10,7 @@ impl App {
         let service = self.active.service.clone();
         let epoch = self.epoch;
         let draft = Draft {
+            place: c.pin.clone(),
             reply: c.reply.clone(),
             body: c.draft.clone(),
             images: c.attachments.clone(),
@@ -29,7 +30,7 @@ impl App {
                 move |res| Msg::Reacted(epoch, i, message.clone(), next.clone(), res),
             );
         }
-        if draft.body.trim().is_empty() && draft.images.is_empty() {
+        if draft.body.trim().is_empty() && draft.images.is_empty() && draft.place.is_none() {
             return Task::none();
         }
         c.writing = true;
@@ -50,6 +51,7 @@ impl App {
                 links: vec![],
                 voice_notes: vec![],
                 reactions: vec![],
+                place: draft.place.clone(),
                 other_attachment: false,
             },
             &me.id,
@@ -65,6 +67,7 @@ impl App {
         c.reply = None;
         c.draft.clear();
         c.attachments.clear();
+        c.pin = None;
         c.mentions.clear();
         c.query = None;
         c.caret.set(None);
@@ -175,6 +178,7 @@ impl App {
                     c.mentions = restored;
                     c.caret.set(None);
                     c.query = None;
+                    c.pin = draft.place;
                     let mut merged = draft.images;
                     merged.append(&mut c.attachments);
                     debug_assert!(merged.len() <= MAX_IMAGES);

@@ -29,6 +29,7 @@ pub(super) async fn local() -> App {
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
         source_guid: None,
+        place: None,
         other_attachment: false,
         kind: Default::default(),
         reply: None,
@@ -58,17 +59,26 @@ async fn dispatch(app: &mut App, msg: Msg) {
     run(app, t).await;
 }
 
+mod group_likes_tests;
+
 mod account;
+mod account_sharing;
 mod campus;
+mod chat_pins_tests;
 mod composer;
 mod direct_messages_tests;
+mod former_groups_tests;
 mod groups;
+mod highlights_tests;
 mod history;
 mod invite_links_tests;
 mod media;
+mod message_pins_tests;
 mod notifications;
+mod photo_editor_tests;
 mod plans;
 mod presence;
 mod profiles_tests;
 mod session;
+mod video_export_tests;
 mod windows;

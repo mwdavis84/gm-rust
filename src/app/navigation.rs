@@ -4,6 +4,14 @@ impl App {
     pub(super) fn focus_changed(&mut self, id: Id, yes: bool) -> Task<Msg> {
         if yes {
             let resumed = self.fx.unfocused.remove(&id);
+            let discovery = if resumed
+                && id == self.main
+                && matches!(&self.desktop.panel,Some((_,desktop::Panel::Discovery(d),_)) if d.returning)
+            {
+                self.discover(discovery::Op::Refresh)
+            } else {
+                Task::none()
+            };
             let i = self.index(id);
             self.active.service.check_live();
             let refresh = if resumed
@@ -17,7 +25,13 @@ impl App {
                 Task::none()
             };
             return Task::batch([
+                if resumed && self.showing(id, i) {
+                    self.pin_messages(message_pins::Op::Refresh(i))
+                } else {
+                    Task::none()
+                },
                 refresh,
+                discovery,
                 if self.showing(id, i) && i < self.chats.len() {
                     self.read(i)
                 } else {
@@ -80,11 +94,18 @@ impl App {
     pub(super) fn window_closed(&mut self, id: Id) -> Task<Msg> {
         if id == self.main {
             if let Some(p) = &mut self.preferences {
-                p.dark = Some(self.dark);
                 p.save();
                 self.organization.save();
             }
             return iced::exit();
+        }
+        if self
+            .desktop
+            .picture
+            .as_ref()
+            .is_some_and(|e| e.window == id)
+        {
+            self.desktop.picture = None;
         }
         self.layers.remove(id);
         self.desktop.seeking.remove(&id);
@@ -92,6 +113,9 @@ impl App {
             self.desktop.panel = None
         }
         self.fx.clear(id);
+        if matches!(&self.desktop.appearance,Some(d) if d.window==id) {
+            let _ = self.appearance_action(appearance::Op::Close);
+        }
         self.fx.unfocused.remove(&id);
         self.fx.offsets.borrow_mut().retain(|(w, _), _| *w != id);
         self.fx.pointers.borrow_mut().remove(&id);
@@ -142,6 +166,7 @@ impl App {
             self.roster(i),
             self.read(i),
             self.seek(i),
+            self.pin_messages(message_pins::Op::Refresh(i)),
             operation::focus("compose"),
         ])
     }
@@ -202,7 +227,12 @@ impl App {
         if let Some((&id, _)) = self.windows.iter().find(|&(_, i)| *i == self.current) {
             return window::gain_focus(id);
         }
-        let (id, open) = branding::open(settings(false));
+        let mut pop = settings(false);
+        if let Some(min) = &mut pop.min_size {
+            min.width *= self.look.zoom();
+            min.height *= self.look.zoom();
+        }
+        let (id, open) = branding::open(pop);
         self.windows.insert(id, self.current);
         let open = open.then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
         if self.chats[self.current].unread > 0 {

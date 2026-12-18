@@ -1,25 +1,38 @@
 pub mod activity;
 pub mod alerts;
+pub mod appearance;
 pub mod calendar;
 pub mod campus;
 mod chat;
 pub mod desktop;
+pub mod discovery;
 mod events;
+
+pub mod former;
+
 mod files;
+pub mod highlights;
 mod history;
 pub mod invites;
 pub mod manage;
+pub mod message_pins;
 mod navigation;
 pub mod organization;
+pub mod pins;
 pub mod planning;
 pub mod presence;
 mod preview;
+
+pub mod picture;
 pub mod profile;
+
 pub mod recipient;
 mod roster;
+pub mod safety;
 pub mod search;
 mod sending;
 mod session;
+pub mod signals;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -72,6 +85,7 @@ impl Account {
 
 #[derive(Clone)]
 pub enum Msg {
+    Pin(pins::Op),
     Organize(organization::Change),
     Alerts(alerts::Edit),
     Plan(Box<planning::Op>),
@@ -88,13 +102,18 @@ pub enum Msg {
     Live(u64, chat_service::Live),
     Campus(Box<campus::Op>),
     Pull(bool),
+    Former(former::Op),
     Sync,
+    PinsLoaded(u64, u64, Result<Vec<String>, String>),
     Synced(u64, Result<Inbox, String>),
     Scrolled(Id, usize, bool, bool),
+    MessagePins(Box<message_pins::Op>),
     Bottom(Id),
+    Discover(Box<discovery::Op>),
     EmojiSearch(String),
     Url(String),
     LoadThumbnail(String),
+    Signals(Box<signals::Op>),
     Preview(String),
     Previewed(u64, String, Option<chat_service::LinkPreview>),
     Copy(String),
@@ -124,7 +143,7 @@ pub enum Msg {
     Next(bool),
     First,
     Escape(Id),
-    ToggleTheme,
+    Appearance(Box<appearance::Op>),
     Pop,
     Draft(usize, String),
     Send(usize),
@@ -151,17 +170,20 @@ pub enum Msg {
     Files(u64, usize, Vec<PathBuf>),
     Paste(usize),
     Pasted(u64, usize, Result<compose::Paste, String>),
+    Picture(Box<picture::Op>),
     Review(uploads::Op),
     Prepared(u64, usize, Vec<Result<crate::prepare::Prepared, String>>),
     #[cfg(test)]
     Attach(u64, usize, Vec<Result<Media, String>>),
     Remove(usize, usize),
+    Highlights(Box<highlights::Op>),
     Mention(Id, usize, User),
     Members(u64, usize, Result<Box<chat_service::GroupInfo>, String>),
     Expand(usize, String),
     Suggest(Id, bool),
     View(viewer::Action),
     Welcome(bool),
+    Safety(safety::Op),
     Legal(Option<Policy>),
     Agree(bool),
     Login,
@@ -201,6 +223,9 @@ pub struct App {
     pub windows: HashMap<Id, usize>,
     pub current: usize,
     pub dark: bool,
+    pub look: appearance::Options,
+    pub system_dark: bool,
+    pub theme_override: Option<bool>,
     pub chats: Vec<Chat>,
     pub search: String,
     pub active: Account,
@@ -320,6 +345,11 @@ impl App {
         }
         Subscription::batch([
             window::close_events().map(Msg::Closed),
+            if self.preferences.is_some() {
+                iced::system::theme_changes().map(appearance::system)
+            } else {
+                Subscription::none()
+            },
             self.feed(),
             self.activity_subscription(),
             if std::iter::once(self.current)
@@ -382,7 +412,8 @@ impl App {
         if self.welcome
             && !matches!(
                 &msg,
-                Msg::Welcome(_)
+                Msg::Appearance(_)
+                    | Msg::Welcome(_)
                     | Msg::Legal(_)
                     | Msg::Agree(_)
                     | Msg::Login
@@ -405,9 +436,39 @@ impl App {
             return Task::none();
         }
         match msg {
+            Msg::Appearance(op) => return self.appearance_action(*op),
+            Msg::Escape(id)
+                if self
+                    .desktop
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|d| d.window == id) =>
+            {
+                if self
+                    .desktop
+                    .appearance
+                    .as_mut()
+                    .unwrap()
+                    .selector
+                    .take()
+                    .is_some()
+                {
+                    return Task::none();
+                }
+                return self.appearance_action(appearance::Op::Close);
+            }
+            Msg::Next(_)
+            | Msg::Find(_)
+            | Msg::Pop
+            | Msg::Suggest(..)
+            | Msg::KeyMenu(_)
+            | Msg::Drop(..)
+            | Msg::View(viewer::Action::Paste(_))
+                if self.desktop.appearance.is_some() => {}
             Msg::Escape(id) if self.confirm_logout && id == self.main => {
                 self.confirm_logout = false
             }
+            Msg::MessagePins(op) => return self.pin_messages(*op),
             Msg::Next(_)
             | Msg::Find(_)
             | Msg::Pop
@@ -428,11 +489,49 @@ impl App {
                 self.agreed = false;
                 self.status.clear();
             }
+            Msg::Signals(op) => return self.signals(*op),
+            Msg::Escape(id) if matches!(&self.desktop.panel,Some((w,desktop::Panel::Signals(_,f),_)) if *w==id && f.picking) =>
+            {
+                return self.signals(signals::Op::Pick(false));
+            }
             Msg::Agree(value) if self.welcome && !self.busy => self.agreed = value,
+            Msg::Picture(op) => return self.picture_action(*op),
+            Msg::Escape(id)
+                if self
+                    .desktop
+                    .picture
+                    .as_ref()
+                    .is_some_and(|e| e.window == id) =>
+            {
+                if self.desktop.picture.as_mut().unwrap().menu.take().is_none() {
+                    self.desktop.picture = None
+                }
+            }
+            Msg::Next(_)
+            | Msg::Find(_)
+            | Msg::Pop
+            | Msg::KeyMenu(_)
+            | Msg::View(viewer::Action::Paste(_))
+            | Msg::Drop(..)
+                if self.desktop.picture.is_some() => {}
+            Msg::Send(i)
+                if self
+                    .desktop
+                    .picture
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.target,picture::Target::Draft(j,_) if j==i)) => {}
             Msg::Review(op) => return self.review_action(op),
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
+                if let Some((_, i)) = self.layers.editing
+                    && let Some(crate::prepare::Review::Movie(cut)) =
+                        self.chats[i].reviews.front_mut()
+                    && cut.menu.take().is_some()
+                {
+                    return Task::none();
+                }
                 return self.review_action(uploads::Op::Cancel);
             }
+            Msg::Former(op) => return self.former(op),
             Msg::Tab(id, back) => return crate::ui::tab::traverse(id, back),
             Msg::Escape(id)
                 if matches!(self.desktop.panel,Some((w,desktop::Panel::Plans(_),_)) if id==w)
@@ -485,6 +584,7 @@ impl App {
                     self.desktop.panel = None;
                 }
             }
+            Msg::Discover(op) => return self.discover(*op),
             Msg::Focused(id, yes) => return self.focus_changed(id, yes),
             Msg::Scrolled(id, i, away, moving) if i == self.index(id) && i < self.chats.len() => {
                 return self.scrolled(id, i, away, moving);
@@ -584,6 +684,7 @@ impl App {
                 // when the menu closes.
                 return crate::ui::tab::traverse(id, false);
             }
+            Msg::Safety(op) => return self.safety(op),
             Msg::HideMenu => self.fx.menu = None,
             Msg::Escape(_) if self.fx.menu.is_some() => self.fx.menu = None,
             Msg::KeepHover => self.fx.hover_version += 1,
@@ -741,6 +842,7 @@ impl App {
                     let _ = self.desktop_action(Command::Size(id, s.width));
                 }
                 if self.preferences.is_some() {
+                    let point = appearance::window_position(size, point, self.look.zoom());
                     return window::is_maximized(id)
                         .map(move |max| Msg::Remember(size, point, max));
                 }
@@ -754,6 +856,10 @@ impl App {
             Msg::Escape(id) if id != self.main => return window::close(id),
             Msg::Alerts(edit) => return self.alert_settings(edit),
             Msg::Organize(change) => return self.organize(change),
+            Msg::PinsLoaded(epoch, serial, r) => return self.pins_loaded(epoch, serial, r),
+            Msg::Escape(id) if id == self.main && self.organization.sync.is_some() => {
+                return self.organize(organization::Change::CancelPins);
+            }
             Msg::Escape(_) if self.organization.menu.is_some() => self.organization.menu = None,
             Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {
                 return self.desktop_action(Command::Back);
@@ -789,13 +895,7 @@ impl App {
             Msg::Find(source) => return self.find_chat(source),
             Msg::First => return self.first_chat(),
             Msg::Next(backward) => return self.next_chat(backward),
-            Msg::ToggleTheme => {
-                self.dark = !self.dark;
-                if let Some(p) = &mut self.preferences {
-                    p.dark = Some(self.dark);
-                    p.save();
-                }
-            }
+
             Msg::Pop if self.desktop.open && !self.chats.is_empty() => return self.pop_out(),
             Msg::Draft(i, value) if self.active.caps.send => {
                 self.draft_activity(i, &value);
@@ -818,6 +918,7 @@ impl App {
                     c.suggestion = (c.suggestion + if back { n - 1 } else { 1 }) % n;
                 }
             }
+            Msg::Highlights(op) => return self.highlight_action(*op),
             Msg::Mention(id, i, user) => {
                 let c = &mut self.chats[i];
                 if let Some(range) = c.query.clone() {
@@ -853,6 +954,7 @@ impl App {
                 let i = self.index(id);
                 return self.update(Msg::Files(self.epoch, i, vec![path]));
             }
+            Msg::Pin(op) => self.pin_action(op),
             #[cfg(windows)]
             Msg::Camera(id, i) if self.showing(id, i) && self.active.caps.images => {
                 return self.take_photo(id, i);

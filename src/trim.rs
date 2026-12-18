@@ -29,17 +29,7 @@ impl Drop for Apartment {
     }
 }
 
-#[derive(Clone)]
-pub struct Cut {
-    pub path: Arc<tempfile::TempPath>,
-    pub size: u64,
-    pub duration: u64,
-    pub width: u32,
-    pub height: u32,
-    pub start: u64,
-    pub end: u64,
-    pub compress: bool,
-}
+use crate::export::Cut;
 
 fn storage(path: &Path) -> WinResult<StorageFile> {
     StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()
@@ -86,15 +76,14 @@ impl Cut {
             start: 0,
             end: duration,
             compress: false,
+            encoder: crate::export::encoder(),
+            options: Default::default(),
+            poster_ms: 0,
+            cancelled: Default::default(),
+            menu: None,
         })
     }
-    pub fn changed(&self) -> bool {
-        self.start != 0 || self.end != self.duration
-    }
-    pub fn oversized(&self) -> bool {
-        self.size > MAX_VIDEO_BYTES as u64
-    }
-    pub fn finish(&self) -> Result<Media, String> {
+    pub fn native(&self) -> Result<Media, String> {
         let _apt = Apartment::init()?;
         if self.start >= self.end || self.end > self.duration {
             return Err("Select a valid section of the video.".into());

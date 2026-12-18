@@ -42,7 +42,7 @@ async fn empty_start_requires_consent_and_returns_to_welcome() {
 
 static SIGNED_OUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-async fn reopened(reopen: Reopen) -> App {
+pub(super) async fn reopened(reopen: Reopen) -> App {
     let account = Account::open(Arc::new(local_service::SignedOut))
         .await
         .unwrap();
@@ -104,7 +104,7 @@ async fn missing_or_unreachable_sign_in_stays_on_welcome() {
     assert!(!app.welcome && app.previous.is_some());
 }
 
-struct AnotherService;
+pub(super) struct AnotherService;
 
 #[async_trait::async_trait]
 impl chat_service::ChatService for AnotherService {
@@ -135,6 +135,7 @@ impl chat_service::ChatService for AnotherService {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
             source_guid: None,
+            place: None,
             other_attachment: false,
             kind: Default::default(),
             reply: None,

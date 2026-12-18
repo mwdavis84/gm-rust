@@ -58,6 +58,48 @@ const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";
 
+const PIN: &str =
+    "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0";
+pub(super) fn place_card(pin: &chat_service::Place, p: Colors) -> View<'static> {
+    let map = format!(
+        "https://www.openstreetmap.org/?mlat={}&mlon={}#map=16/{}/{}",
+        pin.lat(),
+        pin.lng(),
+        pin.lat(),
+        pin.lng()
+    );
+    container(
+        column![
+            map::preview(pin, 128),
+            row![
+                icon(PIN, p.blue, 25., false),
+                column![
+                    text(clip(pin.name(), 60))
+                        .size(15)
+                        .font(font(true))
+                        .color(p.ink),
+                    text(pin.coordinates()).size(13).color(p.muted)
+                ]
+                .width(Fill)
+                .spacing(3)
+            ]
+            .spacing(9)
+            .align_y(Center),
+            row![
+                action("Copy coordinates", Msg::Copy(pin.coordinates()), p),
+                action("Open map ↗", Msg::Url(map), p)
+            ]
+            .wrap()
+        ]
+        .spacing(6),
+    )
+    .padding(10)
+    .width(Fill)
+    .max_width(330)
+    .style(panel(p.field, 10.))
+    .into()
+}
+
 impl App {
     pub(super) fn attachment_menu(
         &self,
@@ -93,6 +135,9 @@ impl App {
                     Msg::Camera(id, i),
                 ));
             }
+        }
+        if self.active.service.supports_pins() && !self.chats[i].writing {
+            items = items.push(option(PIN, "Location", Msg::Pin(pins::Op::Open(id, i))));
         }
         items = items.push(option(
             plans::CALENDAR,
@@ -133,11 +178,7 @@ impl App {
             .iter()
             .map(|(_, icon)| self.glyph(icon, SIZE, p))
             .collect();
-        let submit = c
-            .candidates()
-            .get(c.suggestion)
-            .map(|u| Msg::Mention(id, i, (*u).clone()))
-            .unwrap_or(Msg::Send(i));
+        let submit = c.completion(id, i);
         let field = if id == self.main {
             "compose".to_owned()
         } else {
@@ -186,16 +227,59 @@ impl App {
                 .align_y(Center),
             );
         }
+        if let Some(pin) = &c.pin {
+            panel_content = panel_content.push(map::preview(pin, 96));
+            panel_content = panel_content.push(
+                row![
+                    icon(PIN, p.blue, 20., false),
+                    container(column![
+                        text(clip(pin.name(), 32)).size(14).color(p.ink),
+                        text(pin.coordinates()).size(12).color(p.muted)
+                    ])
+                    .width(Fill),
+                    action("Edit", Msg::Pin(pins::Op::Open(id, i)), p),
+                    tool(CLOSE, "Remove location", Msg::Pin(pins::Op::Remove(i)), p)
+                ]
+                .spacing(5)
+                .align_y(Center),
+            );
+        }
         if c.loading_members && c.query.is_some() {
             above = above.push(text("Looking up members…").size(13).color(p.muted));
         }
-        for (j, u) in c.candidates().into_iter().enumerate() {
+        let choices = c.candidates();
+        let selected = if c.suggestion < choices.len() {
+            c.suggestion
+        } else {
+            0
+        };
+        if choices.len() > 4 {
+            above = above.push(
+                text(format!(
+                    "{} of {} · ↑ ↓ to choose, Enter to mention",
+                    selected + 1,
+                    choices.len()
+                ))
+                .size(12)
+                .color(p.muted),
+            );
+        }
+        for (j, u) in choices
+            .into_iter()
+            .enumerate()
+            .skip(selected / 4 * 4)
+            .take(4)
+        {
             let label = row![
                 self.portrait(id, &u.name, 24., None, u.photo.as_deref()),
-                text(clip(&u.name, 32))
-                    .size(14)
-                    .font(font(true))
-                    .color(p.ink)
+                text(if c.name_collision(u) {
+                    format!("{} · {}", clip(&u.name, 22), u.id)
+                } else {
+                    clip(&u.name, 32)
+                })
+                .size(14)
+                .font(font(true))
+                .color(p.ink)
             ]
             .align_y(Center)
             .spacing(9);
@@ -204,7 +288,7 @@ impl App {
                     .width(Fill)
                     .padding([4, 9])
                     .style(flat(
-                        if j == c.suggestion { p.active } else { p.base },
+                        if j == selected { p.active } else { p.base },
                         p.field,
                         6.,
                     ))
@@ -244,9 +328,22 @@ impl App {
                 .style(flat(rgb(0x25292f), rgb(0xc44154), 13.))
                 .padding(0)
                 .on_press(Msg::Remove(i, j));
+            let edit: View<'static> = if matches!(m, Media::Encoded(..)) {
+                button(text("Edit").size(12).font(font(true)).color(Color::WHITE))
+                    .padding([3, 7])
+                    .style(flat(rgb(0x164970), rgb(0x007ab9), 6.))
+                    .on_press(picture::msg(picture::Op::Open(
+                        id,
+                        picture::Target::Draft(i, j),
+                    )))
+                    .into()
+            } else {
+                space().width(0).into()
+            };
             tray = tray.push(stack![
                 container(card).width(72).height(72).align_bottom(72),
-                container(remove).align_right(72)
+                container(remove).align_right(72),
+                container(edit).align_bottom(72)
             ]);
         }
         if !c.reviews.is_empty() {
@@ -276,7 +373,7 @@ impl App {
             && !c.loading
             && c.preparing == 0
             && c.reviews.is_empty()
-            && (!c.draft.trim().is_empty() || !c.attachments.is_empty());
+            && (c.pin.is_some() || !c.draft.trim().is_empty() || !c.attachments.is_empty());
         let mut controls = row![
             container(tool(PLUS, "Add to message", Msg::Desk(Cmd::Add(id, i)), p))
                 .id(format!("add-{id:?}"))
@@ -728,7 +825,7 @@ impl App {
                 dark.ink = Color::WHITE;
                 dark.mine = Color::WHITE;
                 details = details.push(
-                    scrollable(self.rich_body(e, dark))
+                    scrollable(self.rich_body(id, self.index(id), e, dark))
                         .style(rail_style)
                         .height(iced::Length::Shrink),
                 );
@@ -969,7 +1066,10 @@ impl App {
             body = body.push(self.quote_preview(i, id, reply, p));
         }
         if !e.body.is_empty() {
-            body = body.push(self.rich_body(e, p));
+            body = body.push(self.rich_body(id, i, e, p));
+        }
+        if let Some(pin) = &e.place {
+            body = body.push(place_card(pin, p));
         }
         for (index, item) in e.media.iter().chain(&e.extra_images).enumerate() {
             let pct = send.progress.percent(index);
@@ -1033,7 +1133,7 @@ impl App {
     }
 }
 impl App {
-    pub(super) fn review_dialog(&self, id: Id, i: usize, p: Colors) -> View<'static> {
+    pub(super) fn review_dialog(&self, id: Id, i: usize, p: Colors) -> View<'_> {
         use crate::{app::uploads::Op, prepare::Review};
         let c = &self.chats[i];
         let mut card = column![].spacing(12);
@@ -1062,9 +1162,8 @@ impl App {
                     ));
                 }
             }
-            #[cfg(windows)]
             Some(Review::Movie(cut)) => {
-                width = 820.;
+                width = 990.;
                 card = card.push(
                     row![
                         text("Trim video").font(font(true)).size(19).color(p.ink),
@@ -1080,10 +1179,64 @@ impl App {
                     ]
                     .align_y(Center),
                 );
-                if let Some(v) = &self.layers.player {
-                    card = card.push(container(self.player_view(id, v)).height(Fill).width(Fill));
+                use crate::export::Format;
+                card = card.push(iced::widget::responsive(move |size| {
+                    #[cfg(windows)]
+                    let preview = self
+                        .layers
+                        .player
+                        .as_ref()
+                        .map_or_else(|| space().into(), |v| self.player_view(id, v));
+                    #[cfg(not(windows))]
+                    let preview = super::trim_track::view(cut, cut.poster_ms, p.blue);
+                    if c.rendering || cut.encoder.is_none() {
+                        return container(preview).height(Fill).width(Fill).into();
+                    }
+                    let controls = scrollable(
+                        container(super::export::controls(cut, p))
+                            .width(Fill)
+                            .padding(iced::Padding::ZERO.right(12)),
+                    )
+                    .style(rail_style)
+                    .direction(rail_direction());
+                    if size.width < 720. {
+                        let height = (size.height - 177.).clamp(52., 174.);
+                        column![
+                            container(preview).height(Fill).width(Fill),
+                            container(controls).max_height(height)
+                        ]
+                        .spacing(8)
+                        .into()
+                    } else {
+                        row![
+                            container(preview).width(Fill).height(Fill),
+                            container(controls).width(260).height(Fill)
+                        ]
+                        .height(Fill)
+                        .spacing(14)
+                        .into()
+                    }
+                }));
+                if cut.encoder.is_none() {
+                    card = card.push(
+                        text("Install FFmpeg for GIFs and advanced edits.")
+                            .color(p.muted)
+                            .size(13),
+                    );
                 }
-                if !c.rendering {
+                if !c.rendering && cut.options.format != Format::Original {
+                    let label = match cut.options.format {
+                        Format::Gif => "Attach GIF",
+                        Format::Still => "Attach JPEG",
+                        _ => "Attach edited MP4",
+                    };
+                    commands = commands.push(super::manage::primary(
+                        label,
+                        Some(Msg::Review(Op::Apply(false))),
+                        p,
+                        false,
+                    ));
+                } else if !c.rendering {
                     let big = cut.oversized() || c.edit_error.contains("350 MiB");
                     if big {
                         card = card.push(
@@ -1115,7 +1268,21 @@ impl App {
             card = card.push(text(c.edit_error.clone()).color(p.ink).size(14));
         }
         if c.rendering {
-            card = card.push(text("Preparing attachment…").size(14).color(p.blue));
+            card = card.push(
+                row![
+                    text("Preparing attachment…").size(14).color(p.blue),
+                    space().width(Fill)
+                ]
+                .align_y(Center)
+                .extend(match c.reviews.front() {
+                    Some(Review::Movie(cut))
+                        if cut.options.format != crate::export::Format::Original =>
+                    {
+                        Some(action("Cancel export", Msg::Review(Op::Cancel), p))
+                    }
+                    _ => None,
+                }),
+            );
         } else {
             card = card.push(commands);
         }

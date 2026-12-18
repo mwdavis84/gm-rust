@@ -23,24 +23,37 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
     Ok(Inbox { rows, warning })
 }
 pub enum Panel {
+    Pinned(usize),
     Add(usize, iced::Point),
+    Safety(Box<safety::Dialog>),
     Info(usize),
     Campus(Box<campus::Form>),
     Search(Box<search::Search>),
     Plans(usize),
     Invite(Box<invites::Dialog>),
+    Highlights(
+        highlights::Feed,
+        u32,
+        usize,
+        Option<highlights::Filter>,
+        Option<highlights::Origin>,
+    ),
     Account,
+    Discovery(Box<discovery::Browser>),
     Profile(User),
+    Former,
     Members(usize),
     Detailed(
         User,
         Box<Result<chat_service::ProfileDetails, String>>,
         bool,
     ),
+    Pin(usize, Box<pins::Form>),
     Common(User),
     Recipient(recipient::Picker),
     Delete(usize, String),
     Alerts(Box<alerts::Form>),
+    Signals(usize, Box<signals::Form>),
 }
 pub enum Target {
     Message(String),
@@ -52,18 +65,23 @@ pub struct Desktop {
     pub planner: planning::Planner,
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
+    pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
     pub narrow: bool,
     pub wide: bool,
+    pub picture: Option<picture::Editor>,
     pub compact_header: bool,
+    pub block_write: Option<Instant>,
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub recipient_generation: u64,
+    pub signal_generation: u64,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
     pub campus_serial: u64,
     pub campus_saving: bool,
     pub seeking: HashMap<Id, (usize, Target)>,
+    pub former: former::Former,
     pub notifier: Option<Queue>,
     pub pending_events: Vec<(String, Message)>,
 }
@@ -105,7 +123,9 @@ pub enum Command {
 impl Entry {
     pub fn brief(&self) -> String {
         if self.body.trim().is_empty() {
-            if let Some(Media::File { name, .. }) = &self.media {
+            if let Some(pin) = &self.place {
+                format!("Location · {}", pin.name())
+            } else if let Some(Media::File { name, .. }) = &self.media {
                 name.clone()
             } else if !self.voice_notes.is_empty() {
                 "Voice note".into()
@@ -126,7 +146,10 @@ impl Entry {
                 .as_ref()
                 .map_or_else(|| self.id.clone(), |r| r.base.clone()),
             sender: self.name.clone(),
-            attachment: self.media.is_some() || !self.links.is_empty() || self.other_attachment,
+            attachment: self.place.is_some()
+                || self.media.is_some()
+                || !self.links.is_empty()
+                || self.other_attachment,
             text: self
                 .body
                 .split_whitespace()
@@ -142,6 +165,7 @@ impl Desktop {
     // Escape dismisses an open list before it can discard the enclosing draft.
     pub(super) fn collapse_choices(&mut self) -> bool {
         match self.panel.as_mut().map(|(_, panel, _)| panel) {
+            Some(Panel::Highlights(_, _, _, filter, _)) => filter.take().is_some(),
             Some(Panel::Alerts(f)) => f.selector.take().is_some(),
             Some(Panel::Campus(f)) => std::mem::take(&mut f.audience_open),
             Some(Panel::Members(_)) => self.manage.selector.take().is_some(),
@@ -193,14 +217,18 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.picture = None;
         self.account = Default::default();
         self.calendar = Default::default();
         self.planner = Default::default();
         self.manage = Default::default();
+        self.appearance = None;
         self.open = false;
         self.transition = None;
         self.panel = None;
+        self.block_write = None;
         self.shared.clear();
+        self.former = Default::default();
         self.seeking.clear();
         self.pending_events.clear();
     }
@@ -282,7 +310,9 @@ impl App {
         let tag = key(&m.id);
         let title = snippet(&c.name);
         let content = if m.body.trim().is_empty() {
-            if let Some(Media::File { name, .. }) = &m.media {
+            if m.place.is_some() {
+                "Location".into()
+            } else if let Some(Media::File { name, .. }) = &m.media {
                 name.clone()
             } else if !m.voice_notes.is_empty() {
                 "Voice note".into()

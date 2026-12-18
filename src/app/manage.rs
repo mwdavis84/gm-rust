@@ -284,6 +284,7 @@ impl App {
                 c.entries.clear();
                 c.known.clear();
                 c.attachments.clear();
+                c.pin = None;
                 c.draft.clear();
                 let parent = c.id.clone();
                 let mut affected = vec![i];
@@ -389,7 +390,7 @@ impl App {
                 return Task::perform(
                     async {
                         let Some(file) = rfd::AsyncFileDialog::new()
-                            .add_filter("Group picture", &["png", "jpg", "jpeg", "webp", "gif"])
+                            .add_filter("Group picture", crate::photo::FORMATS)
                             .pick_file()
                             .await
                         else {

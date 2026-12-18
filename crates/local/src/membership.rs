@@ -111,7 +111,17 @@ impl LocalService {
                 }
             }
             GroupChange::Leave | GroupChange::Delete => {
-                threads.remove(pos);
+                let thread = threads.remove(pos);
+                if matches!(change, GroupChange::Leave) {
+                    self.past_groups.lock().unwrap().push((
+                        FormerGroup {
+                            id: thread.info.id.clone(),
+                            name: thread.info.name.clone(),
+                            eligibility: Eligibility::Left,
+                        },
+                        thread,
+                    ));
+                }
                 return Ok(());
             }
         }

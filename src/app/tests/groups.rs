@@ -340,3 +340,4 @@ async fn group_overview_and_access_choices_do_not_commit_edits() {
     assert!(app.desktop.manage.policy.is_none());
     assert_eq!(app.chats[0].details.as_ref().unwrap().admission, before);
 }
+mod discovery;

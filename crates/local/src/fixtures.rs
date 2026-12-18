@@ -5,6 +5,7 @@ impl Default for LocalService {
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
             source_guid: None,
+            place: None,
             other_attachment: false,
             kind: MessageKind::Normal,
             reply: None,
@@ -355,16 +356,77 @@ impl Default for LocalService {
                 format!("{parent_name} · {name} starts Saturday at 9.");
         }
         threads[2].info.default_reaction = Icon::Unicode("👍".into());
+        let past_groups = [
+            ("Book exchange", Eligibility::Left),
+            ("Neighborhood walks", Eligibility::Pending),
+            ("City volunteers", Eligibility::Removed),
+            ("Summer league", Eligibility::Unavailable),
+            ("Alumni network", Eligibility::Left),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, eligibility))| {
+            let id = format!("past-{i}");
+            let mut thread = threads[2].clone();
+            thread.messages.clear();
+            thread.plans.clear();
+            thread.info.id = id.clone();
+            thread.info.name = name.into();
+            thread.info.unread = 0;
+            thread.info.latest = None;
+            let group = thread.group.as_mut().unwrap();
+            group.name = name.into();
+            group.topic.clear();
+            (
+                FormerGroup {
+                    id,
+                    name: name.into(),
+                    eligibility,
+                },
+                thread,
+            )
+        })
+        .collect();
         Self {
+            featured_group: threads[0].info.id.clone(),
             user_id: me.id.clone(),
+            pinned: Mutex::new(std::collections::HashMap::from([(
+                threads[0].info.id.clone(),
+                vec![
+                    "seed-0".into(),
+                    threads[0].messages[1940].id.clone(),
+                    "removed".into(),
+                ],
+            )])),
             me: Mutex::new(me),
+            link_counter: Default::default(),
+            showcase: Mutex::new(Showcase {
+                can_toggle: true,
+                bio: Some("Weekend hikes, trail maps and strong coffee.".into()),
+                song: Some("https://open.spotify.com/track/1234567890123456789012".into()),
+                gallery: Some(vec![
+                    Media::Illustration(include_bytes!("../assets/ridge.svg")),
+                    Media::Illustration(include_bytes!("../assets/trail.svg")),
+                    Media::Illustration(include_bytes!("../assets/camp.svg")),
+                ]),
+                interest_count: Some(3),
+                share: Some("https://groupme.com/contact/000000/FixtureOnly".into()),
+            }),
             campus_profile: Mutex::new(campus::Settings {
                 year: "2028".into(),
                 majors: vec!["3702".into()],
                 visibility: "major".into(),
             }),
+            chat_pins: Mutex::new(vec![
+                "local-4".into(),
+                "unseen".into(),
+                threads[0].info.id.clone(),
+                "local-2".into(),
+            ]),
             threads: Mutex::new(threads),
+            blocked: Default::default(),
             photos: Default::default(),
+            past_groups: Mutex::new(past_groups),
         }
     }
 }

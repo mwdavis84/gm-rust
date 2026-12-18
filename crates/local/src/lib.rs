@@ -8,6 +8,7 @@ use chat_service::*;
 use chrono::Utc;
 use std::sync::{Mutex, MutexGuard};
 
+#[derive(Clone)]
 struct Thread {
     plans: Vec<Plan>,
     group: Option<GroupInfo>,
@@ -16,11 +17,18 @@ struct Thread {
     messages: Vec<Message>,
 }
 pub struct LocalService {
+    featured_group: String,
     me: Mutex<User>,
+    pinned: Mutex<std::collections::HashMap<String, Vec<String>>>,
     user_id: String,
+    showcase: Mutex<Showcase>,
+    link_counter: std::sync::atomic::AtomicU64,
     campus_profile: Mutex<campus::Settings>,
+    chat_pins: Mutex<Vec<String>>,
     threads: Mutex<Vec<Thread>>,
+    blocked: Mutex<std::collections::BTreeSet<String>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
+    past_groups: Mutex<Vec<(FormerGroup, Thread)>>,
 }
 
 fn user(name: &str) -> User {
@@ -71,6 +79,17 @@ impl LocalService {
 
 #[async_trait]
 impl ChatService for LocalService {
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        Ok(self.chat_pins.lock().unwrap().clone())
+    }
+    async fn replace_chat_pins(&self, expected: &[String], order: &[String]) -> Result<()> {
+        let mut current = self.chat_pins.lock().unwrap();
+        if current.as_slice() != expected {
+            return Err("Pins changed on another device. Refresh to compare.".into());
+        }
+        *current = order.to_vec();
+        Ok(())
+    }
     async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
         self.with_thread(chat, |t| {
             Ok(t.plans
@@ -110,6 +129,41 @@ impl ChatService for LocalService {
     async fn profile(&self) -> Result<User> {
         Ok(self.me.lock().unwrap().clone())
     }
+    async fn change_sharing(
+        &self,
+        previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        let mut value = self.showcase.lock().unwrap();
+        if value.share != previous {
+            return Err("Sharing changed. Reopen your profile.".into());
+        }
+        value.share = if previous.is_some() {
+            None
+        } else {
+            let n = self
+                .link_counter
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(format!("https://groupme.com/contact/000000/FixtureOnly{n}"))
+        };
+        Ok(value.clone())
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        Ok(self.showcase.lock().unwrap().clone())
+    }
+    async fn save_showcase(&self, patch: ShowcasePatch) -> Result<Showcase> {
+        patch.validate()?;
+        let mut saved = self.showcase.lock().unwrap();
+        if let Some(v) = patch.bio {
+            saved.bio = Some(v);
+        }
+        if let Some(v) = patch.song {
+            saved.song = Some(v);
+        }
+        if let Some(v) = patch.gallery {
+            saved.gallery = Some(v);
+        }
+        Ok(saved.clone())
+    }
     async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
         let mut me = self.me.lock().unwrap();
         if let Some(name) = name {
@@ -135,11 +189,126 @@ impl ChatService for LocalService {
             })
             .collect())
     }
+    async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
+        if q.directory == Directory::Nearby && q.point.is_none() {
+            return Err("Choose a location first.".into());
+        }
+        let mut groups: Vec<_> = [
+            "Summit hiking club",
+            "Campus cycling",
+            "Neighborhood garden",
+            "Blue Ridge Crew",
+            "Saturday runners",
+            "Birding circle",
+            "River cleanup",
+            "Museum nights",
+            "Lake kayaking",
+            "Coffee and books",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| Listing {
+            id: if i == 3 {
+                self.featured_group.clone()
+            } else {
+                format!("fixture-{i}")
+            },
+            name: name.into(),
+            count: Some(128 - i as u64 * 11),
+            category: if i == 1 {
+                "Campus"
+            } else if q.directory == Directory::Nearby {
+                "Nearby"
+            } else if i % 2 == 0 {
+                "Popular"
+            } else {
+                "Trending"
+            },
+            description: if i == 0 {
+                "Join weekend day hikes around the Blue Ridge. All experience levels welcome."
+            } else {
+                "Local meetups, shared plans and conversation."
+            }
+            .into(),
+            pending: i == 2,
+            approval: i == 0,
+            ..Default::default()
+        })
+        .filter(|g| g.name.to_lowercase().contains(&q.keyword.to_lowercase()))
+        .collect();
+        if q.directory == Directory::Trending {
+            groups.reverse();
+        }
+        let next = (groups.len() > q.offset + 5).then_some(q.offset + 5);
+        Ok(DiscoveryPage {
+            groups: groups.into_iter().skip(q.offset).take(5).collect(),
+            next,
+        })
+    }
+    async fn discovery_preview(&self, id: &str) -> Result<Listing> {
+        Ok(Listing {
+            id: id.into(),
+            question: (id == "fixture-0").then(|| "What’s your favorite local trail?".into()),
+            ..Default::default()
+        })
+    }
     async fn mark_read(&self, id: &str, _last: &str) {
         let _ = self.with_thread(id, |t| {
             t.info.unread = 0;
             Ok(())
         });
+    }
+    fn supports_message_pins(&self) -> bool {
+        true
+    }
+    async fn message_pins(&self, id: &str) -> Result<Vec<PinnedMessage>> {
+        self.with_thread(id, |t| {
+            let pins = self.pinned.lock().unwrap();
+            Ok(pins
+                .get(id)
+                .into_iter()
+                .flatten()
+                .map(|mid| {
+                    let m = t
+                        .messages
+                        .iter()
+                        .find(|m| m.id == *mid && m.kind != MessageKind::Deleted);
+                    PinnedMessage {
+                        id: mid.clone(),
+                        author: m.map_or_else(String::new, |m| m.author.name.clone()),
+                        text: m.map_or_else(String::new, |m| m.body.clone()),
+                        deleted: m.is_none(),
+                    }
+                })
+                .collect())
+        })
+    }
+    async fn set_message_pin(&self, id: &str, mid: &str, pin: bool) -> Result<()> {
+        self.with_thread(id, |t| {
+            if t.group
+                .as_ref()
+                .is_some_and(|g| g.announcement && !g.admin(&self.user_id))
+            {
+                return Err("Only admins can change these pins.".into());
+            }
+            let mut pins = self.pinned.lock().unwrap();
+            let list = pins.entry(id.into()).or_default();
+            if pin {
+                if !t
+                    .messages
+                    .iter()
+                    .any(|m| m.id == mid && m.kind == MessageKind::Normal)
+                {
+                    return Err("Message unavailable.".into());
+                }
+                if !list.iter().any(|m| m == mid) {
+                    list.insert(0, mid.into());
+                }
+            } else {
+                list.retain(|m| m != mid);
+            }
+            Ok(())
+        })
     }
     async fn direct(&self, u: &User) -> Result<Conversation> {
         if u.id == self.user_id {
@@ -200,6 +369,33 @@ impl ChatService for LocalService {
         }
         Ok(details)
     }
+    fn supports_blocks(&self) -> bool {
+        true
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        Ok(self.blocked.lock().unwrap().iter().cloned().collect())
+    }
+    async fn block_between(&self, other: &str) -> Result<bool> {
+        if other == self.user_id || other.is_empty() {
+            return Err("Choose another person.".into());
+        }
+        if other == "local:Offline" {
+            return Err("Status unavailable".into());
+        }
+        Ok(self.blocked.lock().unwrap().contains(other))
+    }
+    async fn set_blocked(&self, other: &str, blocked: bool) -> Result<()> {
+        if other == self.user_id || other.is_empty() || other == "local:Unavailable" {
+            return Err("Could not change this block.".into());
+        }
+        let mut list = self.blocked.lock().unwrap();
+        if blocked {
+            list.insert(other.into());
+        } else {
+            list.remove(other);
+        }
+        Ok(())
+    }
     async fn quote(&self, id: &str, mid: &str) -> Option<Message> {
         self.with_thread(id, |t| Ok(t.messages.iter().find(|m| m.id == mid).cloned()))
             .ok()
@@ -254,6 +450,31 @@ impl ChatService for LocalService {
             external_thumbnail: None,
         })
     }
+    async fn group_signals(&self, id: &str, change: Option<(Icon, Icon)>) -> Result<GroupSignals> {
+        self.with_thread(id, |t| {
+            let g = t.group.as_ref().ok_or("Choose a group.")?;
+            let admin = g.admin(&self.user_id);
+            if let Some((old, next)) = change {
+                if !admin || old != t.info.default_reaction {
+                    return Err("Group permissions or icon changed.".into());
+                }
+                if next != Icon::default() && !matches!(next, Icon::Power(0, 0..=1)) {
+                    return Err("Choose a PowerUp.".into());
+                }
+                t.info.default_reaction = next;
+            }
+            Ok(GroupSignals {
+                icon: t.info.default_reaction.clone(),
+                admin,
+                all: Some(false),
+                categories: vec![
+                    ("Membership".into(), vec!["Joined".into(), "Left".into()]),
+                    ("Events".into(), vec!["Created".into()]),
+                ],
+                copilot: Some("Admins".into()),
+            })
+        })
+    }
     async fn packs(&self) -> Result<Vec<Pack>> {
         Ok(vec![Pack {
             cover: None,
@@ -287,6 +508,46 @@ impl ChatService for LocalService {
             .into_iter()
             .map(|m| m.user)
             .collect())
+    }
+    fn supports_former_groups(&self) -> bool {
+        true
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        Ok(self
+            .past_groups
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(g, _)| g.clone())
+            .collect())
+    }
+    async fn rejoin(&self, id: &str) -> Result<Rejoin> {
+        let uid = self.profile().await?.id;
+        let mut threads = self.threads()?;
+        let mut past = self.past_groups.lock().unwrap();
+        let i = past
+            .iter()
+            .position(|(g, _)| g.id == id)
+            .ok_or("Group unavailable")?;
+        if id == "past-4" {
+            past[i].0.eligibility = Eligibility::Denied;
+        }
+        if past[i].0.eligibility != Eligibility::Left {
+            return Ok(Rejoin::Inactive(past[i].0.eligibility));
+        }
+        if past[i]
+            .1
+            .group
+            .as_ref()
+            .and_then(|g| g.find(&uid))
+            .is_none()
+        {
+            return Ok(Rejoin::Inactive(Eligibility::Unavailable));
+        }
+        let (_, thread) = past.remove(i);
+        let info = thread.info.clone();
+        threads.push(thread);
+        Ok(Rejoin::Active(Box::new(info)))
     }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.with_thread(id, |t| {
@@ -410,11 +671,14 @@ impl ChatService for LocalService {
         }
         self.send(id, draft).await
     }
+    fn supports_pins(&self) -> bool {
+        true
+    }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         if draft.images.len() > MAX_IMAGES {
             return Err("Choose up to 10 images".into());
         }
-        if draft.body.trim().is_empty() && draft.images.is_empty() {
+        if draft.body.trim().is_empty() && draft.images.is_empty() && draft.place.is_none() {
             return Err("Empty message".into());
         }
         let topic_author = {
@@ -449,6 +713,7 @@ impl ChatService for LocalService {
             let mut images = draft.images.into_iter();
             let message = Message {
                 source_guid: None,
+                place: draft.place,
                 other_attachment: false,
                 kind: MessageKind::Normal,
                 reply: draft.reply,

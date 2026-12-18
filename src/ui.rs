@@ -1,23 +1,39 @@
+mod showcase;
+
 mod agenda;
 mod alerts;
 mod attachments;
+mod map;
+
 mod body;
+
 mod campus;
+mod discovery;
+
 mod choices;
 mod conversation;
+mod highlights_view;
 mod inbox;
+mod pin_sync;
+
 mod invites;
+mod looks;
 mod manage;
+mod message_pins;
 mod message_search;
 mod messages;
 mod people;
+mod picture;
 mod plans;
 mod presence;
 mod reactions;
+mod signals;
 pub mod tab;
 mod timeline;
-#[cfg(windows)]
+
+mod export;
 mod trim_track;
+
 mod welcome;
 
 use crate::app::desktop::{Command as Cmd, Panel};
@@ -322,7 +338,7 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 
 impl App {
     pub fn view(&self, id: Id) -> View<'_> {
-        let p = Colors::new(self.dark);
+        let p = self.palette();
         let confirm = id == self.main && self.confirm_logout;
         if self.welcome || (id == self.main && self.legal.is_some()) {
             let base = tab::layer(id, self.welcome_view(p), !confirm);
@@ -333,6 +349,11 @@ impl App {
             };
         }
         let d = &self.desktop;
+        if let Some(e) = &d.picture
+            && e.window == id
+        {
+            return tab::layer(id, self.photo_editor(e, p), true);
+        }
         let active = (id != self.main || d.open || d.transition.is_some())
             && self.index(id) < self.chats.len();
         let empty = || -> View<'_> {
@@ -407,7 +428,9 @@ impl App {
             empty()
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
-        let modal = confirm
+        let appearance = d.appearance.as_ref().filter(|e| e.window == id);
+        let modal = appearance.is_some()
+            || confirm
             || (id == self.main && d.calendar.open)
             || self.layers.open(id)
             || dialog
@@ -441,11 +464,16 @@ impl App {
         if confirm {
             return scene.push(welcome::sign_out(id, p)).into();
         }
+        if let Some(dialog) = appearance {
+            return scene
+                .push(tab::layer(id, self.appearance_card(dialog, p), true))
+                .into();
+        }
         if let Some((window, target)) = &self.picker
             && id == *window
         {
             let overlay = mouse_area(
-                container(opaque(self.picker_view(id, target, p)))
+                container(opaque(self.picker_view(id, target, false, p)))
                     .center(Fill)
                     .style(panel(Color::from_rgba(0., 0., 0., 0.3), 0.)),
             )
@@ -504,7 +532,7 @@ impl App {
                     key: Box::new(move |j| {
                         hash((
                             &reaction.users[j],
-                            self.dark,
+                            (self.dark, self.look),
                             c.revision,
                             c.members.is_some(),
                             c.loading_members,
@@ -553,7 +581,7 @@ impl App {
                 Msg::Desk(Cmd::Reply(id, i, mid.clone())),
                 p
             )];
-            let mut count = 3;
+            let mut count = 4;
             // The hover tools are mouse-first; repeat them here for keyboard users.
             if self.active.caps.like {
                 count += 2;
@@ -570,12 +598,58 @@ impl App {
                         p,
                     ));
             }
+            let chat = &self.chats[i];
+            if let Some(e) = chat.entries.iter().find(|e| e.id == *mid && e.can_reply()) {
+                use highlights::{Feed, Op, msg};
+                count += 2;
+                items = items
+                    .push(action(
+                        if self.bookmarked(&chat.id, mid) {
+                            "Unsave"
+                        } else {
+                            "Save message"
+                        },
+                        msg(Op::Toggle(chat.id.clone(), mid.clone())),
+                        p,
+                    ))
+                    .push(action(
+                        "View replies",
+                        msg(Op::Show(id, Feed::Thread(i, e.root().to_owned()), 0, 30)),
+                        p,
+                    ));
+                if chat.group && !e.mine && !matches!(e.author.as_str(), "system" | "" | "0") {
+                    count += 1;
+                    items = items.push(action(
+                        "Message author",
+                        msg(Op::Message(id, i, mid.clone())),
+                        p,
+                    ))
+                }
+            }
             items = items.push(action(
                 "Mark unread",
                 Msg::Desk(Cmd::MarkUnread(id, i, mid.clone())),
                 p,
             ));
+            let pins = &self.chats[i].pins;
+            if self.active.service.supports_message_pins() && !pins.busy {
+                use crate::app::message_pins::{Op, msg};
+                count += 1;
+                let set = !pins.has(mid);
+                items = items.push(
+                    if pins.loaded && self.chats[i].can_post(&self.active.me.id) {
+                        action(
+                            if set { "Pin message" } else { "Unpin message" },
+                            msg(Op::Change(id, i, mid.clone(), set)),
+                            p,
+                        )
+                    } else {
+                        action("Pinned messages", msg(Op::Open(id, i)), p)
+                    },
+                );
+            }
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
+            items = items.push(action("Report message", Msg::Safety(safety::Op::Report), p));
             if self.chats[i].can_delete()
                 && self.chats[i]
                     .entries
@@ -589,7 +663,8 @@ impl App {
                     p,
                 ))
             }
-            let menu = container(items)
+            let menu = container(scrollable(items).height(iced::Length::Shrink))
+                .max_height((bounds.height - 16.).max(40.))
                 .padding(6)
                 .width(158)
                 .style(panel(p.field, 10.));

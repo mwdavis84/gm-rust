@@ -1,13 +1,25 @@
 //! UI-independent contract. IDs are opaque and unique within one service session.
 
+mod discovery;
 mod groups;
 mod plans;
 use async_trait::async_trait;
 pub use bytes::Bytes;
+pub use discovery::*;
 pub use groups::*;
 pub mod campus;
 pub use plans::*;
+mod showcase;
+pub use showcase::*;
 use std::sync::Arc;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct PinnedMessage {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+    pub deleted: bool,
+}
 
 pub type Service = Arc<dyn ChatService>;
 pub type Result<T> = std::result::Result<T, String>;
@@ -220,8 +232,47 @@ pub struct SharedGroup {
     pub name: String,
     pub photo: Option<String>,
 }
+/// A manually selected static location. No device tracking or geocoding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    name: String,
+    latitude: f64,
+    longitude: f64,
+}
+impl Place {
+    pub fn new(name: &str, lat: f64, lng: f64) -> Result<Self> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err("Enter a place name.".into());
+        }
+        if !(-90.0..=90.0).contains(&lat) {
+            return Err("Latitude must be between −90 and 90.".into());
+        }
+        if !(-180.0..=180.0).contains(&lng) {
+            return Err("Longitude must be between −180 and 180.".into());
+        }
+        Ok(Self {
+            name: name.into(),
+            latitude: lat,
+            longitude: lng,
+        })
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn lat(&self) -> f64 {
+        self.latitude
+    }
+    pub fn lng(&self) -> f64 {
+        self.longitude
+    }
+    pub fn coordinates(&self) -> String {
+        format!("{}, {}", self.latitude, self.longitude)
+    }
+}
 #[derive(Clone, Default)]
 pub struct Draft {
+    pub place: Option<Place>,
     pub reply: Option<Reply>,
     pub body: String,
     pub images: Vec<Media>,
@@ -263,11 +314,28 @@ pub enum Live {
     SignedOut,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupUpdate {
+    Topic,
+    Role,
+    Pin(Option<String>),
+    Details,
+    Like,
+}
+#[derive(Clone, Default)]
+pub struct GroupSignals {
+    pub icon: Icon,
+    pub admin: bool,
+    pub all: Option<bool>,
+    pub categories: Vec<(String, Vec<String>)>,
+    pub copilot: Option<String>,
+}
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub enum MessageKind {
     #[default]
     Normal,
     System,
+    Update(GroupUpdate),
     Plan(PlanKey),
     PlanNotice(PlanKey),
     Joined,
@@ -288,6 +356,7 @@ pub struct VoiceNote {
 pub struct Message {
     pub voice_notes: Vec<VoiceNote>,
     pub source_guid: Option<String>,
+    pub place: Option<Place>,
     pub other_attachment: bool,
     pub kind: MessageKind,
     pub reply: Option<Reply>,
@@ -414,10 +483,29 @@ pub trait ChatService: Send + Sync {
         Err("Calendar and polls unavailable".into())
     }
     async fn profile(&self) -> Result<User>;
+    async fn change_sharing(
+        &self,
+        _previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        Err("Sharing unavailable.".into())
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        Err("Profile unavailable".into())
+    }
+    async fn save_showcase(&self, _patch: ShowcasePatch) -> Result<Showcase> {
+        Err("Profile editing unavailable".into())
+    }
     async fn update_profile(&self, _name: Option<String>, _avatar: Option<Bytes>) -> Result<User> {
         Err("Account profile editing unavailable".into())
     }
     async fn conversations(&self) -> Result<Vec<Conversation>>;
+    /// Ordered inbox pins. DMs use the same dm:peer keys as the inbox.
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        Err("Chat pin sync unavailable".into())
+    }
+    async fn replace_chat_pins(&self, _expected: &[String], _order: &[String]) -> Result<()> {
+        Err("Chat pin sync unavailable".into())
+    }
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.conversations().await
     }
@@ -427,6 +515,15 @@ pub trait ChatService: Send + Sync {
     async fn preview(&self, _url: &str) -> Option<LinkPreview> {
         None
     }
+    fn supports_message_pins(&self) -> bool {
+        false
+    }
+    async fn message_pins(&self, _id: &str) -> Result<Vec<PinnedMessage>> {
+        Err("Pinned messages unavailable.".into())
+    }
+    async fn set_message_pin(&self, _id: &str, _mid: &str, _pin: bool) -> Result<()> {
+        Err("Pin changes unavailable.".into())
+    }
     async fn directs(&self) -> Result<Vec<Conversation>> {
         Ok(vec![])
     }
@@ -435,6 +532,18 @@ pub trait ChatService: Send + Sync {
     }
     async fn profile_details(&self, _user: &str) -> Result<ProfileDetails> {
         Err("Profile details unavailable".into())
+    }
+    fn supports_blocks(&self) -> bool {
+        false
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        Err("Block list unavailable".into())
+    }
+    async fn block_between(&self, _other: &str) -> Result<bool> {
+        Err("Block status unavailable".into())
+    }
+    async fn set_blocked(&self, _other: &str, _blocked: bool) -> Result<()> {
+        Err("Blocking unavailable".into())
     }
     async fn delete(&self, _id: &str, _mid: &str) -> Result<()> {
         Err("Deletion unavailable".into())
@@ -451,6 +560,12 @@ pub trait ChatService: Send + Sync {
         for (id, last) in markers {
             self.mark_read(id, last).await
         }
+    }
+    async fn discover(&self, _query: DiscoveryQuery) -> Result<DiscoveryPage> {
+        Err("Group discovery is unavailable.".into())
+    }
+    async fn discovery_preview(&self, _id: &str) -> Result<Listing> {
+        Err("Preview unavailable.".into())
     }
     async fn mark_read(&self, _id: &str, _last: &str) {}
     async fn listen(&self, _tx: tokio::sync::mpsc::Sender<Live>) {
@@ -482,8 +597,20 @@ pub trait ChatService: Send + Sync {
     async fn download_file(&self, _chat: &str, _file: &str) -> Result<Bytes> {
         Err("File unavailable".into())
     }
+    fn supports_pins(&self) -> bool {
+        false
+    }
     async fn send(&self, _conversation: &str, _draft: Draft) -> Result<Message> {
         Err("Sending is unavailable for this account".into())
+    }
+    fn supports_former_groups(&self) -> bool {
+        false
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        Err("Former groups unavailable".into())
+    }
+    async fn rejoin(&self, _id: &str) -> Result<Rejoin> {
+        Err("Rejoining unavailable".into())
     }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         let members = self
@@ -540,6 +667,13 @@ pub trait ChatService: Send + Sync {
     ) -> Result<()> {
         Err("Reactions unavailable".into())
     }
+    async fn group_signals(
+        &self,
+        _id: &str,
+        _change: Option<(Icon, Icon)>,
+    ) -> Result<GroupSignals> {
+        Err("Group reactions unavailable.".into())
+    }
     async fn packs(&self) -> Result<Vec<Pack>> {
         Ok(vec![])
     }
@@ -557,6 +691,7 @@ pub trait ChatService: Send + Sync {
 impl Message {
     pub fn tombstone(&mut self) {
         self.kind = MessageKind::Deleted;
+        self.place = None;
         self.other_attachment = false;
         self.body = "Message deleted".into();
         self.reply = None;

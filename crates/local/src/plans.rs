@@ -280,6 +280,7 @@ impl LocalService {
                 extra_images: vec![],
                 reply: None,
                 links: vec![],
+                place: None,
                 other_attachment: true,
             });
             t.plans.push(plan.clone());

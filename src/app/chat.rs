@@ -1,6 +1,7 @@
 use super::*;
 #[derive(Clone)]
 pub struct Entry {
+    pub place: Option<chat_service::Place>,
     pub other_attachment: bool,
     pub kind: chat_service::MessageKind,
     pub span: usize,
@@ -28,6 +29,11 @@ pub struct Entry {
 impl Entry {
     /// The text "Copy message" places on the clipboard.
     pub fn menu_text(&self) -> String {
+        if self.body.trim().is_empty()
+            && let Some(pin) = &self.place
+        {
+            return pin.coordinates();
+        }
         if !self.body.is_empty() {
             return self.body.clone();
         }
@@ -54,6 +60,7 @@ impl Entry {
             .unwrap_or_default();
         Self {
             kind: m.kind,
+            place: m.place,
             other_attachment: m.other_attachment,
             span: 1,
             expanded: false,
@@ -104,6 +111,7 @@ pub struct Chat {
     pub rendering: bool,
     pub edit_error: String,
     pub board: planning::Board,
+    pub pins: message_pins::Pins,
     pub admin_busy: bool,
     pub details: Option<chat_service::GroupInfo>,
     pub archived: bool,
@@ -138,6 +146,7 @@ pub struct Chat {
     pub boundary: Option<String>,
     pub reminder: Option<String>,
     pub draft: String,
+    pub pin: Option<chat_service::Place>,
     pub attachments: Vec<Media>,
     pub preparing: usize,
     pub mentions: Vec<Mention>,
@@ -243,7 +252,6 @@ impl Chat {
             .iter()
             .flatten()
             .filter(|m| m.name.to_lowercase().contains(&term))
-            .take(4)
             .collect()
     }
     pub(super) fn edit(&mut self, value: String) {

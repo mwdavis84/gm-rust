@@ -21,6 +21,7 @@ default = ["groupme"]
 groupme = ["dep:groupme-service"]
 
 [dependencies]
+resvg = "0.45.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chat-service = { path = "crates/chat" }
@@ -33,6 +34,7 @@ rfd = "0.18"
 unicode-segmentation = "1"
 linkify = "0.12"
 url = "2"
+base64 = "0.22.1"
 arboard = "3.6"
 open = "5"
 tempfile = "3"

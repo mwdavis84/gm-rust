@@ -6,10 +6,12 @@ mod branding;
 #[cfg(windows)]
 mod camera;
 mod compose;
+mod export;
 mod flow;
 mod media;
 mod motion;
 mod notifications;
+mod photo;
 #[cfg(windows)]
 mod player;
 mod preferences;
@@ -85,6 +87,7 @@ fn main() -> iced::Result {
         App::view,
     )
     .title(App::title)
+    .scale_factor(|app: &App, _| app.look.zoom())
     .subscription(App::subscription)
     .theme(|app: &App, _| {
         if app.dark {

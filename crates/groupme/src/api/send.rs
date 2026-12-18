@@ -25,12 +25,17 @@ pub(super) fn outgoing(draft: &Draft) -> Result<Value, String> {
     if draft.images.len() > MAX_IMAGES {
         return Err("Choose up to 10 attachments.".into());
     }
-    if (text.trim().is_empty() && draft.images.is_empty()) || text.chars().count() > 1000 {
+    if (text.trim().is_empty() && draft.images.is_empty() && draft.place.is_none())
+        || text.chars().count() > 1000
+    {
         return Err("Add text or attachments, up to 1,000 characters.".into());
     }
     let mut guid = [0u8; 16];
     getrandom::fill(&mut guid).map_err(|_| "Could not create a message ID")?;
     let mut attachments = vec![];
+    if let Some(place) = &draft.place {
+        attachments.push(json!({"type":"location","name":place.name(),"lat":place.lat().to_string(),"lng":place.lng().to_string()}));
+    }
     if let Some(reply) = &draft.reply {
         numeric(&reply.id)?;
         numeric(&reply.base)?;

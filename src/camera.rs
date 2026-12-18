@@ -129,9 +129,9 @@ impl Request {
     }
 }
 
-struct Apartment;
+pub(crate) struct Apartment;
 impl Apartment {
-    fn init() -> WinResult<Self> {
+    pub(crate) fn init() -> WinResult<Self> {
         unsafe {
             RoInitialize(RO_INIT_MULTITHREADED)?;
         }

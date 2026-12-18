@@ -1,12 +1,16 @@
 mod auth;
+mod blocks;
 mod direct;
+mod discovery;
 mod files;
+mod showcase;
 
 mod campus;
 mod downloads;
 mod inbox;
 mod management;
 mod media;
+mod message_pins;
 mod messages;
 mod plans;
 mod previews;
@@ -127,6 +131,8 @@ pub struct Post {
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    lat: Option<Value>,
+    lng: Option<Value>,
     file_id: Option<String>,
     #[serde(alias = "file_name", alias = "filename")]
     name: Option<String>,

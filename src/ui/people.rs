@@ -1,5 +1,5 @@
 use super::*;
-use chat_service::Reply;
+use chat_service::{Reply, User};
 use iced::widget::column;
 
 impl App {
@@ -282,8 +282,10 @@ impl App {
     }
     pub(super) fn dialog<'a>(&'a self, id: Id, which: &'a Panel, t: f32, p: Colors) -> View<'a> {
         let (title, body): (&str, View<'_>) = match which {
+            Panel::Account if self.desktop.account.details.is_some() => self.showcase(p),
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
             Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
+            Panel::Safety(dialog) => self.safety_dialog(id, dialog, p),
             Panel::Info(i) => {
                 let rail = crate::motion::slide(opaque(self.info_rail(id, *i, p)), 1. - t);
                 return opaque(
@@ -299,6 +301,7 @@ impl App {
             Panel::Recipient(picker) => {
                 ("New direct message", self.recipient_picker(id, picker, p))
             }
+            Panel::Pinned(i) => ("Pinned messages", self.pinned_panel(id, *i, p)),
             Panel::Plans(i) => self.plans_dialog(id, *i, p),
             Panel::Profile(u) | Panel::Detailed(u, ..) => {
                 let details = if let Panel::Detailed(_, result, _) = which {
@@ -447,6 +450,15 @@ impl App {
                         .padding(10)
                         .on_press(Msg::Desk(Cmd::Dm(id, u.clone()))),
                     );
+                    if self.active.service.supports_blocks() {
+                        profile = profile.push(action(
+                            "Block or unblock",
+                            Msg::Safety(safety::Op::Open(id, Some(u.clone()))),
+                            p,
+                        ));
+                    }
+                    profile =
+                        profile.push(action("Report contact", Msg::Safety(safety::Op::Report), p));
                     profile = profile.push(
                         button(row![icon("M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",p.blue,17.,false),text(label).size(14).color(p.blue)].spacing(7).align_y(Center))
                             .padding(8)
@@ -466,6 +478,14 @@ impl App {
                         .into(),
                 )
             }
+            Panel::Highlights(feed, days, limit, filter, ..) => (
+                if matches!(feed, crate::app::highlights::Feed::Thread(..)) {
+                    "Reply thread"
+                } else {
+                    "Activity"
+                },
+                self.highlights_view(id, feed, *days, *limit, *filter, p),
+            ),
             Panel::Account => {
                 use crate::app::profile::Edit;
                 let f = &self.desktop.account;
@@ -477,13 +497,20 @@ impl App {
                 let mut photos =
                     row![action("Choose picture", Msg::AccountEdit(Edit::Pick), p)].align_y(Center);
                 if f.photo.is_some() {
-                    photos = photos.push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
+                    photos = photos
+                        .push(action(
+                            "Edit",
+                            picture::msg(picture::Op::Open(id, picture::Target::Account)),
+                            p,
+                        ))
+                        .push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
                 }
+                use crate::app::profile::details::{Op, msg};
                 let mut content=column![
                     text("This changes your GroupMe account. Group nicknames and group-specific pictures stay the same.").color(p.muted).size(14),
                     container(column![preview,text(f.name.trim()).size(18).font(font(true)).color(p.ink).center(),photos].spacing(7).align_x(Center)).padding(12).center_x(Fill).style(panel(p.field,10.)),
                     text("Display name").size(13).font(font(true)).color(p.ink),
-                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15)
+                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15),line(p),manage::settings::destination("M4 4h16v16H4ZM4 16l5-6 4 4 3-3 4 5","Bio, song & photos",msg(Op::Open(false)),p,false),manage::settings::destination("M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h4v4h-7Z","Share profile",msg(Op::Open(true)),p,false)
                 ].spacing(10);
                 if !f.error.is_empty() {
                     content = content.push(text(&f.error).size(14).color(p.ink));
@@ -540,7 +567,64 @@ impl App {
             }
             Panel::Invite(dialog) => self.invitation(dialog, p),
             Panel::Members(i) => self.management(id, *i, p),
+            Panel::Discovery(d) => self.discovery_dialog(d, p),
             Panel::Campus(f) => ("Campus", self.campus_view(f, p)),
+            Panel::Pin(_, f) => {
+                use pins::Op;
+                let field = |label: &'static str, value: &str, op: fn(String) -> Op| {
+                    column![
+                        text(label).size(13).font(font(true)).color(p.ink),
+                        text_input("", value)
+                            .size(15)
+                            .padding(9)
+                            .style(manage::field_style(p))
+                            .on_input(move |s| Msg::Pin(op(s)))
+                    ]
+                    .spacing(5)
+                };
+                let mut body =
+                    column![
+                    text("Enter a fixed point manually. CrabMe won’t access your device location.")
+                        .size(14)
+                        .color(p.muted),
+                    field("Place name", &f.name, Op::Name),
+                    row![field("Latitude (±90)", &f.lat, Op::Lat),
+                    field("Longitude (±180)", &f.lng, Op::Lng)].spacing(8)
+                ]
+                    .spacing(12);
+                if let Ok(pin) = f.pin() {
+                    body = body.push(map::preview(&pin, 118));
+                }
+                if !f.error.is_empty() {
+                    body = body.push(text(f.error.clone()).size(14).color(p.ink));
+                }
+                (
+                    "Add location",
+                    container(
+                        column![
+                            scrollable(body.padding([0, 6]))
+                                .height(iced::Length::Shrink)
+                                .direction(rail_direction())
+                                .style(rail_style),
+                            row![
+                                space().width(Fill),
+                                action("Cancel", Msg::Desk(Cmd::Close), p),
+                                container(manage::primary(
+                                    "Attach pin",
+                                    Some(Msg::Pin(Op::Attach)),
+                                    p,
+                                    false
+                                ))
+                                .width(112)
+                            ]
+                            .spacing(8)
+                        ]
+                        .spacing(10),
+                    )
+                    .max_height(405)
+                    .into(),
+                )
+            }
             Panel::Common(u) => {
                 let mut items = column![];
                 if let Some(Ok(groups)) = self.desktop.shared.get(&u.id) {
@@ -564,6 +648,7 @@ impl App {
                 )
             }
             Panel::Alerts(form) => ("Notifications", self.alert_form(form, p)),
+            Panel::Signals(i, f) => ("Group like and notices", self.signal_view(id, *i, f, p)),
             Panel::Delete(i, mid) => {
                 let c = &self.chats[*i];
                 let preview = c
@@ -594,6 +679,7 @@ impl App {
                     .into(),
                 )
             }
+            Panel::Former => ("Former groups", self.former_groups(p)),
         };
         let roster = matches!(which, Panel::Members(_))
             && self.desktop.manage.page.roster()
@@ -651,6 +737,8 @@ impl App {
                 482
             } else if matches!(which, Panel::Members(_)) {
                 456
+            } else if matches!(which, Panel::Highlights(..)) {
+                520
             } else {
                 390
             })
@@ -668,6 +756,146 @@ impl App {
                     .style(panel(Color::from_rgba(0., 0., 0., 0.48 * t), 0.)),
             )
             .on_press(Msg::Desk(Cmd::Close)),
+        )
+    }
+    fn safety_dialog(
+        &self,
+        id: Id,
+        dialog: &safety::Dialog,
+        p: Colors,
+    ) -> (&'static str, View<'static>) {
+        use safety::Op;
+        let mut body = column![].spacing(12).width(Fill);
+        let title = if let Some(u) = &dialog.person {
+            body = body.push(
+                text(clip(&u.name, 60))
+                    .size(19)
+                    .font(font(true))
+                    .color(p.ink),
+            );
+            "Contact safety"
+        } else {
+            "Blocked contacts"
+        };
+        if self.desktop.block_write.is_some() {
+            body = body.push(text("Updating block…").color(p.muted));
+        } else {
+            match &dialog.status {
+                None => body = body.push(text("Checking blocks…").color(p.muted)),
+                Some(Err(err)) => {
+                    body = body
+                        .push(text(err.clone()).size(14).color(p.ink))
+                        .push(action(
+                            "Check again",
+                            Msg::Safety(Op::Open(id, dialog.person.clone())),
+                            p,
+                        ));
+                }
+                Some(Ok(status)) => {
+                    if let Some(blocked) = dialog.blocked() {
+                        let label = if blocked { "Unblock" } else { "Block" };
+                        let state = if blocked {
+                            "You blocked this contact."
+                        } else if status.between == Some(true) {
+                            "A block exists between these accounts. This contact is not on your block list."
+                        } else {
+                            "You haven’t blocked this contact."
+                        };
+                        body=body.push(text(state).size(14).color(p.ink))
+                            .push(text("Blocking stops this person from sending you direct messages. You can still see each other in shared groups. Group membership and bans stay unchanged.").size(14).color(p.muted));
+                        if status.between.is_none() && !dialog.confirm {
+                            body = body
+                                .push(
+                                    text("Only your block list could be checked.")
+                                        .size(13)
+                                        .color(p.muted),
+                                )
+                                .push(action(
+                                    "Check again",
+                                    Msg::Safety(Op::Open(id, dialog.person.clone())),
+                                    p,
+                                ));
+                        }
+                        if dialog.confirm {
+                            body = body
+                                .push(
+                                    text(if blocked {
+                                        "Remove this contact from your block list?"
+                                    } else {
+                                        "Add this contact to your block list?"
+                                    })
+                                    .size(15)
+                                    .font(font(true))
+                                    .color(p.ink),
+                                )
+                                .push(
+                                    row![
+                                        action("Cancel", Msg::Safety(Op::Review(false)), p),
+                                        space().width(Fill),
+                                        container(manage::primary(
+                                            &format!("Confirm {}", label.to_lowercase()),
+                                            Some(Msg::Safety(Op::Apply)),
+                                            p,
+                                            !blocked
+                                        ))
+                                        .width(150)
+                                    ]
+                                    .align_y(Center),
+                                );
+                        } else {
+                            body = body.push(
+                                row![
+                                    action(label, Msg::Safety(Op::Review(true)), p),
+                                    action("Blocked contacts", Msg::Safety(Op::Open(id, None)), p)
+                                ]
+                                .spacing(4),
+                            );
+                        }
+                    } else if status.list.is_empty() {
+                        body = body.push(text("No blocked contacts").color(p.muted));
+                    } else {
+                        for uid in &status.list {
+                            let person = self
+                                .chats
+                                .iter()
+                                .find(|c| c.peer.as_ref() == Some(uid))
+                                .map(|c| User {
+                                    id: uid.clone(),
+                                    name: c.name.clone(),
+                                    photo: c.photo.clone(),
+                                })
+                                .unwrap_or_else(|| User {
+                                    id: uid.clone(),
+                                    name: format!("User {uid}"),
+                                    photo: None,
+                                });
+                            body = body.push(self.person_row(
+                                id,
+                                &person.name,
+                                person.photo.as_deref(),
+                                false,
+                                Msg::Safety(Op::Open(id, Some(person.clone()))),
+                                p,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if !dialog.confirm {
+            body=body.push(line(p)).push(text("To report a person, message or group, follow the steps in GroupMe. Nothing is submitted here.").size(13).color(p.muted))
+            .push(action("GroupMe reporting instructions ↗",Msg::Safety(Op::Report),p));
+        }
+        (
+            title,
+            container(
+                scrollable(body.padding([0, 6]))
+                    .height(iced::Length::Shrink)
+                    .direction(rail_direction())
+                    .style(rail_style),
+            )
+            .max_height(340)
+            .into(),
         )
     }
     pub(super) fn member_button(&self, id: Id, i: usize, p: Colors) -> View<'static> {

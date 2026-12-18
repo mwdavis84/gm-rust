@@ -109,7 +109,7 @@ impl App {
                 rfd::AsyncFileDialog::new()
                     .add_filter(
                         "Photos and videos",
-                        &["png", "jpg", "jpeg", "gif", "webp", "mp4"],
+                        &[crate::photo::FORMATS, &["mp4"]].concat(),
                     )
                     .pick_files()
                     .await

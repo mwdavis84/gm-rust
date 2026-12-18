@@ -32,6 +32,8 @@ impl App {
             .unwrap_or_else(|| "Open conversation".into());
         let preview = if !c.draft.trim().is_empty() {
             clip(c.draft.trim(), 26).replace(['\n', '\r'], " ")
+        } else if let Some(pin) = &c.pin {
+            clip(pin.name(), 26)
         } else if !c.attachments.is_empty() {
             "Attachment".into()
         } else if c.reply.is_some() {
@@ -216,7 +218,8 @@ impl App {
                     false
                 )),
                 folder_row(Some(i)),
-                text("New messages restore archived chats.")
+                action("Sync chat pins…", Msg::Organize(Change::ComparePins), p),
+                text("Archive is local. New messages restore chats.")
                     .size(12)
                     .color(p.muted)
             ]
@@ -321,9 +324,20 @@ impl App {
                 p
             ),
             tool(
+                "M5 4h14v17l-7-5-7 5z",
+                "Activity and saved messages",
+                highlights::msg(highlights::Op::Show(
+                    self.main,
+                    highlights::Feed::Mentions,
+                    0,
+                    30
+                )),
+                p
+            ),
+            tool(
                 if self.dark { SUN } else { MOON },
-                "Switch theme",
-                Msg::ToggleTheme,
+                "Appearance",
+                appearance::msg(appearance::Op::Open(self.main, Some(self.current))),
                 p
             )
         ]
@@ -388,10 +402,15 @@ impl App {
                     hash((
                         self.epoch,
                         i,
-                        self.dark,
+                        (self.dark, self.look),
                         c.revision,
                         c.unread,
-                        (&c.draft, !c.attachments.is_empty(), c.reply.is_some()),
+                        (
+                            &c.draft,
+                            !c.attachments.is_empty(),
+                            c.reply.is_some(),
+                            c.pin.as_ref().map(|p| p.name()),
+                        ),
                         self.layout().rank(c).is_some(),
                         self.organization.menu == Some(i),
                         self.desktop.open && self.current == i,
@@ -407,9 +426,6 @@ impl App {
             })
         };
         let mut footer = column![].spacing(4);
-        if self.fx.reconnecting {
-            footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
-        }
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
         }
@@ -428,6 +444,11 @@ impl App {
             .style(flat(Color::TRANSPARENT, p.active, 6.))
         };
         if !self.welcome && self.pending.is_none() && !self.busy {
+            footer = footer.push(shortcut(
+                "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
+                "Discover groups",
+                crate::app::discovery::msg(crate::app::discovery::Op::Open),
+            ));
             let mut shortcuts = row![].align_y(Center);
             if can_edit {
                 shortcuts = shortcuts
@@ -445,6 +466,13 @@ impl App {
                 "Invitations",
                 Msg::Invite(crate::app::invites::Op::Open(None)),
             )));
+            if self.active.service.supports_former_groups() {
+                footer = footer.push(shortcut(
+                    "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
+                    "Former groups",
+                    Msg::Former(former::Op::Open),
+                ));
+            }
         }
         let signed_in = self.pending.is_some() || self.previous.is_some();
         if signed_in || !self.busy {
@@ -481,6 +509,18 @@ impl App {
                     p,
                 ));
             }
+            if self.active.service.supports_blocks()
+                && self.pending.is_none()
+                && !self.busy
+                && !self.welcome
+            {
+                account = account.push(tool(
+                    "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+                    "Blocked contacts",
+                    Msg::Safety(safety::Op::Open(self.main, None)),
+                    p,
+                ));
+            }
             footer = footer.push(account.push(self.alert_button(None, p)));
             let mut links = row![].align_y(Center);
             if signed_in && !self.busy {
@@ -494,32 +534,41 @@ impl App {
                 footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
             }
         }
-        container(column![
-            top,
-            Element::new(crate::motion::Pull {
-                at_top: self.sidebar.offset <= 1.,
-                child: scrollable(container(list).padding([0, 9]).width(Fill))
-                    .height(Fill)
-                    .direction(rail_direction())
-                    .style(rail_style)
-                    .id("chats")
-                    .on_scroll(|v| Msg::SidebarScrolled(v.absolute_offset().y, v.bounds().height))
-                    .into()
-            }),
-            line(p),
-            container(footer).padding([12, 20])
-        ])
-        .width(if self.desktop.narrow {
-            Fill
+        let rail: View<'_> = if let Some(sync) = &self.organization.sync {
+            self.pin_review(sync, p)
         } else {
-            iced::Length::Fixed(if self.desktop.compact_header {
-                278.
+            column![
+                top,
+                Element::new(crate::motion::Pull {
+                    at_top: self.sidebar.offset <= 1.,
+                    child: scrollable(container(list).padding([0, 9]).width(Fill))
+                        .height(Fill)
+                        .direction(rail_direction())
+                        .style(rail_style)
+                        .id("chats")
+                        .on_scroll(|v| Msg::SidebarScrolled(
+                            v.absolute_offset().y,
+                            v.bounds().height
+                        ))
+                        .into()
+                }),
+                line(p),
+                container(footer).padding([12, 20])
+            ]
+            .into()
+        };
+        container(rail)
+            .width(if self.desktop.narrow {
+                Fill
             } else {
-                316.
+                iced::Length::Fixed(if self.desktop.compact_header {
+                    278.
+                } else {
+                    316.
+                })
             })
-        })
-        .height(Fill)
-        .style(panel(p.side, 0.))
-        .into()
+            .height(Fill)
+            .style(panel(p.side, 0.))
+            .into()
     }
 }

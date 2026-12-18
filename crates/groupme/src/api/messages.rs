@@ -66,10 +66,10 @@ impl Post {
         let kind = if self.deleted_at.is_some() {
             K::Deleted
         } else if let Some(key) = plans::reference(&event, &self.attachments) {
-            if event["type"]
-                .as_str()
-                .is_some_and(|t| t.starts_with("calendar.event.user."))
-            {
+            if event["type"].as_str().is_some_and(|t| {
+                t.starts_with("calendar.event.user.")
+                    || matches!(t, "poll.finished" | "poll.cancelled")
+            }) {
                 K::PlanNotice(key)
             } else {
                 K::Plan(key)
@@ -88,6 +88,30 @@ impl Post {
                     | "membership.announce.joined"
                     | "membership.announce.rejoined",
                 ) => K::Joined,
+                Some("group.role_change_admin" | "group.owner_change") => {
+                    K::Update(chat_service::GroupUpdate::Role)
+                }
+                Some(
+                    "group.topic_change"
+                    | "group.subgroup_created"
+                    | "group.subgroup_removed"
+                    | "group.subgroup_name_change"
+                    | "group.subgroup_description_change",
+                ) => K::Update(chat_service::GroupUpdate::Topic),
+                Some("group.name_change" | "group.avatar_change" | "group.theme_change") => {
+                    K::Update(chat_service::GroupUpdate::Details)
+                }
+                Some("group.like_icon_change") => K::Update(chat_service::GroupUpdate::Like),
+                Some("message.pinned" | "message.unpinned" | "message.pin" | "message.unpin") => {
+                    let d = &event["data"];
+                    let target = d.get("message_id").unwrap_or(&d["message"]["id"]);
+                    let target = target
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| target.as_u64().map(|n| n.to_string()))
+                        .filter(|s| numeric(s).is_ok());
+                    K::Update(chat_service::GroupUpdate::Pin(target))
+                }
                 Some("membership.notifications.exited") => K::Left,
                 Some("membership.notifications.removed") => K::Removed,
                 _ if body.to_ascii_lowercase().contains("deleted a message")
@@ -110,6 +134,7 @@ impl Post {
         };
         let mut images = vec![];
         let mut other_attachment = false;
+        let mut place = None;
         let mut links = vec![];
         let mut voice_notes = Vec::new();
         // Media can also appear as ordinary links, pictures or thumbnails.
@@ -149,6 +174,22 @@ impl Post {
                 }
             }
             match item.kind.as_str() {
+                "location" => {
+                    let number = |n: &Value| n.as_f64().or_else(|| n.as_str()?.parse().ok());
+                    if let (Some(name), Some(lat), Some(lng)) = (
+                        item.name,
+                        item.lat.as_ref().and_then(number),
+                        item.lng.as_ref().and_then(number),
+                    ) && let Ok(pin) = chat_service::Place::new(&name, lat, lng)
+                    {
+                        place.get_or_insert(pin);
+                    } else {
+                        other_attachment = true;
+                        if body.trim().is_empty() {
+                            body = "Location unavailable".into();
+                        }
+                    }
+                }
                 "image" if item.url.is_some() || item.preview_url.is_some() => images.push(
                     Media::Remote(original(item.url.or(item.preview_url).unwrap())),
                 ),
@@ -254,6 +295,7 @@ impl Post {
         let mut images = images.into_iter();
         let mut message = Message {
             source_guid: self.source_guid,
+            place,
             other_attachment,
             kind,
             reply,

@@ -2,6 +2,21 @@ use super::*;
 use chat_service::MessageKind as Kind;
 
 impl Entry {
+    pub fn notice_group(&self) -> Option<&'static str> {
+        use chat_service::{GroupUpdate as Update, Section};
+        Some(match &self.kind {
+            Kind::Joined => "people joined the group",
+            Kind::Removed => "people were removed",
+            Kind::Left => "people left the group",
+            Kind::Update(Update::Role) => "role changes",
+            Kind::Update(Update::Details) => "group changes",
+            Kind::Update(Update::Like) => "like icon changes",
+            Kind::Update(Update::Topic) => "topic updates",
+            Kind::Update(Update::Pin(_)) => "pin updates",
+            Kind::PlanNotice(key) if key.0 == Section::Polls => "poll updates",
+            _ => return None,
+        })
+    }
     pub fn can_reply(&self) -> bool {
         self.kind == Kind::Normal
     }
@@ -13,6 +28,7 @@ impl Entry {
         self.kind = Kind::Deleted;
         self.other_attachment = false;
         self.body = "Message deleted".into();
+        self.place = None;
         self.media = None;
         self.extra_images.clear();
         self.links.clear();
@@ -57,6 +73,7 @@ impl Chat {
             return;
         }
         self.erased.insert(mid.to_owned());
+        self.pins.deleted(mid);
         self.gallery.refresh();
         if self.reply.as_ref().is_some_and(|r| r.id == mid) {
             self.reply = None
@@ -90,14 +107,18 @@ impl Chat {
                 && !target.is_empty()
             {
                 self.erased.insert(target.clone());
+                self.pins.deleted(target);
             }
             if e.kind == Kind::Deleted {
                 self.erased.insert(e.id.clone());
+                self.pins.deleted(&e.id);
             }
-            let collapsible = matches!(e.kind, Kind::Joined | Kind::Left | Kind::Removed);
+            let collapsible = e.notice_group().is_some();
             if let Some(start) = head
                 && (!collapsible
-                    || e.kind != self.entries[j - 1].kind
+                    || e.notice_group() != self.entries[j - 1].notice_group()
+                    || (matches!(e.kind, Kind::PlanNotice(_))
+                        && e.kind != self.entries[j - 1].kind)
                     || e.day != self.entries[j - 1].day)
             {
                 self.set_span(start, j - start);

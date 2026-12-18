@@ -1,7 +1,9 @@
 //! Read live roles before a mutation. The server still has final authority.
 //! No third-party verification credentials or retries of writes.
 use super::*;
-use chat_service::{GroupChange, GroupInfo, Member, MemberAction, Role, Status};
+use chat_service::{
+    Eligibility, FormerGroup, GroupChange, GroupInfo, Member, MemberAction, Rejoin, Role, Status,
+};
 use std::collections::HashSet;
 
 fn string(v: &Value) -> Option<String> {
@@ -57,6 +59,7 @@ fn member(v: &Value, owner: Option<&str>, inactive: bool) -> Option<Member> {
         status,
     })
 }
+mod signals;
 fn details(v: Value) -> Result<GroupInfo, String> {
     let owner = string(&v["creator_user_id"]);
     let members = v["members"]
@@ -113,6 +116,34 @@ fn details(v: Value) -> Result<GroupInfo, String> {
             .map(|list| list.iter().any(|item| item == "sender")),
     })
 }
+fn restriction(row: &Value, me: &str) -> Option<Eligibility> {
+    let states = std::iter::once(&row["membership_state"])
+        .chain(
+            row["members"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| string(&m["user_id"]).as_deref() == Some(me))
+                .map(|m| &m["state"]),
+        )
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    if states
+        .iter()
+        .any(|v| matches!(*v, "removed" | "banned" | "exited_removed"))
+    {
+        Some(Eligibility::Removed)
+    } else if states.contains(&"denied") || row["status"] == "denied" {
+        Some(Eligibility::Denied)
+    } else if row["pending"] == true
+        || row["status"] == "pending"
+        || states.iter().any(|v| matches!(*v, "pending" | "requested"))
+    {
+        Some(Eligibility::Pending)
+    } else {
+        None
+    }
+}
 impl Session {
     pub(crate) async fn details(&self, id: &str) -> Result<GroupInfo, String> {
         numeric(id)?;
@@ -133,6 +164,110 @@ impl Session {
             _ => "https://api.groupme.com/v4",
         }
         .to_owned()
+    }
+    pub(crate) async fn departures(&self) -> Result<Vec<FormerGroup>, String> {
+        let me = self.fetch_profile().await?.id;
+        let mut seen = HashSet::new();
+        let rows = self
+            .get::<Vec<Value>>("groups/former")
+            .await?
+            .ok_or("Former groups unavailable")?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let id = string(&row["id"])?;
+                if numeric(&id).is_err() || !seen.insert(id.clone()) {
+                    return None;
+                }
+                let state = row["members"]
+                    .as_array()
+                    .and_then(|members| {
+                        members
+                            .iter()
+                            .find(|m| string(&m["user_id"]).as_ref() == Some(&me))
+                    })
+                    .and_then(|m| m["state"].as_str());
+                // The former endpoint lists voluntary departures. Explicit restrictions take precedence.
+                let eligibility = restriction(&row, &me).unwrap_or_else(|| {
+                    match state.or_else(|| row["membership_state"].as_str()) {
+                        _ if row["can_rejoin"] == false || row["closed"] == true => {
+                            Eligibility::Unavailable
+                        }
+                        None | Some("exited" | "left") => Eligibility::Left,
+                        _ => Eligibility::Unavailable,
+                    }
+                });
+                Some(FormerGroup {
+                    id,
+                    name: row["name"].as_str().unwrap_or("Unnamed group").to_owned(),
+                    eligibility,
+                })
+            })
+            .collect())
+    }
+    pub(crate) async fn rejoin_group(&self, id: &str) -> Result<Rejoin, String> {
+        numeric(id)?;
+        let state = self
+            .departures()
+            .await?
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| g.eligibility)
+            .unwrap_or(Eligibility::Unavailable);
+        if state != Eligibility::Left {
+            return Ok(Rejoin::Inactive(state));
+        }
+        let response = self
+            .http
+            .post(format!("{}/groups/join", self.base))
+            .header("X-Access-Token", self.token.clone())
+            .json(&json!({"group_id":id}))
+            .authed(self)
+            .await
+            .map_err(|_| "Could not confirm the request. Check GroupMe before retrying.")?;
+        match response.status().as_u16() {
+            202 => return Ok(Rejoin::Inactive(Eligibility::Pending)),
+            403 | 404 | 409 => return Ok(Rejoin::Inactive(Eligibility::Denied)),
+            200 | 201 | 204 => {}
+            _ => return Err("Could not confirm the request. Check GroupMe.".into()),
+        }
+        let result = response.json::<Value>().await.unwrap_or_default();
+        let data = result.get("response").unwrap_or(&result);
+        let me = self.fetch_profile().await?.id;
+        if let Some(state) = restriction(data, &me) {
+            return Ok(Rejoin::Inactive(state));
+        }
+        let row = self
+            .get::<Value>(&format!("groups/{id}"))
+            .await?
+            .ok_or("Could not verify membership.")?;
+        if string(&row["id"]).as_deref() != Some(id) {
+            return Err("Unexpected group returned.".into());
+        }
+        if let Some(state) = restriction(&row, &me) {
+            return Ok(Rejoin::Inactive(state));
+        }
+        let info = details(row)?;
+        if info.find(&me).is_none() {
+            return Ok(Rejoin::Inactive(Eligibility::Unavailable));
+        }
+        if let Some(cache) = self.account.cache.get() {
+            cache.invalidate("groups").await;
+            cache.invalidate(&format!("history/{id}")).await;
+        }
+        Ok(Rejoin::Active(Box::new(chat_service::Conversation {
+            id: id.into(),
+            name: info.name,
+            photo: info.photo,
+            peer: None,
+            avatar: None,
+            kind: chat_service::Kind::Group {
+                members: Some(info.members.len()),
+            },
+            unread: 0,
+            latest: None,
+            default_reaction: Default::default(),
+        })))
     }
     pub(crate) async fn book(&self) -> Result<Vec<User>, String> {
         let mut all = vec![];

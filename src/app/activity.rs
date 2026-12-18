@@ -239,13 +239,20 @@ impl App {
                         return Task::none();
                     }
                     use chat_service::MessageKind as K;
-                    let membership = matches!(m.kind, K::Joined | K::Removed | K::Left | K::System);
+                    let membership = matches!(
+                        m.kind,
+                        K::Joined | K::Removed | K::Left | K::System | K::Update(_)
+                    );
                     let topics = if membership {
                         self.invalidate_topics(i)
                     } else {
                         Task::none()
                     };
-                    let refresh = if membership && self.chats[i].group {
+                    let refresh = if matches!(m.kind, K::Update(chat_service::GroupUpdate::Like))
+                        && self.chats[i].group
+                    {
+                        self.sync_list()
+                    } else if membership && self.chats[i].group {
                         self.chats[i].members = None;
                         self.desktop.shared.clear();
                         if self.recipient_roster() == Some(i)

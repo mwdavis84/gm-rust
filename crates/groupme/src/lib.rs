@@ -121,6 +121,18 @@ impl ChatService for api::Session {
             photo: p.image_url.map(api::original),
         })
     }
+    async fn change_sharing(
+        &self,
+        previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        self.toggle_sharing(previous).await
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        self.read_showcase().await
+    }
+    async fn save_showcase(&self, patch: ShowcasePatch) -> Result<Showcase> {
+        self.write_showcase(patch).await
+    }
     async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
         let p = self.edit_profile(name, avatar).await?;
         Ok(User {
@@ -132,8 +144,20 @@ impl ChatService for api::Session {
     async fn conversations(&self) -> Result<Vec<Conversation>> {
         self.list(false).await
     }
+    async fn chat_pins(&self) -> Result<Vec<String>> {
+        self.fetch_chat_pins().await
+    }
+    async fn replace_chat_pins(&self, expected: &[String], order: &[String]) -> Result<()> {
+        self.write_chat_pins(expected, order).await
+    }
     async fn refresh_conversations(&self) -> Result<Vec<Conversation>> {
         self.list(true).await
+    }
+    async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
+        self.discover_groups(q).await
+    }
+    async fn discovery_preview(&self, id: &str) -> Result<Listing> {
+        self.preview_group(id).await
     }
     async fn mark_read(&self, id: &str, last: &str) {
         self.remember(id, last).await
@@ -154,6 +178,15 @@ impl ChatService for api::Session {
     async fn preview(&self, url: &str) -> Option<LinkPreview> {
         self.fetch_preview(url).await
     }
+    fn supports_message_pins(&self) -> bool {
+        true
+    }
+    async fn message_pins(&self, id: &str) -> Result<Vec<PinnedMessage>> {
+        self.pinned_messages(id).await
+    }
+    async fn set_message_pin(&self, id: &str, mid: &str, pin: bool) -> Result<()> {
+        self.update_pin(id, mid, pin).await
+    }
     async fn directs(&self) -> Result<Vec<Conversation>> {
         self.fetch_directs().await
     }
@@ -162,6 +195,18 @@ impl ChatService for api::Session {
     }
     async fn profile_details(&self, u: &str) -> Result<ProfileDetails> {
         self.viewer_profile(u).await
+    }
+    fn supports_blocks(&self) -> bool {
+        true
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        self.blocks().await
+    }
+    async fn block_between(&self, other: &str) -> Result<bool> {
+        self.between(other).await
+    }
+    async fn set_blocked(&self, other: &str, blocked: bool) -> Result<()> {
+        self.change_block(other, blocked).await
     }
     async fn delete(&self, id: &str, mid: &str) -> Result<()> {
         self.erase(id, mid).await
@@ -189,6 +234,9 @@ impl ChatService for api::Session {
     }
     async fn react(&self, id: &str, message: &str, choice: Option<Icon>) -> Result<()> {
         self.change(id, message, choice).await
+    }
+    fn supports_pins(&self) -> bool {
+        true
     }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         self.publish(id, &draft).await
@@ -219,6 +267,15 @@ impl ChatService for api::Session {
             .map(|m| m.user)
             .collect())
     }
+    fn supports_former_groups(&self) -> bool {
+        true
+    }
+    async fn former_groups(&self) -> Result<Vec<FormerGroup>> {
+        self.departures().await
+    }
+    async fn rejoin(&self, id: &str) -> Result<Rejoin> {
+        self.rejoin_group(id).await
+    }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.details(id).await
     }
@@ -236,6 +293,9 @@ impl ChatService for api::Session {
     }
     async fn video(&self, key: &str) -> Result<Bytes> {
         self.download(key, true).await
+    }
+    async fn group_signals(&self, id: &str, change: Option<(Icon, Icon)>) -> Result<GroupSignals> {
+        self.signals(id, change).await
     }
     async fn packs(&self) -> Result<Vec<Pack>> {
         self.catalog().await
@@ -273,6 +333,7 @@ impl api::Session {
                     let preview = s.preview?;
                     Some(Message {
                         source_guid: None,
+                        place: None,
                         other_attachment: false,
                         kind: Default::default(),
                         reply: None,

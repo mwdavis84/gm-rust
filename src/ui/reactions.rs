@@ -39,14 +39,29 @@ impl App {
             .into(),
         }
     }
-    pub(super) fn picker_view(&self, id: Id, target: &Option<String>, p: Colors) -> View<'static> {
+    pub(super) fn picker_view(
+        &self,
+        id: Id,
+        target: &Option<String>,
+        group: bool,
+        p: Colors,
+    ) -> View<'static> {
         let i = self.index(id);
-        let choose = |icon: Icon| match target {
-            Some(mid) => Msg::React(i, mid.clone(), icon),
-            None => Msg::Insert(i, icon),
+        use crate::app::signals::{Op, msg};
+        let choose = |icon: Icon| {
+            if group {
+                msg(Op::Choose(icon))
+            } else {
+                match target {
+                    Some(mid) => Msg::React(i, mid.clone(), icon),
+                    None => Msg::Insert(i, icon),
+                }
+            }
         };
         let term = self.fx.picker_search.trim().to_lowercase();
-        let title = if target.is_some() {
+        let title = if group {
+            "Choose a PowerUp"
+        } else if target.is_some() {
             "React to message"
         } else {
             "Emoji"
@@ -55,7 +70,16 @@ impl App {
             row![
                 text(title).size(17).font(font(true)).color(p.ink),
                 space().width(Fill),
-                tool(CLOSE, "Close", Msg::Dismiss, p)
+                tool(
+                    CLOSE,
+                    "Close",
+                    if group {
+                        msg(Op::Pick(false))
+                    } else {
+                        Msg::Dismiss
+                    },
+                    p
+                )
             ]
             .align_y(Center),
             container(
@@ -75,6 +99,22 @@ impl App {
             .style(panel(p.base, 7.))
         ]
         .spacing(8);
+        if target.is_some() && !group && self.chats[i].group {
+            let current = &self.chats[i].default_reaction;
+            content = content.push(
+                button(
+                    row![
+                        self.glyph(current, 24., p),
+                        text("Group default").size(14).color(p.ink)
+                    ]
+                    .spacing(10)
+                    .align_y(Center),
+                )
+                .padding(6)
+                .style(flat(p.field, p.active, 6.))
+                .on_press(choose(current.clone())),
+            );
+        }
         let mut choices = row![].spacing(3);
         let mut count = 0;
         for (value, name) in [
@@ -94,7 +134,7 @@ impl App {
             ("💅", "nails"),
             ("🫠", "melt smile"),
         ] {
-            if !name.contains(&term) && !value.contains(&term) {
+            if group || (!name.contains(&term) && !value.contains(&term)) {
                 continue;
             }
             let item = Icon::Unicode(value.into());
@@ -203,6 +243,8 @@ impl App {
                 );
         } else if self.catalog_pending {
             content = content.push(text("Loading PowerUps…").size(13).color(p.muted))
+        } else if group {
+            content = content.push(text("No PowerUps available").size(13).color(p.muted))
         }
         container(content)
             .width(390)

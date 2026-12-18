@@ -14,6 +14,31 @@ impl App {
         if std::env::args().any(|s| s == "--trim-test") {
             return Some(self.update(Msg::Files(epoch, i, vec!["target/color-sample.mp4".into()])));
         }
+        if std::env::args().any(|s| s == "--pin") && std::env::args().any(|s| s == "--local") {
+            use pins::Op;
+            if std::env::args().any(|s| s == "--received")
+                && let Some(entry) = c.entries.back_mut()
+            {
+                entry.place = chat_service::Place::new("Ridge trailhead", 35.5951, -82.5515).ok();
+                return Some(Task::none());
+            }
+            for op in [
+                Op::Open(self.main, i),
+                Op::Name("Ridge trailhead".into()),
+                Op::Lat("35.5951".into()),
+                Op::Lng("-82.5515".into()),
+            ] {
+                self.pin_action(op);
+            }
+            if std::env::args().any(|s| s == "--attached") {
+                self.pin_action(Op::Attach);
+            }
+            if std::env::args().any(|s| s == "--posted") {
+                self.pin_action(Op::Attach);
+                return Some(self.update(Msg::Send(i)));
+            }
+            return Some(Task::none());
+        }
         if std::env::args().any(|s| s == "--pending-test") {
             c.draft = "Map and notes for tomorrow".into();
             if let Some(art) = c.entries.iter().find_map(|e| e.media.clone()) {
@@ -25,6 +50,10 @@ impl App {
                 source: chat_service::FileSource::Local(Bytes::from_static(b"notes")),
             });
             return Some(self.update(Msg::Send(i)));
+        }
+        if std::env::args().any(|s| s == "--local") && std::env::args().any(|s| s == "--highlights")
+        {
+            return Some(self.preview_highlights(i));
         }
         if std::env::args().any(|s| s == "--video-test")
             && let Ok(clip) = compose::attachment("target/color-sample.mp4".into())
@@ -55,6 +84,19 @@ impl App {
         }
         if std::env::args().any(|s| s == "--attach") {
             return Some(self.desktop_action(Command::Add(self.main, i)));
+        }
+        if std::env::args().any(|s| s == "--safety") {
+            let user = User {
+                id: "local:Maya Chen".into(),
+                name: "Maya Chen".into(),
+                photo: None,
+            };
+            let task = self.safety(safety::Op::Open(self.main, Some(user)));
+            return Some(if std::env::args().any(|s| s == "--confirm") {
+                task.chain(Task::done(Msg::Safety(safety::Op::Review(true))))
+            } else {
+                task
+            });
         }
         if std::env::args().any(|s| s == "--info") {
             return Some(self.desktop_action(Command::Info(self.main, i)));

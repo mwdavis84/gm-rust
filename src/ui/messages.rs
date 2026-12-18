@@ -8,7 +8,9 @@ impl App {
         if e.span == 0 {
             return space().height(0).into();
         }
-        if let K::Plan(key) = &e.kind {
+        if let K::Plan(key) = &e.kind
+            && e.span == 1
+        {
             let mut out = column![].align_x(Center).width(Fill).spacing(6);
             if j == 0 || e.day != c.entries[j - 1].day {
                 out = out.push(text(e.day.clone()).size(12).color(p.muted));
@@ -23,28 +25,7 @@ impl App {
                 events = events.push(text(e.day.clone()).size(12).color(p.muted))
             }
             if e.span > 1 {
-                let verb = match e.kind {
-                    K::Joined => "joined the group",
-                    K::Left => "left the group",
-                    _ => "were removed",
-                };
-                let summary = format!(
-                    "{} people {verb}  {}",
-                    e.span,
-                    if e.expanded { "⌃" } else { "⌄" }
-                );
-                events = events.push(
-                    button(text(summary).size(13).color(p.blue))
-                        .padding([5, 12])
-                        .style(flat(p.field, p.active, 14.))
-                        .on_press(Msg::Expand(i, e.id.clone())),
-                );
-                if e.expanded {
-                    for row in c.entries.range(j..j + e.span) {
-                        events =
-                            events.push(text(row.body.clone()).size(13).center().color(p.muted))
-                    }
-                }
+                events = events.push(self.notice_list(id, i, j, p));
             } else if e.kind == K::Deleted {
                 events = events
                     .push(
@@ -69,7 +50,7 @@ impl App {
                         .align_y(Center),
                     );
             } else {
-                events = events.push(text(e.body.clone()).size(13).center().color(p.muted))
+                events = events.push(self.notice_detail(id, i, e, p))
             }
             return container(events)
                 .padding(iced::Padding::default().bottom(16))
@@ -104,7 +85,10 @@ impl App {
             content = content.push(self.quote_preview(i, id, r, p))
         }
         if !e.body.is_empty() {
-            content = content.push(self.rich_body(e, p));
+            content = content.push(self.rich_body(id, i, e, p));
+        }
+        if let Some(pin) = &e.place {
+            content = content.push(attachments::place_card(pin, p));
         }
         for m in e.media.iter().chain(&e.extra_images) {
             content = content.push(self.message_media(id, i, m, e, p));
@@ -328,7 +312,11 @@ impl App {
             mouse_area(
                 container(rows.push(body))
                     .clip(true)
-                    .padding(iced::Padding::default().bottom(19))
+                    .padding(iced::Padding::default().bottom(if self.look.compact {
+                        7
+                    } else {
+                        19
+                    }))
                     .width(Fill),
             )
             .on_right_press(Msg::Menu(id, e.id.clone(), e.menu_text())),

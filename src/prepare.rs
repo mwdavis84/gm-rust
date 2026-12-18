@@ -18,8 +18,7 @@ pub enum Review {
         width: u32,
         height: u32,
     },
-    #[cfg(windows)]
-    Movie(crate::trim::Cut),
+    Movie(crate::export::Cut),
 }
 impl Review {
     pub fn finish(&self) -> Result<Media, String> {
@@ -29,7 +28,6 @@ impl Review {
                 width,
                 height,
             } => compress_photo(bytes, *width, *height),
-            #[cfg(windows)]
             Self::Movie(cut) => cut.finish(),
         }
     }
@@ -49,13 +47,23 @@ pub fn prepare(path: PathBuf) -> Result<Prepared, String> {
         .unwrap_or_default()
         .to_string_lossy()
         .to_ascii_lowercase();
-    let image = matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "gif");
+    let image = matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "heic" | "heif" | "avif"
+    );
     let max = match ext.as_str() {
         "mp4" => {
             #[cfg(windows)]
-            return crate::trim::Cut::read(&path).map(|cut| Prepared::Review(Review::Movie(cut)));
+            return crate::export::Cut::read(&path).map(|cut| Prepared::Review(Review::Movie(cut)));
             #[cfg(not(windows))]
-            return compose::attachment(path).map(Prepared::Ready);
+            {
+                if let Some(exe) = crate::export::encoder()
+                    && let Ok(cut) = crate::export::Cut::portable(&path, exe)
+                {
+                    return Ok(Prepared::Review(Review::Movie(cut)));
+                }
+                return compose::attachment(path).map(Prepared::Ready);
+            }
         }
         _ if image => 256 * 1024 * 1024,
         _ => MAX_FILE_BYTES,
@@ -84,7 +92,7 @@ pub fn prepare(path: PathBuf) -> Result<Prepared, String> {
             source: FileSource::Local(data.into()),
         }));
     }
-    photo(data)
+    photo(crate::photo::import(data, &ext)?)
 }
 pub fn photo(data: Vec<u8>) -> Result<Prepared, String> {
     let (width, height) = image::ImageReader::new(Cursor::new(&data))
@@ -107,30 +115,18 @@ pub fn photo(data: Vec<u8>) -> Result<Prepared, String> {
 }
 fn compress_photo(data: &[u8], width: u32, height: u32) -> Result<Media, String> {
     use image::{
-        AnimationDecoder, ImageDecoder,
-        codecs::{
-            gif::{GifDecoder, GifEncoder, Repeat},
-            webp::WebPDecoder,
-        },
+        ImageDecoder,
+        codecs::gif::{GifEncoder, Repeat},
     };
     let limit = width.max(height);
     let mut target = (limit.saturating_mul(3) / 4).clamp(1, 4096);
     if u64::from(width) * u64::from(height) > 100_000_000 {
         return Err("Image is too large to edit safely.".into());
     }
-    let animated_webp = data.starts_with(b"RIFF")
-        && WebPDecoder::new(Cursor::new(data)).is_ok_and(|d| d.has_animation());
-    if data.starts_with(b"GIF8") || animated_webp {
+    if crate::photo::animation(data, image::Limits::default())?.is_some() {
         for _ in 0..6 {
-            let frames = if animated_webp {
-                WebPDecoder::new(Cursor::new(data))
-                    .map_err(|_| "Invalid WebP.")?
-                    .into_frames()
-            } else {
-                GifDecoder::new(Cursor::new(data))
-                    .map_err(|_| "Invalid GIF.")?
-                    .into_frames()
-            };
+            let frames = crate::photo::animation(data, image::Limits::default())?
+                .ok_or("Missing animation.")?;
             let mut output = Vec::new();
             let mut encoder = GifEncoder::new_with_speed(&mut output, 15);
             encoder

@@ -20,6 +20,16 @@ impl App {
         self.welcome = true;
         self.legal = None;
         self.agreed = false;
+        for account in self
+            .pending
+            .iter()
+            .chain(self.previous.is_some().then_some(&self.active))
+        {
+            self.organization.clear_bookmarks(&account.me.id);
+        }
+        if self.preferences.is_some() {
+            self.organization.save()
+        }
         self.pending = None;
         self.status.clear();
         if let Some((account, chats)) = self.previous.take() {
