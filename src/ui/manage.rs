@@ -478,7 +478,17 @@ impl App {
         if matches!(f.page, Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))
         }
-        if matches!(f.page, Page::Actions | Page::Invite) {
+        if f.page == Page::Invite {
+            body = body.push(row![
+                action("‹  Members", go(Page::People), p),
+                space().width(Fill),
+                action(
+                    "Campus",
+                    crate::app::campus::msg(crate::app::campus::Op::Invite),
+                    p
+                )
+            ]);
+        } else if f.page == Page::Actions {
             body = body.push(action("‹  Members", go(Page::People), p))
         }
         if f.loading {

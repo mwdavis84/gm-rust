@@ -1,4 +1,6 @@
+pub mod campus;
 pub mod desktop;
+
 mod events;
 pub mod manage;
 pub mod organization;
@@ -270,6 +272,7 @@ pub enum Msg {
     Done,
     Focused(Id, bool),
     Live(u64, chat_service::Live),
+    Campus(Box<campus::Op>),
     Pull(bool),
     Sync,
     Synced(u64, Result<Inbox, String>),
@@ -747,6 +750,18 @@ impl App {
         };
         let preview = if capture && std::env::args().any(|s| s == "--picker") {
             app.update(Msg::Picker(main, None))
+        } else if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--campus")
+        {
+            let tab = if std::env::args().any(|s| s == "--school-profile") {
+                chat_service::campus::Tab::Profile
+            } else if std::env::args().any(|s| s == "--students") {
+                chat_service::campus::Tab::Students
+            } else {
+                chat_service::campus::Tab::Groups
+            };
+            app.campus(campus::Op::Browse(tab))
         } else {
             Task::none()
         };
@@ -1083,6 +1098,7 @@ impl App {
                 self.desktop.planner.confirm = false
             }
             Msg::Manage(edit) => return self.manage(edit),
+            Msg::Campus(op) => return self.campus(*op),
             Msg::Escape(id)
                 if self.desktop.manage.confirm.is_some()
                     && matches!(&self.desktop.panel,Some((w,desktop::Panel::Members(_),_)) if *w==id) =>

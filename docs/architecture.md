@@ -2,6 +2,8 @@
 
 A single Iced daemon owns the main window and conversation pop-outs. Both use the same account and chat state. The desktop talks to an asynchronous service interface so the same UI can run against in-memory fixtures or a live account.
 
+[Campus access](campus.md) documents school membership checks, directory visibility, fixture coverage and unsupported writes.
+
 ## Workspace
 
 | Package | Responsibility |

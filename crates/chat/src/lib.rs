@@ -5,6 +5,7 @@ mod plans;
 use async_trait::async_trait;
 pub use bytes::Bytes;
 pub use groups::*;
+pub mod campus;
 pub use plans::*;
 use std::sync::Arc;
 
@@ -346,6 +347,17 @@ pub trait ChatService: Send + Sync {
     async fn sign_out(&self) {}
     async fn plans(&self, _chat: &str, _section: Section, _id: Option<&str>) -> Result<Vec<Plan>> {
         Err("Calendar and polls unavailable".into())
+    }
+    async fn update_campus(
+        &self,
+        _school: &str,
+        _old: &campus::Settings,
+        _new: campus::Settings,
+    ) -> Result<campus::Page> {
+        Err("Campus editing unavailable.".into())
+    }
+    async fn campus(&self, _query: campus::Query) -> Result<Option<campus::Page>> {
+        Err("Campus unavailable.".into())
     }
     async fn change_plan(
         &self,

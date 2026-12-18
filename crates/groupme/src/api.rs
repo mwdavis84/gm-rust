@@ -1,6 +1,8 @@
 mod auth;
 mod direct;
 mod files;
+
+mod campus;
 mod management;
 mod plans;
 mod previews;

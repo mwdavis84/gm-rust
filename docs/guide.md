@@ -60,6 +60,10 @@ The [shared permission rules](../crates/chat/src/groups.rs) reflect [Microsoft's
 
 GroupMe uses [membership IDs for removal](https://dev.groupme.com/docs/v3) and [user IDs for ownership transfer](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/). The app pages through [GroupMe contacts](https://groupme-js.github.io/GroupMeCommunityDocs/api/account/contacts/) on demand. **Live invitations may require the official app.** The [community member API notes](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/members/) describe additional verification on member additions. The client uses the current OAuth session and checks asynchronous results for each selected user. It reports rejected, pending or partial results without retrying the write.
 
+## Campus
+
+Choose **Campus** in the sidebar to browse school groups, filter visible students or check your own school profile. Names filter the current page. Choose **Apply** to search by class year or numeric major code. The local fixture includes class 2028 and major 3702. To choose a student for a group, use **Members → Add → Campus**. Review the selection in Add members before confirming. In **My profile**, review the audience before saving. Change major codes separately from year and visibility. School verification and event publishing stay in GroupMe. See [Campus access](campus.md).
+
 ## Calendar and polls
 
 Click a chat title to open the details pane. Click outside it or press Escape to dismiss it. At 1,200 logical pixels and above the pane stays beside the conversation. Open **Calendar** or **Polls** there, or use **+** in the composer to attach media and files or create an event or poll. In two columns, the group avatar also opens details. Select the larger avatar there to view it. The **Blue Ridge Crew** sample includes both types a few messages above the bottom.
