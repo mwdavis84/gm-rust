@@ -87,6 +87,13 @@ impl App {
                     false,
                 ))
                 .push(destination(PEOPLE, "Members", go(Page::People), p, false));
+            body = body.push(destination(
+                HEART,
+                "Group like and notices",
+                crate::app::signals::msg(crate::app::signals::Op::Open(id, self.index(id))),
+                p,
+                false,
+            ));
             if g.admin(uid) {
                 body = body
                     .push(line(p))

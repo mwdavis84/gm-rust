@@ -49,6 +49,11 @@ impl App {
                 c.details = Some(*m);
                 c.revision += 1;
                 if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
+                    if std::env::args().any(|s| s == "--local")
+                        && std::env::args().any(|s| s == "--group-like")
+                    {
+                        return self.signals(signals::Op::Open(self.main, i));
+                    }
                     let page = std::env::args().find_map(|s| match s.as_str() {
                         "--invite" => Some(manage::Page::Invite),
                         "--admission" if self.desktop.manage.page != manage::Page::Admission => {

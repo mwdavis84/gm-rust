@@ -314,11 +314,28 @@ pub enum Live {
     SignedOut,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupUpdate {
+    Topic,
+    Role,
+    Pin(Option<String>),
+    Details,
+    Like,
+}
+#[derive(Clone, Default)]
+pub struct GroupSignals {
+    pub icon: Icon,
+    pub admin: bool,
+    pub all: Option<bool>,
+    pub categories: Vec<(String, Vec<String>)>,
+    pub copilot: Option<String>,
+}
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub enum MessageKind {
     #[default]
     Normal,
     System,
+    Update(GroupUpdate),
     Plan(PlanKey),
     PlanNotice(PlanKey),
     Joined,
@@ -640,6 +657,13 @@ pub trait ChatService: Send + Sync {
         _choice: Option<Icon>,
     ) -> Result<()> {
         Err("Reactions unavailable".into())
+    }
+    async fn group_signals(
+        &self,
+        _id: &str,
+        _change: Option<(Icon, Icon)>,
+    ) -> Result<GroupSignals> {
+        Err("Group reactions unavailable.".into())
     }
     async fn packs(&self) -> Result<Vec<Pack>> {
         Ok(vec![])

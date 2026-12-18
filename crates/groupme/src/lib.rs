@@ -294,6 +294,9 @@ impl ChatService for api::Session {
     async fn video(&self, key: &str) -> Result<Bytes> {
         self.download(key, true).await
     }
+    async fn group_signals(&self, id: &str, change: Option<(Icon, Icon)>) -> Result<GroupSignals> {
+        self.signals(id, change).await
+    }
     async fn packs(&self) -> Result<Vec<Pack>> {
         self.catalog().await
     }

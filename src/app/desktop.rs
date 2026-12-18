@@ -53,6 +53,7 @@ pub enum Panel {
     Recipient(recipient::Picker),
     Delete(usize, String),
     Alerts(Box<alerts::Form>),
+    Signals(usize, Box<signals::Form>),
 }
 pub enum Target {
     Message(String),
@@ -75,6 +76,7 @@ pub struct Desktop {
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub recipient_generation: u64,
+    pub signal_generation: u64,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
     pub campus_serial: u64,
     pub campus_saving: bool,
