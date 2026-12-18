@@ -17,6 +17,7 @@ mod preview;
 pub mod profile;
 pub mod recipient;
 mod roster;
+pub mod safety;
 pub mod search;
 mod sending;
 mod session;
@@ -162,6 +163,7 @@ pub enum Msg {
     Suggest(Id, bool),
     View(viewer::Action),
     Welcome(bool),
+    Safety(safety::Op),
     Legal(Option<Policy>),
     Agree(bool),
     Login,
@@ -584,6 +586,7 @@ impl App {
                 // when the menu closes.
                 return crate::ui::tab::traverse(id, false);
             }
+            Msg::Safety(op) => return self.safety(op),
             Msg::HideMenu => self.fx.menu = None,
             Msg::Escape(_) if self.fx.menu.is_some() => self.fx.menu = None,
             Msg::KeepHover => self.fx.hover_version += 1,

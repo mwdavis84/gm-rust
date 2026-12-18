@@ -88,3 +88,5 @@ async fn account_editor_keeps_membership_and_rejects_stale_results() {
     .await;
     assert_eq!(app.active.me.name, "Jamie Morgan");
 }
+
+mod contact_safety;

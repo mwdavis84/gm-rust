@@ -427,6 +427,18 @@ pub trait ChatService: Send + Sync {
     async fn profile_details(&self, _user: &str) -> Result<ProfileDetails> {
         Err("Profile details unavailable".into())
     }
+    fn supports_blocks(&self) -> bool {
+        false
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        Err("Block list unavailable".into())
+    }
+    async fn block_between(&self, _other: &str) -> Result<bool> {
+        Err("Block status unavailable".into())
+    }
+    async fn set_blocked(&self, _other: &str, _blocked: bool) -> Result<()> {
+        Err("Blocking unavailable".into())
+    }
     async fn delete(&self, _id: &str, _mid: &str) -> Result<()> {
         Err("Deletion unavailable".into())
     }

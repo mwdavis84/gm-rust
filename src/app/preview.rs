@@ -56,6 +56,19 @@ impl App {
         if std::env::args().any(|s| s == "--attach") {
             return Some(self.desktop_action(Command::Add(self.main, i)));
         }
+        if std::env::args().any(|s| s == "--safety") {
+            let user = User {
+                id: "local:Maya Chen".into(),
+                name: "Maya Chen".into(),
+                photo: None,
+            };
+            let task = self.safety(safety::Op::Open(self.main, Some(user)));
+            return Some(if std::env::args().any(|s| s == "--confirm") {
+                task.chain(Task::done(Msg::Safety(safety::Op::Review(true))))
+            } else {
+                task
+            });
+        }
         if std::env::args().any(|s| s == "--info") {
             return Some(self.desktop_action(Command::Info(self.main, i)));
         }

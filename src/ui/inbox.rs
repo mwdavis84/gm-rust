@@ -407,9 +407,6 @@ impl App {
             })
         };
         let mut footer = column![].spacing(4);
-        if self.fx.reconnecting {
-            footer = footer.push(text("Reconnecting…").size(12).color(p.muted));
-        }
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
         }
@@ -478,6 +475,18 @@ impl App {
                     "M4 16L16 4l4 4-12 12H4ZM14 6l4 4",
                     "Edit account profile",
                     Msg::AccountEdit(crate::app::profile::Edit::Open),
+                    p,
+                ));
+            }
+            if self.active.service.supports_blocks()
+                && self.pending.is_none()
+                && !self.busy
+                && !self.welcome
+            {
+                account = account.push(tool(
+                    "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+                    "Blocked contacts",
+                    Msg::Safety(safety::Op::Open(self.main, None)),
                     p,
                 ));
             }
