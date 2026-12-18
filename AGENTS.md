@@ -97,6 +97,10 @@ For a new chat feature, follow the data from the service to the screen.
 
 ## Keep desktop interactions consistent
 
+- Follow the [desktop design guidelines](docs/design.md) for each UI change.
+  Choose controls by intent, keep the content prominent and reveal dependent
+  tools on demand. Review the actual fixture screens before publishing.
+
 - Use a bubble-free timeline with a distinct color for the user's own messages.
   Reuse theme colors, typography, spacing and icons. Format dates and times
   through [regional helpers](src/regional.rs).
