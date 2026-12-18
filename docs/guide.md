@@ -46,6 +46,10 @@ See [Attachments and media](media.md) for files, videos, links and the gallery.
 
 ## Group management
 
+Admins can open **Visibility and admission** in group settings to review who can find and join a group. Searchable groups appear in Discover. Hidden groups may still admit people with an invitation. [Approval and the optional join question](https://support.microsoft.com/en-us/groupme/what-is-who-can-join-in-groupme-and-how-can-i-use-it) are separate from discovery. Review the audience before saving. CrabMe sends only changed [group settings](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/) and checks the returned policy. Missing settings remain unavailable.
+
+**Join requests** reads pending applicants on demand. Refresh after changes on another device. Answers and mutual group counts appear when supplied. The [community inventory](https://tangled.org/dunkirk.sh/group-me-not/blob/main/docs/endpoints.md) lists individual and batch approval routes, but does not establish the decision values, response shape or client authorization. Only local samples support decisions in CrabMe. Use GroupMe for live decisions. The inventory also lists location search and group location routes without a verified publishing contract. Existing locations, category, membership limit and campus restrictions are read-only when available.
+
 Open **Settings** in the chat header. The timeline and composer share an 800-pixel maximum width. Your own successful sends return to the bottom. Consecutive join, leave or removal notices on the same day can be expanded. Deletion events replace known originals in place. If history omits the original entirely, the app suppresses the deletion notice without guessing its position.
 
 Use **Edit account profile** in the sidebar to preview your account name and picture. **Save account** updates your GroupMe identity. Group-specific names and pictures stay in place. In local mode the changes last until you restart.

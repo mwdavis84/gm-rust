@@ -72,6 +72,36 @@ fn details(v: Value) -> Result<GroupInfo, String> {
         topic: v["description"].as_str().unwrap_or_default().into(),
         photo: v["image_url"].as_str().map(|s| original(s.into())),
         members,
+        admission: chat_service::Admission {
+            searchable: match v["visibility"].as_str() {
+                Some("searchable") => Some(true),
+                Some("hidden") => Some(false),
+                _ => None,
+            },
+            approval: v["requires_approval"].as_bool(),
+            ask: v["show_join_question"].as_bool(),
+            question: v["join_question"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            campus: v["requires_campus_verification"] == true || v["visibility"] == "campus",
+        },
+        actionable_requests: None,
+        locations: v["locations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|loc| {
+                ["full_address", "locality", "name"].iter().find_map(|key| {
+                    loc[*key]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
+            })
+            .collect(),
+        category: string(&v["group_category"]).or_else(|| string(&v["group_category"]["name"])),
+        limit: v["max_members"].as_u64(),
         open: kind == Some("private"),
         announcement: kind == Some("announcement"),
         self_delete: v["message_deletion_mode"]
@@ -150,6 +180,42 @@ impl Session {
         }
         all.sort_by_cached_key(|u| u.name.to_lowercase());
         Ok(all)
+    }
+    pub(crate) async fn pending_memberships(
+        &self,
+        id: &str,
+    ) -> Result<Vec<chat_service::JoinRequest>, String> {
+        let me = self.account.user_id.get().ok_or("Sign in first")?;
+        if !self.details(id).await?.admin(me) {
+            return Err("Only admins can review join requests.".into());
+        }
+        let v = self
+            .get::<Value>(&format!("groups/{id}/pending_memberships"))
+            .await?
+            .ok_or("Requests unavailable")?;
+        v.as_array()
+            .or_else(|| v["pending_memberships"].as_array())
+            .or_else(|| v["join_requests"].as_array())
+            .ok_or("Unrecognized request list. Check GroupMe.")?
+            .iter()
+            .map(|r| {
+                let membership = string(&r["membership_id"])
+                    .or_else(|| string(&r["id"]))
+                    .ok_or("Missing membership")?;
+                numeric(&membership)?;
+                let user = person(&r["user"])
+                    .or_else(|| r.get("user_id").and_then(|_| person(r)))
+                    .ok_or("Missing applicant")?;
+                Ok(chat_service::JoinRequest {
+                    membership,
+                    user,
+                    answer: string(&r["join_reason"]["answer"]["response"]),
+                    mutuals: r["mutual_groups_count"]
+                        .as_u64()
+                        .and_then(|n| n.try_into().ok()),
+                })
+            })
+            .collect()
     }
     pub(crate) async fn inactive(&self, id: &str) -> Result<Vec<Member>, String> {
         numeric(id)?;
@@ -274,6 +340,40 @@ impl Session {
             )
         };
         match change {
+            GroupChange::Decide { .. } => return Err("Review requests in GroupMe.".into()),
+            GroupChange::Admission { before, after } => {
+                let mut data = json!({});
+                if before.searchable != after.searchable {
+                    data["visibility"] = json!(if after.searchable == Some(true) {
+                        "searchable"
+                    } else {
+                        "hidden"
+                    });
+                }
+                if before.approval != after.approval {
+                    data["requires_approval"] = json!(after.approval);
+                }
+                if before.ask != after.ask {
+                    data["show_join_question"] = json!(after.ask);
+                }
+                if before.question != after.question {
+                    data["join_question"] =
+                        json!({"type":"join_reason/questions/text","text":after.question});
+                }
+                self.submit(format!("{root}/update"), Some(data)).await?;
+                let actual = self.details(id).await?.admission;
+                if actual.searchable != after.searchable
+                    || actual.approval != after.approval
+                    || (after.approval == Some(true)
+                        && (actual.ask != after.ask
+                            || (after.ask == Some(true) && actual.question != after.question)))
+                {
+                    return Err(
+                        "GroupMe returned different admission settings. Refresh before retrying."
+                            .into(),
+                    );
+                }
+            }
             GroupChange::Details {
                 name,
                 topic,

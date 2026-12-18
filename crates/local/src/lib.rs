@@ -282,6 +282,34 @@ impl Default for LocalService {
                         String::new()
                     },
                     members,
+                    admission: Admission {
+                        searchable: Some(i == 2),
+                        approval: Some(i == 0),
+                        ask: Some(i == 0),
+                        question: "What’s your favorite trail?".into(),
+                        campus: false,
+                    },
+                    limit: Some(500),
+                    locations: vec!["Asheville, NC".into()],
+                    category: Some("Outdoors".into()),
+                    actionable_requests: Some(if i == 0 {
+                        vec![
+                            JoinRequest {
+                                membership: "pending-a".into(),
+                                user: user("Erin Jones"),
+                                answer: Some("I love the views from Craggy Pinnacle.".into()),
+                                mutuals: Some(2),
+                            },
+                            JoinRequest {
+                                membership: "pending-b".into(),
+                                user: user("Lee Taylor"),
+                                answer: Some("Looking for new routes near Asheville.".into()),
+                                mutuals: Some(0),
+                            },
+                        ]
+                    } else {
+                        vec![]
+                    }),
                     open: i % 3 == 0,
                     ..Default::default()
                 });
@@ -610,9 +638,11 @@ impl ChatService for LocalService {
     }
     async fn group_info(&self, id: &str) -> Result<GroupInfo> {
         self.with_thread(id, |t| {
-            t.group
-                .clone()
-                .ok_or_else(|| "This is a direct chat".into())
+            let mut g = t.group.clone().ok_or("This is a direct chat")?;
+            if !g.admin(&self.user_id) {
+                g.actionable_requests = None;
+            }
+            Ok(g)
         })
     }
     async fn former(&self, id: &str) -> Result<Vec<Member>> {
@@ -666,6 +696,20 @@ impl ChatService for LocalService {
             key
         };
         match change {
+            GroupChange::Admission { after, .. } => g.admission = after,
+            GroupChange::Decide { requests, approve } => {
+                if let Some(pending) = &mut g.actionable_requests {
+                    pending.retain(|r| !requests.contains(r));
+                }
+                if approve {
+                    g.members.extend(requests.into_iter().map(|r| Member {
+                        id: r.membership,
+                        user: r.user,
+                        role: Role::Member,
+                        status: Status::Active,
+                    }));
+                }
+            }
             GroupChange::Details {
                 name,
                 topic,

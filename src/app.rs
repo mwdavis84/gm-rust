@@ -1658,6 +1658,16 @@ impl App {
                         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {
                             let page = std::env::args().find_map(|s| match s.as_str() {
                                 "--invite" => Some(manage::Page::Invite),
+                                "--admission"
+                                    if self.desktop.manage.page != manage::Page::Admission =>
+                                {
+                                    Some(manage::Page::Admission)
+                                }
+                                "--requests"
+                                    if self.desktop.manage.page != manage::Page::Requests =>
+                                {
+                                    Some(manage::Page::Requests)
+                                }
                                 "--former" => Some(manage::Page::Former),
                                 "--banned" => Some(manage::Page::Banned),
                                 _ => None,
