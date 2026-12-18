@@ -29,6 +29,7 @@ pub(super) async fn local() -> App {
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
         source_guid: None,
+        place: None,
         other_attachment: false,
         kind: Default::default(),
         reply: None,

@@ -14,6 +14,31 @@ impl App {
         if std::env::args().any(|s| s == "--trim-test") {
             return Some(self.update(Msg::Files(epoch, i, vec!["target/color-sample.mp4".into()])));
         }
+        if std::env::args().any(|s| s == "--pin") && std::env::args().any(|s| s == "--local") {
+            use pins::Op;
+            if std::env::args().any(|s| s == "--received")
+                && let Some(entry) = c.entries.back_mut()
+            {
+                entry.place = chat_service::Place::new("Ridge trailhead", 35.5951, -82.5515).ok();
+                return Some(Task::none());
+            }
+            for op in [
+                Op::Open(self.main, i),
+                Op::Name("Ridge trailhead".into()),
+                Op::Lat("35.5951".into()),
+                Op::Lng("-82.5515".into()),
+            ] {
+                self.pin_action(op);
+            }
+            if std::env::args().any(|s| s == "--attached") {
+                self.pin_action(Op::Attach);
+            }
+            if std::env::args().any(|s| s == "--posted") {
+                self.pin_action(Op::Attach);
+                return Some(self.update(Msg::Send(i)));
+            }
+            return Some(Task::none());
+        }
         if std::env::args().any(|s| s == "--pending-test") {
             c.draft = "Map and notes for tomorrow".into();
             if let Some(art) = c.entries.iter().find_map(|e| e.media.clone()) {

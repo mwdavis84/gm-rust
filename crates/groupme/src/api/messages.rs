@@ -55,6 +55,7 @@ impl Post {
         };
         let mut images = vec![];
         let mut other_attachment = false;
+        let mut place = None;
         let mut links = vec![];
         let mut reply = None;
         let mut mentions = vec![];
@@ -72,6 +73,22 @@ impl Post {
         }
         for item in self.attachments {
             match item.kind.as_str() {
+                "location" => {
+                    let number = |n: &Value| n.as_f64().or_else(|| n.as_str()?.parse().ok());
+                    if let (Some(name), Some(lat), Some(lng)) = (
+                        item.name,
+                        item.lat.as_ref().and_then(number),
+                        item.lng.as_ref().and_then(number),
+                    ) && let Ok(pin) = chat_service::Place::new(&name, lat, lng)
+                    {
+                        place.get_or_insert(pin);
+                    } else {
+                        other_attachment = true;
+                        if body.trim().is_empty() {
+                            body = "Location unavailable".into();
+                        }
+                    }
+                }
                 "image" if item.url.is_some() || item.preview_url.is_some() => images.push(
                     Media::Remote(original(item.url.or(item.preview_url).unwrap())),
                 ),
@@ -173,6 +190,7 @@ impl Post {
         let mut images = images.into_iter();
         let mut message = Message {
             source_guid: self.source_guid,
+            place,
             other_attachment,
             kind,
             reply,

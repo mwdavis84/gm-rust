@@ -5,6 +5,7 @@ impl Default for LocalService {
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
             source_guid: None,
+            place: None,
             other_attachment: false,
             kind: MessageKind::Normal,
             reply: None,

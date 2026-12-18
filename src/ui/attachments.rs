@@ -12,6 +12,48 @@ const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";
 
+const PIN: &str =
+    "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0";
+pub(super) fn place_card(pin: &chat_service::Place, p: Colors) -> View<'static> {
+    let map = format!(
+        "https://www.openstreetmap.org/?mlat={}&mlon={}#map=16/{}/{}",
+        pin.lat(),
+        pin.lng(),
+        pin.lat(),
+        pin.lng()
+    );
+    container(
+        column![
+            map::preview(pin, 128),
+            row![
+                icon(PIN, p.blue, 25., false),
+                column![
+                    text(clip(pin.name(), 60))
+                        .size(15)
+                        .font(font(true))
+                        .color(p.ink),
+                    text(pin.coordinates()).size(13).color(p.muted)
+                ]
+                .width(Fill)
+                .spacing(3)
+            ]
+            .spacing(9)
+            .align_y(Center),
+            row![
+                action("Copy coordinates", Msg::Copy(pin.coordinates()), p),
+                action("Open map ↗", Msg::Url(map), p)
+            ]
+            .wrap()
+        ]
+        .spacing(6),
+    )
+    .padding(10)
+    .width(Fill)
+    .max_width(330)
+    .style(panel(p.field, 10.))
+    .into()
+}
+
 impl App {
     pub(super) fn attachment_menu(
         &self,
@@ -47,6 +89,9 @@ impl App {
                     Msg::Camera(id, i),
                 ));
             }
+        }
+        if self.active.service.supports_pins() && !self.chats[i].writing {
+            items = items.push(option(PIN, "Location", Msg::Pin(pins::Op::Open(id, i))));
         }
         items = items.push(option(
             plans::CALENDAR,
@@ -140,6 +185,23 @@ impl App {
                 .align_y(Center),
             );
         }
+        if let Some(pin) = &c.pin {
+            panel_content = panel_content.push(map::preview(pin, 96));
+            panel_content = panel_content.push(
+                row![
+                    icon(PIN, p.blue, 20., false),
+                    container(column![
+                        text(clip(pin.name(), 32)).size(14).color(p.ink),
+                        text(pin.coordinates()).size(12).color(p.muted)
+                    ])
+                    .width(Fill),
+                    action("Edit", Msg::Pin(pins::Op::Open(id, i)), p),
+                    tool(CLOSE, "Remove location", Msg::Pin(pins::Op::Remove(i)), p)
+                ]
+                .spacing(5)
+                .align_y(Center),
+            );
+        }
         if c.loading_members && c.query.is_some() {
             above = above.push(text("Looking up members…").size(13).color(p.muted));
         }
@@ -230,7 +292,7 @@ impl App {
             && !c.loading
             && c.preparing == 0
             && c.reviews.is_empty()
-            && (!c.draft.trim().is_empty() || !c.attachments.is_empty());
+            && (c.pin.is_some() || !c.draft.trim().is_empty() || !c.attachments.is_empty());
         let mut controls = row![
             container(tool(PLUS, "Add to message", Msg::Desk(Cmd::Add(id, i)), p))
                 .id(format!("add-{id:?}"))
@@ -924,6 +986,9 @@ impl App {
         }
         if !e.body.is_empty() {
             body = body.push(self.rich_body(e, p));
+        }
+        if let Some(pin) = &e.place {
+            body = body.push(place_card(pin, p));
         }
         for (index, item) in e.media.iter().chain(&e.extra_images).enumerate() {
             let pct = send.progress.percent(index);

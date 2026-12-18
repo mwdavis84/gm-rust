@@ -128,6 +128,8 @@ pub struct Post {
 pub struct Attachment {
     #[serde(rename = "type")]
     pub kind: String,
+    lat: Option<Value>,
+    lng: Option<Value>,
     file_id: Option<String>,
     #[serde(alias = "file_name", alias = "filename")]
     name: Option<String>,

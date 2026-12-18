@@ -284,6 +284,7 @@ impl App {
                 c.entries.clear();
                 c.known.clear();
                 c.attachments.clear();
+                c.pin = None;
                 c.draft.clear();
                 let parent = c.id.clone();
                 let mut affected = vec![i];

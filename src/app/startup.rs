@@ -105,7 +105,7 @@ impl App {
                 Task::perform(
                     tokio::time::sleep(std::time::Duration::from_millis(
                         if std::env::args()
-                            .any(|s| matches!(s.as_str(), "--video-test" | "--trim-test"))
+                            .any(|s| matches!(s.as_str(), "--video-test" | "--trim-test" | "--pin"))
                         {
                             3100
                         } else if std::env::args().any(|s| s == "--invitation") {

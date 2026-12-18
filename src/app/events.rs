@@ -13,6 +13,7 @@ impl Entry {
         self.kind = Kind::Deleted;
         self.other_attachment = false;
         self.body = "Message deleted".into();
+        self.place = None;
         self.media = None;
         self.extra_images.clear();
         self.links.clear();

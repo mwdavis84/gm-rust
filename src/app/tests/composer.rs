@@ -197,3 +197,5 @@ async fn push_confirmation_beats_http_without_duplicate_or_restored_draft() {
     assert!(app.chats[0].draft.is_empty());
     assert_eq!(app.chats[0].entries.len(), start + 1);
 }
+
+mod locations;

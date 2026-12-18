@@ -551,6 +551,62 @@ impl App {
             Panel::Invite(dialog) => self.invitation(dialog, p),
             Panel::Members(i) => self.management(id, *i, p),
             Panel::Campus(f) => ("Campus", self.campus_view(f, p)),
+            Panel::Pin(_, f) => {
+                use pins::Op;
+                let field = |label: &'static str, value: &str, op: fn(String) -> Op| {
+                    column![
+                        text(label).size(13).font(font(true)).color(p.ink),
+                        text_input("", value)
+                            .size(15)
+                            .padding(9)
+                            .style(manage::field_style(p))
+                            .on_input(move |s| Msg::Pin(op(s)))
+                    ]
+                    .spacing(5)
+                };
+                let mut body =
+                    column![
+                    text("Enter a fixed point manually. CrabMe won’t access your device location.")
+                        .size(14)
+                        .color(p.muted),
+                    field("Place name", &f.name, Op::Name),
+                    row![field("Latitude (±90)", &f.lat, Op::Lat),
+                    field("Longitude (±180)", &f.lng, Op::Lng)].spacing(8)
+                ]
+                    .spacing(12);
+                if let Ok(pin) = f.pin() {
+                    body = body.push(map::preview(&pin, 118));
+                }
+                if !f.error.is_empty() {
+                    body = body.push(text(f.error.clone()).size(14).color(p.ink));
+                }
+                (
+                    "Add location",
+                    container(
+                        column![
+                            scrollable(body.padding([0, 6]))
+                                .height(iced::Length::Shrink)
+                                .direction(rail_direction())
+                                .style(rail_style),
+                            row![
+                                space().width(Fill),
+                                action("Cancel", Msg::Desk(Cmd::Close), p),
+                                container(manage::primary(
+                                    "Attach pin",
+                                    Some(Msg::Pin(Op::Attach)),
+                                    p,
+                                    false
+                                ))
+                                .width(112)
+                            ]
+                            .spacing(8)
+                        ]
+                        .spacing(10),
+                    )
+                    .max_height(405)
+                    .into(),
+                )
+            }
             Panel::Common(u) => {
                 let mut items = column![];
                 if let Some(Ok(groups)) = self.desktop.shared.get(&u.id) {

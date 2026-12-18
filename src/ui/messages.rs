@@ -106,6 +106,9 @@ impl App {
         if !e.body.is_empty() {
             content = content.push(self.rich_body(e, p));
         }
+        if let Some(pin) = &e.place {
+            content = content.push(attachments::place_card(pin, p));
+        }
         for m in e.media.iter().chain(&e.extra_images) {
             content = content.push(self.message_media(id, i, m, e, p));
         }

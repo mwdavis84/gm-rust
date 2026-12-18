@@ -202,6 +202,9 @@ impl ChatService for api::Session {
     async fn react(&self, id: &str, message: &str, choice: Option<Icon>) -> Result<()> {
         self.change(id, message, choice).await
     }
+    fn supports_pins(&self) -> bool {
+        true
+    }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         self.publish(id, &draft).await
     }
@@ -285,6 +288,7 @@ impl api::Session {
                     let preview = s.preview?;
                     Some(Message {
                         source_guid: None,
+                        place: None,
                         other_attachment: false,
                         kind: Default::default(),
                         reply: None,

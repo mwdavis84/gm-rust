@@ -38,6 +38,7 @@ pub enum Panel {
         Box<Result<chat_service::ProfileDetails, String>>,
         bool,
     ),
+    Pin(usize, Box<pins::Form>),
     Common(User),
     Recipient(recipient::Picker),
     Delete(usize, String),
@@ -107,7 +108,9 @@ pub enum Command {
 impl Entry {
     pub fn brief(&self) -> String {
         if self.body.trim().is_empty() {
-            if let Some(Media::File { name, .. }) = &self.media {
+            if let Some(pin) = &self.place {
+                format!("Location · {}", pin.name())
+            } else if let Some(Media::File { name, .. }) = &self.media {
                 name.clone()
             } else if matches!(self.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()
@@ -126,7 +129,10 @@ impl Entry {
                 .as_ref()
                 .map_or_else(|| self.id.clone(), |r| r.base.clone()),
             sender: self.name.clone(),
-            attachment: self.media.is_some() || !self.links.is_empty() || self.other_attachment,
+            attachment: self.place.is_some()
+                || self.media.is_some()
+                || !self.links.is_empty()
+                || self.other_attachment,
             text: self
                 .body
                 .split_whitespace()
@@ -283,7 +289,9 @@ impl App {
         let tag = key(&m.id);
         let title = snippet(&c.name);
         let content = if m.body.trim().is_empty() {
-            if let Some(Media::File { name, .. }) = &m.media {
+            if m.place.is_some() {
+                "Location".into()
+            } else if let Some(Media::File { name, .. }) = &m.media {
                 name.clone()
             } else if matches!(m.media, Some(Media::Video { .. } | Media::Clip(..))) {
                 "Video".into()

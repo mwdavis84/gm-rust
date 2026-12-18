@@ -438,11 +438,14 @@ impl ChatService for LocalService {
         }
         self.send(id, draft).await
     }
+    fn supports_pins(&self) -> bool {
+        true
+    }
     async fn send(&self, id: &str, draft: Draft) -> Result<Message> {
         if draft.images.len() > MAX_IMAGES {
             return Err("Choose up to 10 images".into());
         }
-        if draft.body.trim().is_empty() && draft.images.is_empty() {
+        if draft.body.trim().is_empty() && draft.images.is_empty() && draft.place.is_none() {
             return Err("Empty message".into());
         }
         let topic_author = {
@@ -477,6 +480,7 @@ impl ChatService for LocalService {
             let mut images = draft.images.into_iter();
             let message = Message {
                 source_guid: None,
+                place: draft.place,
                 other_attachment: false,
                 kind: MessageKind::Normal,
                 reply: draft.reply,
