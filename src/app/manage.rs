@@ -390,7 +390,7 @@ impl App {
                 return Task::perform(
                     async {
                         let Some(file) = rfd::AsyncFileDialog::new()
-                            .add_filter("Group picture", &["png", "jpg", "jpeg", "webp", "gif"])
+                            .add_filter("Group picture", crate::photo::FORMATS)
                             .pick_file()
                             .await
                         else {

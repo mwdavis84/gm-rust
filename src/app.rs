@@ -19,7 +19,10 @@ pub mod pins;
 pub mod planning;
 pub mod presence;
 mod preview;
+
+pub mod picture;
 pub mod profile;
+
 pub mod recipient;
 mod roster;
 pub mod safety;
@@ -160,6 +163,7 @@ pub enum Msg {
     Files(u64, usize, Vec<PathBuf>),
     Paste(usize),
     Pasted(u64, usize, Result<compose::Paste, String>),
+    Picture(Box<picture::Op>),
     Review(uploads::Op),
     Prepared(u64, usize, Vec<Result<crate::prepare::Prepared, String>>),
     #[cfg(test)]
@@ -439,6 +443,31 @@ impl App {
                 self.status.clear();
             }
             Msg::Agree(value) if self.welcome && !self.busy => self.agreed = value,
+            Msg::Picture(op) => return self.picture_action(*op),
+            Msg::Escape(id)
+                if self
+                    .desktop
+                    .picture
+                    .as_ref()
+                    .is_some_and(|e| e.window == id) =>
+            {
+                if self.desktop.picture.as_mut().unwrap().menu.take().is_none() {
+                    self.desktop.picture = None
+                }
+            }
+            Msg::Next(_)
+            | Msg::Find(_)
+            | Msg::Pop
+            | Msg::KeyMenu(_)
+            | Msg::View(viewer::Action::Paste(_))
+            | Msg::Drop(..)
+                if self.desktop.picture.is_some() => {}
+            Msg::Send(i)
+                if self
+                    .desktop
+                    .picture
+                    .as_ref()
+                    .is_some_and(|e| matches!(e.target,picture::Target::Draft(j,_) if j==i)) => {}
             Msg::Review(op) => return self.review_action(op),
             Msg::Escape(id) if self.layers.editing.is_some_and(|(w, _)| w == id) => {
                 return self.review_action(uploads::Op::Cancel);

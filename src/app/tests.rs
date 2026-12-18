@@ -68,6 +68,7 @@ mod history;
 mod invite_links_tests;
 mod media;
 mod notifications;
+mod photo_editor_tests;
 mod plans;
 mod presence;
 mod profiles_tests;

@@ -1,7 +1,7 @@
 //! One bounded decode job and one playback clock per canonical resource.
 //! Widgets borrow GPU handles from the pool, even across different windows.
 use crate::app::Msg;
-use ::image::{AnimationDecoder, ImageDecoder, ImageFormat, ImageReader, codecs::gif::GifDecoder};
+use ::image::{ImageDecoder, ImageFormat, ImageReader};
 use chat_service::{Bytes, Service};
 use iced::{
     ContentFit, Element, Event, Length, Rectangle, Renderer, Size, Task, Theme,
@@ -47,23 +47,33 @@ fn pack_icon(img: ::image::DynamicImage, light: bool) -> ::image::DynamicImage {
 }
 #[cfg(test)]
 fn decode(data: Bytes, original: bool) -> Option<Arc<Frames>> {
-    decode_part(data, original, None)
+    decode_part(data, original, None, true)
 }
-fn decode_part(data: Bytes, original: bool, pack: Option<bool>) -> Option<Arc<Frames>> {
+fn reserve_pixels(decoder: &mut impl ImageDecoder, mut limits: ::image::Limits) -> Option<()> {
+    limits.reserve(decoder.total_bytes()).ok()?;
+    decoder.set_limits(limits).ok()
+}
+fn decode_part(
+    data: Bytes,
+    original: bool,
+    pack: Option<bool>,
+    local: bool,
+) -> Option<Arc<Frames>> {
     let mut limits = ::image::Limits::default();
     limits.max_alloc = Some(128 * 1024 * 1024);
     limits.max_image_width = Some(10000);
     limits.max_image_height = Some(10000);
-    let mut input = ImageReader::new(Cursor::new(data))
+    let mut input = ImageReader::new(Cursor::new(data.clone()))
         .with_guessed_format()
         .ok()?;
     let mut reduced_still = false;
     let mut frames = vec![];
     let mut bytes = 0;
-    if pack.is_none() && input.format() == Some(ImageFormat::Gif) {
-        let mut decoder = GifDecoder::new(input.into_inner()).ok()?;
-        decoder.set_limits(limits).ok()?;
-        let (w, h) = decoder.dimensions();
+    if pack.is_none()
+        && (local || input.format() == Some(ImageFormat::Gif))
+        && let Some(animation) = crate::photo::animation(&data, limits.clone()).ok()?
+    {
+        let (w, h) = input.into_dimensions().ok()?;
         if w as u64 * h as u64 > 12_000_000 {
             return None;
         }
@@ -79,7 +89,7 @@ fn decode_part(data: Bytes, original: bool, pack: Option<bool>) -> Option<Arc<Fr
                 ::image::imageops::FilterType::Triangle,
             )
         };
-        for frame in decoder.into_frames().take(500) {
+        for frame in animation.take(500) {
             let frame = frame.ok()?;
             let (n, d) = frame.delay().numer_denom_ms();
             let ms = n / d.max(1);
@@ -109,8 +119,14 @@ fn decode_part(data: Bytes, original: bool, pack: Option<bool>) -> Option<Arc<Fr
             )
         }));
     } else {
-        input.limits(limits);
-        let mut img = input.decode().ok()?;
+        input.limits(limits.clone());
+        let mut decoder = input.into_decoder().ok()?;
+        reserve_pixels(&mut decoder, limits)?;
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(::image::metadata::Orientation::NoTransforms);
+        let mut img = ::image::DynamicImage::from_decoder(decoder).ok()?;
+        img.apply_orientation(orientation);
         if let Some(light) = pack {
             img = pack_icon(img, light)
         }
@@ -171,13 +187,14 @@ impl Pool {
         let url = url.to_owned();
         Task::perform(
             async move {
+                let local = data.is_some();
                 let bytes = match data {
                     Some(b) => b,
                     None => service.image(&url).await.ok()?,
                 };
                 static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
                 let _permit = DECODERS.acquire().await.ok()?;
-                tokio::task::spawn_blocking(move || decode_part(bytes, original, pack))
+                tokio::task::spawn_blocking(move || decode_part(bytes, original, pack, local))
                     .await
                     .ok()?
             },
@@ -358,6 +375,16 @@ impl Widget<Msg, Theme, Renderer> for Surface {
 mod tests {
     use super::*;
     use ::image::{Delay, Frame, RgbaImage, codecs::gif::GifEncoder};
+    #[test]
+    fn still_decode_reserves_output_before_allocating() {
+        let mut decoder = ::image::codecs::png::PngDecoder::new(Cursor::new(include_bytes!(
+            "../assets/branding/app-icon-128.png"
+        )))
+        .unwrap();
+        let mut limits = ::image::Limits::default();
+        limits.max_alloc = Some(1024);
+        assert!(reserve_pixels(&mut decoder, limits).is_none());
+    }
     #[test]
     fn pack_sprites_select_contrasting_half() {
         let sprite =

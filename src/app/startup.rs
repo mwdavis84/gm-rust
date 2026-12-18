@@ -257,6 +257,12 @@ impl App {
                 )));
             }
             task
+        } else if capture
+            && std::env::args().any(|s| s == "--photo-editor")
+            && std::env::args().any(|s| s == "--local")
+            && !app.chats.is_empty()
+        {
+            app.preview_editor()
         } else if capture && std::env::args().any(|s| s == "--cards") {
             if let Some(art) = app.chats[0].avatar {
                 app.chats[0].attachments = vec![Media::Illustration(art); 3]

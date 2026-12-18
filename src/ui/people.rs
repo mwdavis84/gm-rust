@@ -487,7 +487,13 @@ impl App {
                 let mut photos =
                     row![action("Choose picture", Msg::AccountEdit(Edit::Pick), p)].align_y(Center);
                 if f.photo.is_some() {
-                    photos = photos.push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
+                    photos = photos
+                        .push(action(
+                            "Edit",
+                            picture::msg(picture::Op::Open(id, picture::Target::Account)),
+                            p,
+                        ))
+                        .push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
                 }
                 let mut content=column![
                     text("This changes your GroupMe account. Group nicknames and group-specific pictures stay the same.").color(p.muted).size(14),

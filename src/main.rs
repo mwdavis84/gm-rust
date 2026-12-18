@@ -10,6 +10,7 @@ mod flow;
 mod media;
 mod motion;
 mod notifications;
+mod photo;
 #[cfg(windows)]
 mod player;
 mod preferences;

@@ -60,6 +60,7 @@ pub struct Desktop {
     pub open: bool,
     pub narrow: bool,
     pub wide: bool,
+    pub picture: Option<picture::Editor>,
     pub compact_header: bool,
     pub block_write: Option<Instant>,
     pub transition: Option<(Instant, f32)>,
@@ -202,6 +203,7 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.picture = None;
         self.account = Default::default();
         self.calendar = Default::default();
         self.planner = Default::default();
