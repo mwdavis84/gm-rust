@@ -49,3 +49,5 @@ async fn account_profile_updates_only_changed_fields_and_preserves_last_confirme
     }
     worker.join().unwrap();
 }
+
+mod contact_safety;

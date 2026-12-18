@@ -262,6 +262,31 @@ impl App {
                 )),
             ));
         }
+        if self.active.service.supports_blocks() {
+            let person = c.peer.as_ref().map(|uid| User {
+                id: uid.clone(),
+                name: c.name.clone(),
+                photo: c.photo.clone(),
+            });
+            panel_body = panel_body.push(item(
+                PEOPLE,
+                if person.is_some() {
+                    "Block or unblock"
+                } else {
+                    "Blocked contacts"
+                },
+                Msg::Safety(safety::Op::Open(id, person)),
+            ));
+        }
+        panel_body = panel_body.push(item(
+            "M12 3 2 21h20ZM12 9v5M12 17v1",
+            if c.group {
+                "Report group"
+            } else {
+                "Report contact"
+            },
+            Msg::Safety(safety::Op::Report),
+        ));
         container(
             scrollable(
                 panel_body

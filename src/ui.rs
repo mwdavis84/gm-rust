@@ -553,7 +553,7 @@ impl App {
                 Msg::Desk(Cmd::Reply(id, i, mid.clone())),
                 p
             )];
-            let mut count = 3;
+            let mut count = 4;
             // The hover tools are mouse-first; repeat them here for keyboard users.
             if self.active.caps.like {
                 count += 2;
@@ -576,6 +576,7 @@ impl App {
                 p,
             ));
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
+            items = items.push(action("Report message", Msg::Safety(safety::Op::Report), p));
             if self.chats[i].can_delete()
                 && self.chats[i]
                     .entries

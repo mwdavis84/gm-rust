@@ -24,6 +24,7 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
 }
 pub enum Panel {
     Add(usize, iced::Point),
+    Safety(Box<safety::Dialog>),
     Info(usize),
     Campus(Box<campus::Form>),
     Search(Box<search::Search>),
@@ -57,6 +58,7 @@ pub struct Desktop {
     pub narrow: bool,
     pub wide: bool,
     pub compact_header: bool,
+    pub block_write: Option<Instant>,
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub recipient_generation: u64,
@@ -198,6 +200,7 @@ impl Desktop {
         self.open = false;
         self.transition = None;
         self.panel = None;
+        self.block_write = None;
         self.shared.clear();
         self.seeking.clear();
         self.pending_events.clear();

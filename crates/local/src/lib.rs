@@ -20,6 +20,7 @@ pub struct LocalService {
     user_id: String,
     campus_profile: Mutex<campus::Settings>,
     threads: Mutex<Vec<Thread>>,
+    blocked: Mutex<std::collections::BTreeSet<String>>,
     photos: Mutex<std::collections::HashMap<String, Bytes>>,
 }
 
@@ -199,6 +200,33 @@ impl ChatService for LocalService {
             details.spotify_track = Some("0000000000000000000000".into());
         }
         Ok(details)
+    }
+    fn supports_blocks(&self) -> bool {
+        true
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        Ok(self.blocked.lock().unwrap().iter().cloned().collect())
+    }
+    async fn block_between(&self, other: &str) -> Result<bool> {
+        if other == self.user_id || other.is_empty() {
+            return Err("Choose another person.".into());
+        }
+        if other == "local:Offline" {
+            return Err("Status unavailable".into());
+        }
+        Ok(self.blocked.lock().unwrap().contains(other))
+    }
+    async fn set_blocked(&self, other: &str, blocked: bool) -> Result<()> {
+        if other == self.user_id || other.is_empty() || other == "local:Unavailable" {
+            return Err("Could not change this block.".into());
+        }
+        let mut list = self.blocked.lock().unwrap();
+        if blocked {
+            list.insert(other.into());
+        } else {
+            list.remove(other);
+        }
+        Ok(())
     }
     async fn quote(&self, id: &str, mid: &str) -> Option<Message> {
         self.with_thread(id, |t| Ok(t.messages.iter().find(|m| m.id == mid).cloned()))

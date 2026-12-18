@@ -163,6 +163,18 @@ impl ChatService for api::Session {
     async fn profile_details(&self, u: &str) -> Result<ProfileDetails> {
         self.viewer_profile(u).await
     }
+    fn supports_blocks(&self) -> bool {
+        true
+    }
+    async fn blocked_users(&self) -> Result<Vec<String>> {
+        self.blocks().await
+    }
+    async fn block_between(&self, other: &str) -> Result<bool> {
+        self.between(other).await
+    }
+    async fn set_blocked(&self, other: &str, blocked: bool) -> Result<()> {
+        self.change_block(other, blocked).await
+    }
     async fn delete(&self, id: &str, mid: &str) -> Result<()> {
         self.erase(id, mid).await
     }

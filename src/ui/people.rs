@@ -1,5 +1,5 @@
 use super::*;
-use chat_service::Reply;
+use chat_service::{Reply, User};
 use iced::widget::column;
 
 impl App {
@@ -284,6 +284,7 @@ impl App {
         let (title, body): (&str, View<'_>) = match which {
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
             Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
+            Panel::Safety(dialog) => self.safety_dialog(id, dialog, p),
             Panel::Info(i) => {
                 let rail = crate::motion::slide(opaque(self.info_rail(id, *i, p)), 1. - t);
                 return opaque(
@@ -447,6 +448,15 @@ impl App {
                         .padding(10)
                         .on_press(Msg::Desk(Cmd::Dm(id, u.clone()))),
                     );
+                    if self.active.service.supports_blocks() {
+                        profile = profile.push(action(
+                            "Block or unblock",
+                            Msg::Safety(safety::Op::Open(id, Some(u.clone()))),
+                            p,
+                        ));
+                    }
+                    profile =
+                        profile.push(action("Report contact", Msg::Safety(safety::Op::Report), p));
                     profile = profile.push(
                         button(row![icon("M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M16 4a4 4 0 0 1 0 7M18 14q4 1 4 7",p.blue,17.,false),text(label).size(14).color(p.blue)].spacing(7).align_y(Center))
                             .padding(8)
@@ -668,6 +678,146 @@ impl App {
                     .style(panel(Color::from_rgba(0., 0., 0., 0.48 * t), 0.)),
             )
             .on_press(Msg::Desk(Cmd::Close)),
+        )
+    }
+    fn safety_dialog(
+        &self,
+        id: Id,
+        dialog: &safety::Dialog,
+        p: Colors,
+    ) -> (&'static str, View<'static>) {
+        use safety::Op;
+        let mut body = column![].spacing(12).width(Fill);
+        let title = if let Some(u) = &dialog.person {
+            body = body.push(
+                text(clip(&u.name, 60))
+                    .size(19)
+                    .font(font(true))
+                    .color(p.ink),
+            );
+            "Contact safety"
+        } else {
+            "Blocked contacts"
+        };
+        if self.desktop.block_write.is_some() {
+            body = body.push(text("Updating block…").color(p.muted));
+        } else {
+            match &dialog.status {
+                None => body = body.push(text("Checking blocks…").color(p.muted)),
+                Some(Err(err)) => {
+                    body = body
+                        .push(text(err.clone()).size(14).color(p.ink))
+                        .push(action(
+                            "Check again",
+                            Msg::Safety(Op::Open(id, dialog.person.clone())),
+                            p,
+                        ));
+                }
+                Some(Ok(status)) => {
+                    if let Some(blocked) = dialog.blocked() {
+                        let label = if blocked { "Unblock" } else { "Block" };
+                        let state = if blocked {
+                            "You blocked this contact."
+                        } else if status.between == Some(true) {
+                            "A block exists between these accounts. This contact is not on your block list."
+                        } else {
+                            "You haven’t blocked this contact."
+                        };
+                        body=body.push(text(state).size(14).color(p.ink))
+                            .push(text("Blocking stops this person from sending you direct messages. You can still see each other in shared groups. Group membership and bans stay unchanged.").size(14).color(p.muted));
+                        if status.between.is_none() && !dialog.confirm {
+                            body = body
+                                .push(
+                                    text("Only your block list could be checked.")
+                                        .size(13)
+                                        .color(p.muted),
+                                )
+                                .push(action(
+                                    "Check again",
+                                    Msg::Safety(Op::Open(id, dialog.person.clone())),
+                                    p,
+                                ));
+                        }
+                        if dialog.confirm {
+                            body = body
+                                .push(
+                                    text(if blocked {
+                                        "Remove this contact from your block list?"
+                                    } else {
+                                        "Add this contact to your block list?"
+                                    })
+                                    .size(15)
+                                    .font(font(true))
+                                    .color(p.ink),
+                                )
+                                .push(
+                                    row![
+                                        action("Cancel", Msg::Safety(Op::Review(false)), p),
+                                        space().width(Fill),
+                                        container(manage::primary(
+                                            &format!("Confirm {}", label.to_lowercase()),
+                                            Some(Msg::Safety(Op::Apply)),
+                                            p,
+                                            !blocked
+                                        ))
+                                        .width(150)
+                                    ]
+                                    .align_y(Center),
+                                );
+                        } else {
+                            body = body.push(
+                                row![
+                                    action(label, Msg::Safety(Op::Review(true)), p),
+                                    action("Blocked contacts", Msg::Safety(Op::Open(id, None)), p)
+                                ]
+                                .spacing(4),
+                            );
+                        }
+                    } else if status.list.is_empty() {
+                        body = body.push(text("No blocked contacts").color(p.muted));
+                    } else {
+                        for uid in &status.list {
+                            let person = self
+                                .chats
+                                .iter()
+                                .find(|c| c.peer.as_ref() == Some(uid))
+                                .map(|c| User {
+                                    id: uid.clone(),
+                                    name: c.name.clone(),
+                                    photo: c.photo.clone(),
+                                })
+                                .unwrap_or_else(|| User {
+                                    id: uid.clone(),
+                                    name: format!("User {uid}"),
+                                    photo: None,
+                                });
+                            body = body.push(self.person_row(
+                                id,
+                                &person.name,
+                                person.photo.as_deref(),
+                                false,
+                                Msg::Safety(Op::Open(id, Some(person.clone()))),
+                                p,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if !dialog.confirm {
+            body=body.push(line(p)).push(text("To report a person, message or group, follow the steps in GroupMe. Nothing is submitted here.").size(13).color(p.muted))
+            .push(action("GroupMe reporting instructions ↗",Msg::Safety(Op::Report),p));
+        }
+        (
+            title,
+            container(
+                scrollable(body.padding([0, 6]))
+                    .height(iced::Length::Shrink)
+                    .direction(rail_direction())
+                    .style(rail_style),
+            )
+            .max_height(340)
+            .into(),
         )
     }
     pub(super) fn member_button(&self, id: Id, i: usize, p: Colors) -> View<'static> {

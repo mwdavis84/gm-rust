@@ -336,6 +336,7 @@ impl Default for LocalService {
                 visibility: "major".into(),
             }),
             threads: Mutex::new(threads),
+            blocked: Default::default(),
             photos: Default::default(),
         }
     }
