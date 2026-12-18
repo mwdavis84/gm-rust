@@ -142,6 +142,8 @@ pub struct Layout {
     #[serde(default)]
     pub alerts: alerts::Settings,
     pins: Vec<String>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub backgrounds: HashMap<String, appearance::Backdrop>,
     folders: HashMap<String, Folder>,
     archived: HashMap<String, (Option<String>, i64)>,
 }

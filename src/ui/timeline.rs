@@ -70,7 +70,7 @@ impl App {
                         .then_some((&self.active.me.name, &self.active.me.photo)),
                     day(j),
                     c.boundary.as_ref() == Some(&e.id),
-                    self.dark,
+                    (self.dark, self.look, self.backdrop(i).is_some()),
                     self.scale(id).to_bits(),
                 ))
             }),

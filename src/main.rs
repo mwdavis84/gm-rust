@@ -85,6 +85,7 @@ fn main() -> iced::Result {
         App::view,
     )
     .title(App::title)
+    .scale_factor(|app: &App, _| app.look.zoom())
     .subscription(App::subscription)
     .theme(|app: &App, _| {
         if app.dark {

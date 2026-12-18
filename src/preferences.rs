@@ -10,6 +10,7 @@ use std::{
 #[serde(default)]
 pub struct Preferences {
     pub dark: Option<bool>,
+    pub appearance: crate::app::appearance::Options,
     size: Option<[f32; 2]>,
     position: Option<[f32; 2]>,
     maximized: bool,

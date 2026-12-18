@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod alerts;
+pub mod appearance;
 pub mod calendar;
 pub mod campus;
 mod chat;
@@ -124,7 +125,7 @@ pub enum Msg {
     Next(bool),
     First,
     Escape(Id),
-    ToggleTheme,
+    Appearance(Box<appearance::Op>),
     Pop,
     Draft(usize, String),
     Send(usize),
@@ -201,6 +202,9 @@ pub struct App {
     pub windows: HashMap<Id, usize>,
     pub current: usize,
     pub dark: bool,
+    pub look: appearance::Options,
+    pub system_dark: bool,
+    pub theme_override: Option<bool>,
     pub chats: Vec<Chat>,
     pub search: String,
     pub active: Account,
@@ -320,6 +324,11 @@ impl App {
         }
         Subscription::batch([
             window::close_events().map(Msg::Closed),
+            if self.preferences.is_some() {
+                iced::system::theme_changes().map(appearance::system)
+            } else {
+                Subscription::none()
+            },
             self.feed(),
             self.activity_subscription(),
             if std::iter::once(self.current)
@@ -382,7 +391,8 @@ impl App {
         if self.welcome
             && !matches!(
                 &msg,
-                Msg::Welcome(_)
+                Msg::Appearance(_)
+                    | Msg::Welcome(_)
                     | Msg::Legal(_)
                     | Msg::Agree(_)
                     | Msg::Login
@@ -405,6 +415,35 @@ impl App {
             return Task::none();
         }
         match msg {
+            Msg::Appearance(op) => return self.appearance_action(*op),
+            Msg::Escape(id)
+                if self
+                    .desktop
+                    .appearance
+                    .as_ref()
+                    .is_some_and(|d| d.window == id) =>
+            {
+                if self
+                    .desktop
+                    .appearance
+                    .as_mut()
+                    .unwrap()
+                    .selector
+                    .take()
+                    .is_some()
+                {
+                    return Task::none();
+                }
+                return self.appearance_action(appearance::Op::Close);
+            }
+            Msg::Next(_)
+            | Msg::Find(_)
+            | Msg::Pop
+            | Msg::Suggest(..)
+            | Msg::KeyMenu(_)
+            | Msg::Drop(..)
+            | Msg::View(viewer::Action::Paste(_))
+                if self.desktop.appearance.is_some() => {}
             Msg::Escape(id) if self.confirm_logout && id == self.main => {
                 self.confirm_logout = false
             }
@@ -741,6 +780,7 @@ impl App {
                     let _ = self.desktop_action(Command::Size(id, s.width));
                 }
                 if self.preferences.is_some() {
+                    let point = appearance::window_position(size, point, self.look.zoom());
                     return window::is_maximized(id)
                         .map(move |max| Msg::Remember(size, point, max));
                 }
@@ -789,13 +829,7 @@ impl App {
             Msg::Find(source) => return self.find_chat(source),
             Msg::First => return self.first_chat(),
             Msg::Next(backward) => return self.next_chat(backward),
-            Msg::ToggleTheme => {
-                self.dark = !self.dark;
-                if let Some(p) = &mut self.preferences {
-                    p.dark = Some(self.dark);
-                    p.save();
-                }
-            }
+
             Msg::Pop if self.desktop.open && !self.chats.is_empty() => return self.pop_out(),
             Msg::Draft(i, value) if self.active.caps.send => {
                 self.draft_activity(i, &value);

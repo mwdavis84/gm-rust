@@ -80,7 +80,6 @@ impl App {
     pub(super) fn window_closed(&mut self, id: Id) -> Task<Msg> {
         if id == self.main {
             if let Some(p) = &mut self.preferences {
-                p.dark = Some(self.dark);
                 p.save();
                 self.organization.save();
             }
@@ -92,6 +91,9 @@ impl App {
             self.desktop.panel = None
         }
         self.fx.clear(id);
+        if matches!(&self.desktop.appearance,Some(d) if d.window==id) {
+            let _ = self.appearance_action(appearance::Op::Close);
+        }
         self.fx.unfocused.remove(&id);
         self.fx.offsets.borrow_mut().retain(|(w, _), _| *w != id);
         self.fx.pointers.borrow_mut().remove(&id);
@@ -202,7 +204,12 @@ impl App {
         if let Some((&id, _)) = self.windows.iter().find(|&(_, i)| *i == self.current) {
             return window::gain_focus(id);
         }
-        let (id, open) = branding::open(settings(false));
+        let mut pop = settings(false);
+        if let Some(min) = &mut pop.min_size {
+            min.width *= self.look.zoom();
+            min.height *= self.look.zoom();
+        }
+        let (id, open) = branding::open(pop);
         self.windows.insert(id, self.current);
         let open = open.then(move |id| window::scale_factor(id).map(move |s| Msg::Scale(id, s)));
         if self.chats[self.current].unread > 0 {

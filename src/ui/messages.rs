@@ -325,7 +325,11 @@ impl App {
             mouse_area(
                 container(rows.push(body))
                     .clip(true)
-                    .padding(iced::Padding::default().bottom(19))
+                    .padding(iced::Padding::default().bottom(if self.look.compact {
+                        7
+                    } else {
+                        19
+                    }))
                     .width(Fill),
             )
             .on_right_press(Msg::Menu(id, e.id.clone(), e.menu_text())),

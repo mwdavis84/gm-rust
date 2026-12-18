@@ -7,6 +7,7 @@ mod choices;
 mod conversation;
 mod inbox;
 mod invites;
+mod looks;
 mod manage;
 mod message_search;
 mod messages;
@@ -322,7 +323,7 @@ fn action(label: &str, msg: Msg, p: Colors) -> View<'static> {
 
 impl App {
     pub fn view(&self, id: Id) -> View<'_> {
-        let p = Colors::new(self.dark);
+        let p = self.palette();
         let confirm = id == self.main && self.confirm_logout;
         if self.welcome || (id == self.main && self.legal.is_some()) {
             let base = tab::layer(id, self.welcome_view(p), !confirm);
@@ -407,7 +408,9 @@ impl App {
             empty()
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
-        let modal = confirm
+        let appearance = d.appearance.as_ref().filter(|e| e.window == id);
+        let modal = appearance.is_some()
+            || confirm
             || (id == self.main && d.calendar.open)
             || self.layers.open(id)
             || dialog
@@ -440,6 +443,11 @@ impl App {
         }
         if confirm {
             return scene.push(welcome::sign_out(id, p)).into();
+        }
+        if let Some(dialog) = appearance {
+            return scene
+                .push(tab::layer(id, self.appearance_card(dialog, p), true))
+                .into();
         }
         if let Some((window, target)) = &self.picker
             && id == *window
@@ -504,7 +512,7 @@ impl App {
                     key: Box::new(move |j| {
                         hash((
                             &reaction.users[j],
-                            self.dark,
+                            (self.dark, self.look),
                             c.revision,
                             c.members.is_some(),
                             c.loading_members,
