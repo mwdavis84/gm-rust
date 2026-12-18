@@ -439,6 +439,12 @@ pub trait ChatService: Send + Sync {
     async fn contacts(&self) -> Result<Vec<User>> {
         Err("Contacts unavailable".into())
     }
+    async fn join_requests(&self, id: &str) -> Result<Vec<JoinRequest>> {
+        self.group_info(id)
+            .await?
+            .actionable_requests
+            .ok_or("Join requests unavailable".into())
+    }
     async fn former(&self, _id: &str) -> Result<Vec<Member>> {
         Err("Former members unavailable".into())
     }

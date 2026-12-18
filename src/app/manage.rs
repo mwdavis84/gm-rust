@@ -1,6 +1,6 @@
 use super::desktop::Panel;
 use super::*;
-use chat_service::{GroupChange, Member};
+use chat_service::{Admission, GroupChange, JoinRequest, Member};
 use std::time::Instant;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -10,12 +10,17 @@ pub enum Page {
     Former,
     Banned,
     Invite,
+    Admission,
+    Requests,
     Settings,
     Personal,
     Transfer,
     Actions,
 }
 impl Page {
+    pub fn access(self) -> bool {
+        matches!(self, Self::Admission | Self::Requests)
+    }
     pub fn inactive(self) -> bool {
         matches!(self, Self::Former | Self::Banned)
     }
@@ -33,6 +38,9 @@ pub enum Field {
 #[derive(Default)]
 pub struct Management {
     pub page: Page,
+    pub policy: Option<(Admission, Admission)>,
+    pub requests: Vec<JoinRequest>,
+    pub chosen: Vec<JoinRequest>,
     pub name: Option<String>,
     pub topic: Option<String>,
     pub nickname: Option<String>,
@@ -91,6 +99,9 @@ impl Management {
 pub enum Edit {
     Open(Id, usize, Page),
     Go(Page),
+    Policy(Admission, Admission),
+    RequestsLoaded(u64, u64, Result<Vec<JoinRequest>, String>),
+    Choose(JoinRequest),
     Input(Field, String),
     Pick,
     ClearPhoto,
@@ -111,7 +122,9 @@ impl App {
             .details
             .as_ref()
             .is_some_and(|g| g.admin(&self.active.me.id));
-        if page.inactive() && !elevated {
+        let retry =
+            !opening && page.access() && self.desktop.manage.page == page && c.members.is_none();
+        if (page.inactive() || page.access()) && !elevated && !retry {
             return Task::none();
         }
         if page == Page::Invite
@@ -154,6 +167,20 @@ impl App {
             self.desktop.panel = Some((id, Panel::Members(i), Instant::now()));
         }
         let serial = form.generation;
+        if page.access() {
+            let key = c.id.clone();
+            let svc = self.active.service.clone();
+            let pending = if page == Page::Requests {
+                form.loading = true;
+                Task::perform(async move { svc.join_requests(&key).await }, move |r| {
+                    Msg::Manage(Edit::RequestsLoaded(epoch, serial, r))
+                })
+            } else {
+                Task::none()
+            };
+            self.chats[i].members = None;
+            return Task::batch([pending, self.roster(i)]);
+        }
         if page == Page::Invite && form.people.is_none() {
             form.loading = true;
             let svc = self.active.service.clone();
@@ -206,11 +233,33 @@ impl App {
             if let Err(err) = result {
                 if active {
                     let f = &mut self.desktop.manage;
+                    if f.page.access() {
+                        f.chosen.clear();
+                        f.requests.clear();
+                        f.policy = None;
+                    }
                     f.error = err;
                     f.former = None;
                     f.selected.clear()
                 } else {
                     c.notice = err
+                }
+                return self.roster(i);
+            }
+            if active && self.desktop.manage.page.access() {
+                let f = &mut self.desktop.manage;
+                f.policy = None;
+                f.requests.clear();
+                f.chosen.clear();
+                if f.page == Page::Requests {
+                    f.loading = true;
+                    let svc = self.active.service.clone();
+                    let key = c.id.clone();
+                    let pending =
+                        Task::perform(async move { svc.join_requests(&key).await }, move |r| {
+                            Msg::Manage(Edit::RequestsLoaded(epoch, serial, r))
+                        });
+                    return Task::batch([self.roster(i), pending]);
                 }
                 return self.roster(i);
             }
@@ -249,8 +298,33 @@ impl App {
         }
         let f = &mut self.desktop.manage;
         let serial = f.generation;
+        if f.page.access()
+            && (c.loading_members || c.members.is_none())
+            && matches!(edit, Approve | Review(_) | Choose(_) | Policy(..))
+        {
+            return Task::none();
+        }
         match edit {
-            Go(page) if f.confirm.is_none() => return self.manage_page(id, i, page, false),
+            Go(page) if f.confirm.is_none() || (f.page.access() && c.members.is_none()) => {
+                return self.manage_page(id, i, page, false);
+            }
+            Policy(before, after) if f.page == Page::Admission => f.policy = Some((before, after)),
+            RequestsLoaded(e, n, result)
+                if epoch == e && serial == n && f.page == Page::Requests =>
+            {
+                f.loading = false;
+                match result {
+                    Ok(list) => f.requests = list,
+                    Err(e) => f.error = e,
+                }
+            }
+            Choose(r) if f.page == Page::Requests && f.requests.contains(&r) => {
+                if let Some(pos) = f.chosen.iter().position(|item| item == &r) {
+                    f.chosen.remove(pos);
+                } else {
+                    f.chosen.push(r)
+                }
+            }
             Input(field, text) => match field {
                 Field::Name => f.name = Some(text),
                 Field::Topic => f.topic = Some(text),

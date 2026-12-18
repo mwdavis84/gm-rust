@@ -719,6 +719,101 @@ async fn account_profile_updates_only_changed_fields_and_preserves_last_confirme
 }
 
 #[tokio::test]
+async fn admission_patches_one_dimension_and_verifies_readback() {
+    use chat_service::GroupChange::Admission;
+    let hidden = (
+        "groups/1",
+        200,
+        r#"{"response":{"visibility":"hidden","max_members":500,"locations":[{"locality":"Asheville"}],"group_category":"Outdoors","requires_approval":false,"show_join_question":false,"members":[{"id":"500","user_id":"42","roles":["admin"]}]}}"#,
+    );
+    let visible = (
+        "groups/1",
+        200,
+        r#"{"response":{"visibility":"searchable","requires_approval":false,"show_join_question":false,"members":[{"id":"500","user_id":"42","roles":["admin"]}]}}"#,
+    );
+    let approval = (
+        "groups/1",
+        200,
+        r#"{"response":{"visibility":"searchable","requires_approval":true,"show_join_question":true,"join_question":{"text":"Why?"},"members":[{"id":"500","user_id":"42","roles":["admin"]}]}}"#,
+    );
+    let (s, worker) = fixture(vec![
+        PROFILE,
+        hidden,
+        hidden,
+        (
+            r#"POST groups/1/update|{"visibility":"searchable"}"#,
+            200,
+            "{}",
+        ),
+        visible,
+        visible,
+        (
+            r#"POST groups/1/update|{"requires_approval":true,"show_join_question":true,"join_question":{"type":"join_reason/questions/text","text":"Why?"}}"#,
+            200,
+            "{}",
+        ),
+        approval,
+        approval,
+        (r#"POST groups/1/update|{"visibility":"hidden"}"#, 403, "{}"),
+        approval,
+        (
+            "groups/1/pending_memberships",
+            200,
+            r#"{"response":{"pending_memberships":[{"id":"502","user":{"id":"47","name":"Kai"},"join_reason":{"answer":{"response":"Hiking"}},"mutual_groups_count":2}]}}"#,
+        ),
+        ORDINARY,
+    ]);
+    s.profile().await.unwrap();
+    let g = s.group_info("1").await.unwrap();
+    assert_eq!(g.locations, ["Asheville"]);
+    assert_eq!(g.limit, Some(500));
+    assert_eq!(g.category.as_deref(), Some("Outdoors"));
+    let mut public = g.admission.clone();
+    public.searchable = Some(true);
+    s.change_group(
+        "1",
+        Admission {
+            before: g.admission,
+            after: public.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut restricted = public.clone();
+    restricted.approval = Some(true);
+    restricted.ask = Some(true);
+    restricted.question = "Why?".into();
+    s.change_group(
+        "1",
+        Admission {
+            before: public,
+            after: restricted.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut private = restricted.clone();
+    private.searchable = Some(false);
+    assert!(
+        s.change_group(
+            "1",
+            Admission {
+                before: restricted,
+                after: private
+            }
+        )
+        .await
+        .unwrap_err()
+        .contains("403")
+    );
+    let list = s.join_requests("1").await.unwrap();
+    assert_eq!(list[0].answer.as_deref(), Some("Hiking"));
+    assert_eq!(list[0].mutuals, Some(2));
+    assert!(s.join_requests("1").await.is_err());
+    worker.join().unwrap();
+}
+
+#[tokio::test]
 async fn group_pictures_settings_and_personal_profile_are_distinct() {
     use chat_service::GroupChange as C;
     let photo = (

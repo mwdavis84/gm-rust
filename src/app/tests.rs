@@ -1341,6 +1341,125 @@ async fn group_management_is_scoped_and_requires_explicit_confirmation() {
     assert!(app.active.service.group_info(&group).await.is_err());
 }
 #[tokio::test]
+async fn admission_refresh_failure_blocks_cached_changes() {
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let before = app.chats[0].details.as_ref().unwrap().admission.clone();
+    let mut after = before.clone();
+    after.searchable = Some(true);
+    let review = || {
+        Msg::Manage(E::Review(Box::new(chat_service::GroupChange::Admission {
+            before: before.clone(),
+            after: after.clone(),
+        })))
+    };
+    let _pending = app.update(Msg::Manage(E::Open(main, 0, Page::Admission)));
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    let epoch = app.epoch;
+    dispatch(
+        &mut app,
+        Msg::Members(epoch, 0, Err("Access denied".into())),
+    )
+    .await;
+    let _ = app.view(main);
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_none());
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Admission))).await;
+    dispatch(&mut app, review()).await;
+    assert!(app.desktop.manage.confirm.is_some());
+    let other = app
+        .chats
+        .iter()
+        .find(|c| c.group && c.id != app.chats[0].id && c.id != app.chats[2].id)
+        .unwrap();
+    assert!(app.active.service.join_requests(&other.id).await.is_err());
+}
+#[tokio::test]
+async fn admission_and_join_requests_recheck_memberships_and_refresh() {
+    use chat_service::GroupChange as C;
+    use manage::{Edit as E, Page};
+    let mut app = local().await;
+    let main = app.main;
+    let key = app.chats[0].id.clone();
+    let review = |change| Msg::Manage(E::Review(Box::new(change)));
+    dispatch(&mut app, Msg::Manage(E::Open(main, 0, Page::Admission))).await;
+    let before = app.chats[0].details.as_ref().unwrap().admission.clone();
+    let mut after = before.clone();
+    after.searchable = Some(true);
+    dispatch(
+        &mut app,
+        Msg::Manage(E::Policy(before.clone(), after.clone())),
+    )
+    .await;
+    let _ = app.view(main);
+    dispatch(
+        &mut app,
+        review(C::Admission {
+            before,
+            after: after.clone(),
+        }),
+    )
+    .await;
+    assert!(app.desktop.manage.confirm.is_some());
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert_eq!(app.chats[0].details.as_ref().unwrap().admission, after);
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Requests))).await;
+    let requests = app.desktop.manage.requests.clone();
+    assert_eq!(requests.len(), 2);
+    for r in &requests {
+        dispatch(&mut app, Msg::Manage(E::Choose(r.clone()))).await;
+    }
+    assert_eq!(app.desktop.manage.chosen.len(), 2);
+    let _ = app.view(main);
+    dispatch(
+        &mut app,
+        review(C::Decide {
+            requests: requests.clone(),
+            approve: true,
+        }),
+    )
+    .await;
+    app.active
+        .service
+        .change_group(
+            &key,
+            C::Decide {
+                requests: vec![requests[0].clone()],
+                approve: false,
+            },
+        )
+        .await
+        .unwrap();
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert!(app.desktop.manage.error.contains("pending"));
+    assert!(
+        app.chats[0]
+            .details
+            .as_ref()
+            .unwrap()
+            .find(&requests[1].user.id)
+            .is_none()
+    );
+    dispatch(&mut app, Msg::Manage(E::Go(Page::Requests))).await;
+    assert_eq!(app.desktop.manage.requests, requests[1..]);
+    dispatch(
+        &mut app,
+        review(C::Decide {
+            requests: requests[1..].to_vec(),
+            approve: true,
+        }),
+    )
+    .await;
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    assert!(app.desktop.manage.requests.is_empty());
+    let g = app.chats[0].details.as_ref().unwrap();
+    assert!(g.find(&requests[0].user.id).is_none());
+    assert!(g.find(&requests[1].user.id).is_some());
+}
+
+#[tokio::test]
 async fn joined_rows_expand_and_deletion_notices_target_the_original() {
     use chat_service::{Live, MessageKind as K};
     let mut app = local().await;

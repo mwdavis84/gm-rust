@@ -202,6 +202,9 @@ impl ChatService for api::Session {
     async fn contacts(&self) -> Result<Vec<User>> {
         self.book().await
     }
+    async fn join_requests(&self, id: &str) -> Result<Vec<chat_service::JoinRequest>> {
+        self.pending_memberships(id).await
+    }
     async fn former(&self, id: &str) -> Result<Vec<Member>> {
         self.inactive(id).await
     }

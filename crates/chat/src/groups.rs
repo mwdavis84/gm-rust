@@ -21,12 +21,71 @@ pub struct Member {
     pub role: Role,
     pub status: Status,
 }
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Admission {
+    pub searchable: Option<bool>,
+    pub approval: Option<bool>,
+    pub ask: Option<bool>,
+    pub question: String,
+    pub campus: bool,
+}
+impl Admission {
+    pub fn audience(&self) -> String {
+        let visibility = if self.campus {
+            "Campus rules apply. Check visibility in GroupMe."
+        } else {
+            match self.searchable {
+                Some(true) => "Anyone can find this group in Discover.",
+                Some(false) => "Hidden from Discover. Existing invite links may still work.",
+                None => "Discovery audience unavailable.",
+            }
+        };
+        let join = match self.approval {
+            Some(true) if self.ask == Some(true) => {
+                "Joining requires an answer and admin approval."
+            }
+            Some(true) => "Joining requires admin approval.",
+            Some(false) => "People with access can join without approval.",
+            None => "Admission rules unavailable.",
+        };
+        format!("{visibility} {join}")
+    }
+    fn valid_edit(&self, next: &Self) -> bool {
+        let question_changed = self.question != next.question;
+        let ask_changed = self.ask != next.ask;
+        let visibility_changed = self.searchable != next.searchable;
+        self != next
+            && self.campus == next.campus
+            && !(visibility_changed && self.campus)
+            && self.searchable.is_some() == next.searchable.is_some()
+            && self.approval.is_some() == next.approval.is_some()
+            && self.ask.is_some() == next.ask.is_some()
+            && (!ask_changed || next.approval == Some(true))
+            && (!question_changed
+                || (next.approval == Some(true)
+                    && next.ask == Some(true)
+                    && !next.question.trim().is_empty()))
+    }
+}
+#[derive(Clone, PartialEq, Debug)]
+pub struct JoinRequest {
+    pub membership: String,
+    pub user: User,
+    pub answer: Option<String>,
+    pub mutuals: Option<usize>,
+}
 #[derive(Clone, Default)]
 pub struct GroupInfo {
     pub name: String,
     pub topic: String,
     pub photo: Option<String>,
     pub members: Vec<Member>,
+    pub admission: Admission,
+    pub locations: Vec<String>,
+    pub category: Option<String>,
+    pub limit: Option<u64>,
+    // Only services supporting decisions populate this verified snapshot.
+    pub actionable_requests: Option<Vec<JoinRequest>>,
     pub open: bool,
     pub announcement: bool,
     pub self_delete: Option<bool>,
@@ -41,6 +100,14 @@ pub enum MemberAction {
 }
 #[derive(Clone)]
 pub enum GroupChange {
+    Admission {
+        before: Admission,
+        after: Admission,
+    },
+    Decide {
+        requests: Vec<JoinRequest>,
+        approve: bool,
+    },
     Details {
         name: Option<String>,
         topic: Option<String>,
@@ -99,6 +166,29 @@ impl GroupInfo {
             return Err("You’re no longer an active member.".into());
         };
         let allowed = match change {
+            Admission { before, after } => {
+                if before != &self.admission {
+                    return Err("Admission settings have changed. Refresh before editing.".into());
+                }
+                self.admin(uid) && before.valid_edit(after)
+            }
+            Decide { requests, .. } => {
+                let mut seen = std::collections::HashSet::new();
+                if requests.is_empty()
+                    || requests.iter().any(|r| {
+                        r.membership.is_empty()
+                            || !seen.insert(&r.membership)
+                            || self.find(&r.user.id).is_some()
+                            || !self
+                                .actionable_requests
+                                .as_ref()
+                                .is_some_and(|list| list.contains(r))
+                    })
+                {
+                    return Err("Request changed or no longer pending. Refresh the list.".into());
+                }
+                self.admin(uid)
+            }
             Details {
                 name,
                 topic,
@@ -157,6 +247,29 @@ mod tests {
             role,
             status: Status::Active,
         }
+    }
+    #[test]
+    fn admission_rejects_unknown_campus_and_stale_changes() {
+        let mut g = GroupInfo {
+            members: vec![member("o", Role::Owner), member("m", Role::Member)],
+            open: true,
+            ..Default::default()
+        };
+        let change = |g: &GroupInfo| GroupChange::Admission {
+            before: g.admission.clone(),
+            after: Admission {
+                searchable: Some(true),
+                ..g.admission.clone()
+            },
+        };
+        assert!(g.validate("o", &change(&g)).is_err());
+        g.admission.searchable = Some(false);
+        let candidate = change(&g);
+        assert!(g.validate("m", &candidate).is_err());
+        assert!(g.validate("o", &candidate).is_ok());
+        g.admission.campus = true;
+        assert!(g.validate("o", &candidate).is_err());
+        assert!(g.validate("o", &change(&g)).is_err());
     }
     #[test]
     fn permissions_are_target_specific() {

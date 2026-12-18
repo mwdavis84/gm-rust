@@ -1,4 +1,5 @@
 use super::*;
+mod admission;
 use crate::app::manage::{Edit, Field, Page};
 use chat_service::{
     GroupChange as Change, GroupInfo, Member, MemberAction as Act, Role, Status, User,
@@ -96,6 +97,36 @@ fn field(label: &str, value: &str, key: Field, p: Colors) -> View<'static> {
 }
 fn confirm(change: &Change, g: &GroupInfo, p: Colors) -> View<'static> {
     let (name, description, danger) = match change {
+        Change::Admission { after, .. } => (
+            "Save access settings",
+            format!(
+                "Change access to “{}”? {}{}",
+                g.name,
+                after.audience(),
+                if after.approval == Some(true) && after.ask == Some(true) {
+                    format!("\nJoin question · {}", after.question)
+                } else {
+                    String::new()
+                }
+            ),
+            after.searchable == Some(true) || after.approval == Some(false),
+        ),
+        Change::Decide { approve, requests } => {
+            let verb = if *approve { "Approve" } else { "Decline" };
+            (
+                verb,
+                format!(
+                    "{verb} requests to join “{}” from {}?",
+                    g.name,
+                    requests
+                        .iter()
+                        .map(|r| r.user.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                !*approve,
+            )
+        }
         Change::Delete => (
             "Delete group",
             format!("Delete “{}” for everyone? This cannot be undone.", g.name),
@@ -314,6 +345,16 @@ impl App {
                     false,
                 ))
                 .push(link("Members", go(Page::People), p, false));
+            if g.admin(uid) {
+                form = form
+                    .push(link(
+                        "Visibility and admission",
+                        go(Page::Admission),
+                        p,
+                        false,
+                    ))
+                    .push(link("Join requests", go(Page::Requests), p, false));
+            }
             if g.owner(uid) {
                 form = form
                     .push(link("Transfer ownership", go(Page::Transfer), p, false))
@@ -426,6 +467,8 @@ impl App {
         let c = &self.chats[i];
         let uid = &self.active.me.id;
         let title = match f.page {
+            Page::Admission => "Visibility and admission",
+            Page::Requests => "Join requests",
             Page::Settings => "Group settings",
             Page::Personal => "My group profile",
             Page::People | Page::Former | Page::Banned => "Members",
@@ -433,7 +476,7 @@ impl App {
             Page::Transfer => "Transfer ownership",
             Page::Actions => "Manage member",
         };
-        if c.admin_busy || c.loading_members && c.details.is_none() {
+        if c.admin_busy || c.loading_members && (c.details.is_none() || f.page.access()) {
             return (
                 title,
                 text(if c.admin_busy {
@@ -442,6 +485,22 @@ impl App {
                     "Loading group…"
                 })
                 .color(p.muted)
+                .into(),
+            );
+        }
+        if f.page.access() && c.members.is_none() {
+            let message = if c.notice.is_empty() {
+                "Couldn’t verify current group access."
+            } else {
+                &c.notice
+            };
+            return (
+                title,
+                column![
+                    text(message.to_owned()).color(p.muted),
+                    action("Retry", go(f.page), p)
+                ]
+                .spacing(10)
                 .into(),
             );
         }
@@ -457,6 +516,9 @@ impl App {
                 .into(),
             );
         };
+        if f.page.access() && !g.admin(uid) {
+            return (title, text("Admin access required.").color(p.muted).into());
+        }
         if let Some(change) = &f.confirm {
             return ("Confirm change", confirm(change, g, p));
         }
@@ -474,6 +536,9 @@ impl App {
         }
         if !f.page.roster() && !f.error.is_empty() {
             body = body.push(text(f.error.clone()).color(p.ink).size(13))
+        }
+        if f.page.access() {
+            return (title, body.push(admission::view(f, g, uid, p)).into());
         }
         if matches!(f.page, Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))
