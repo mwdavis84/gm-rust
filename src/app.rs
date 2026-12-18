@@ -13,6 +13,7 @@ pub mod planning;
 pub mod presence;
 mod preview;
 pub mod profile;
+pub mod recipient;
 mod roster;
 mod sending;
 mod session;
@@ -74,6 +75,7 @@ pub enum Msg {
     AccountEdit(profile::Edit),
     Calendar(Box<calendar::Op>),
     Manage(manage::Edit),
+    Recipient(recipient::Edit),
     Desk(Command),
     Tab(Id, bool),
     Done,
@@ -444,6 +446,7 @@ impl App {
             {
                 self.desktop.planner.confirm = false
             }
+            Msg::Recipient(edit) => return self.recipient_action(edit),
             Msg::Manage(edit) => return self.manage(edit),
             Msg::Campus(op) => return self.campus(*op),
             Msg::Escape(id)

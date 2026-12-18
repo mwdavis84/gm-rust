@@ -1,0 +1,9 @@
+# Direct messages
+
+Use the pencil icon above chat search to start a direct message. Search recent chats, contacts and members of groups you’ve opened. **Browse groups** loads a selected roster on demand. Choose a person or press Enter on the first match to open a thread. Opening it sends nothing.
+
+## Implementation and limits
+
+The [recipient picker](../../src/app/recipient.rs) requests contacts once per opening and combines them with recent peers and loaded rosters by user ID. Browsing a group reuses its roster request. The existing direct conversation action creates a local thread when needed. Only Send posts a message.
+
+[Back to the guide](../guide.md)
