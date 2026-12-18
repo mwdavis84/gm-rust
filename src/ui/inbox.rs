@@ -324,8 +324,8 @@ impl App {
             ),
             tool(
                 if self.dark { SUN } else { MOON },
-                "Switch theme",
-                Msg::ToggleTheme,
+                "Appearance",
+                appearance::msg(appearance::Op::Open(self.main, Some(self.current))),
                 p
             )
         ]
@@ -390,7 +390,7 @@ impl App {
                     hash((
                         self.epoch,
                         i,
-                        self.dark,
+                        (self.dark, self.look),
                         c.revision,
                         c.unread,
                         (

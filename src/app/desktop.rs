@@ -56,6 +56,7 @@ pub struct Desktop {
     pub planner: planning::Planner,
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
+    pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
     pub narrow: bool,
@@ -208,6 +209,7 @@ impl Desktop {
         self.calendar = Default::default();
         self.planner = Default::default();
         self.manage = Default::default();
+        self.appearance = None;
         self.open = false;
         self.transition = None;
         self.panel = None;

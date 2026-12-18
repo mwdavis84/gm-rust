@@ -231,6 +231,11 @@ impl App {
             Msg::View(Action::Gallery(id)),
         ));
         panel_body = panel_body.push(item(
+            PHOTO,
+            "Appearance",
+            appearance::msg(appearance::Op::Open(id, Some(i))),
+        ));
+        panel_body = panel_body.push(item(
             plans::CALENDAR,
             "Calendar",
             plans::browse(id, i, chat_service::Section::Calendar),

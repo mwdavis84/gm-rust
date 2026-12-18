@@ -91,7 +91,21 @@ impl App {
         if id == self.main && !compact {
             header = header.push(tool(CLOSE, "Close chat", Msg::Desk(Cmd::Back), p));
         }
-        let history = self.timeline(id, i, p);
+        let history = self.timeline(
+            id,
+            i,
+            if self.backdrop(i).is_some() {
+                self.over_background(p)
+            } else {
+                p
+            },
+        );
+        // The timeline must keep its widget state when a backdrop is set or reset.
+        let background: View<'static> = self
+            .backdrop(i)
+            .map(|bg| self.wallpaper(bg, p))
+            .unwrap_or_else(|| space().width(Fill).height(Fill).into());
+        let history = stack![background, history];
         let mut footer = column![].spacing(8);
         if self.desktop.seeking.contains_key(&id) {
             footer = footer.push(

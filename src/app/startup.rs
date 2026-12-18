@@ -28,6 +28,14 @@ impl App {
         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--compact") {
             initial.size = (600., 560.).into();
         }
+        let look = preferences
+            .as_ref()
+            .map(|p| p.appearance)
+            .unwrap_or_default();
+        if let Some(min) = &mut initial.min_size {
+            min.width *= look.zoom();
+            min.height *= look.zoom();
+        }
         let compact_header = initial.size.width < 805.;
         let wide = initial.size.width >= 1200.;
         let narrow = initial.size.width < 600.;
@@ -69,6 +77,9 @@ impl App {
             main,
             windows: HashMap::new(),
             current: 0,
+            look,
+            system_dark: true,
+            theme_override: preferences.as_ref().and_then(|p| p.dark),
             dark: preferences
                 .as_ref()
                 .and_then(|p| p.dark)
@@ -125,6 +136,19 @@ impl App {
                 window::scale_factor(id).map(move |s| Msg::Scale(id, s))
             }
         });
+        let mode = if app.preferences.is_some() {
+            iced::system::theme().map(appearance::system)
+        } else {
+            Task::none()
+        };
+        if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--appearance")
+            && !app.chats.is_empty()
+        {
+            app.preview_appearance();
+        }
+        let task = Task::batch([task, mode]);
         if capture && std::env::args().any(|a| a == "--catch-up") && !app.chats.is_empty() {
             app.chats[0].unread = 3;
             app.desktop
