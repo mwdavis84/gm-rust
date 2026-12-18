@@ -9,7 +9,11 @@ the network stalls.
 
 - Read the relevant section of the [architecture guide](docs/architecture.md)
   before changing a service, window or rendering path. Keep design explanations
-  there and update them when the implementation changes.
+  in the relevant [feature guide](docs/features/) alongside usage, service
+  limitations and fixture coverage. Create a focused page when needed.
+  Keep the guide and architecture overview for shared concepts and navigation.
+  Link new pages from the closest related page so independent PRs can add
+  features without all appending to the same index.
 - Use the [toolchain guide](docs/toolchain.md) for setup. Run
   `cargo run --locked --no-default-features` for a local session without the
   GroupMe adapter. The [fixture walkthrough](docs/guide.md) covers sample
@@ -17,6 +21,28 @@ the network stalls.
 - Windows is the primary tested platform. Keep macOS and Linux builds in mind.
   Check [Windows](docs/windows.md), [macOS](docs/macos.md) and
   [Linux](docs/linux.md) before assuming a native feature is available.
+
+## Sequence the work
+
+- Fetch main and the open PR heads before claiming a task. Check comments,
+  failing checks and blocked merges first. Finish those before opening more
+  work in the affected area.
+- Inspect the files and behaviors touched by each pending branch with
+  `git diff --stat origin/main...<head>`. Keep one open change per shared
+  flow, such as sending, group membership or timeline rendering. Sequence
+  dependent work after its prerequisite merges. A clean textual merge can
+  still combine incompatible state transitions.
+- Keep a structural migration in its own PR. Pause dependent changes until
+  it lands. Rebase outstanding branches in dependency order, moving each
+  feature into its new home and keeping both sides' regression tests. Check
+  for changed remote heads before publishing an authorized rebase. Use a
+  lease tied to the observed commit and stop if another writer advanced it.
+- Before pushing, run `./scripts/check-overlap.ps1 -Pending @('origin/other-branch')`
+  with the relevant fetched PR refs. It checks committed tips against main
+  and each pending branch without switching branches. Review shared paths
+  even when the script finds no conflict. Recheck after merges. If changes
+  repeatedly collide at the same insertion point, extract that responsibility
+  before continuing the queue.
 
 ## Change the right layer
 
@@ -39,6 +65,20 @@ For a new chat feature, follow the data from the service to the screen.
    Keep window-specific focus and layout in [desktop state](src/app/desktop.rs).
    Isolate OS calls behind a small interface or platform module. Provide a
    fallback or disable unavailable actions.
+
+### Keep changes local to a feature
+
+- Use a feature module under `src/app/` for state transitions and a matching
+  module under `src/ui/` for views. Keep the window shell, guard order and
+  routing in the roots. Add a typed action and delegate to the module for
+  multi-step operations. Keep preview setup out of production history handling.
+- Put endpoint-specific logic under `crates/groupme/src/api/`. Keep the
+  shared service contract small. Delegate substantial fixture behavior to
+  local modules, following `directory.rs` and `membership.rs`.
+- Add cases to the relevant [desktop suite](src/app/tests/) or
+  [adapter suite](crates/groupme/src/api/tests/), or beside the implementation.
+  Their parent test modules own shared fixture setup. During a file move,
+  compare test inventories and run all suites, including the local-only build.
 
 ## Protect responsiveness
 

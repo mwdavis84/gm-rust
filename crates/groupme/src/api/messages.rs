@@ -1,0 +1,341 @@
+use super::*;
+impl Post {
+    pub fn message(self, me: &str, default: &Icon) -> Message {
+        use chat_service::MessageKind as K;
+        let mut body = self.text.unwrap_or_default();
+        let event = self.event.unwrap_or_default();
+        let system = event["type"] == "message.deleted"
+            || self.system == Some(true)
+            || self.user_id.as_deref() == Some("system")
+            || self.sender_id.as_deref() == Some("system");
+        let kind = if self.deleted_at.is_some() {
+            K::Deleted
+        } else if let Some(key) = plans::reference(&event, &self.attachments) {
+            if event["type"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("calendar.event.user."))
+            {
+                K::PlanNotice(key)
+            } else {
+                K::Plan(key)
+            }
+        } else if system {
+            match event["type"].as_str() {
+                Some("message.deleted") => K::Deletion(
+                    event["data"]["message_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| event["data"]["message_id"].as_u64().map(|n| n.to_string()))
+                        .unwrap_or_default(),
+                ),
+                Some(
+                    "membership.announce.added"
+                    | "membership.announce.joined"
+                    | "membership.announce.rejoined",
+                ) => K::Joined,
+                Some("membership.notifications.exited") => K::Left,
+                Some("membership.notifications.removed") => K::Removed,
+                _ if body.to_ascii_lowercase().contains("deleted a message")
+                    || body.to_ascii_lowercase().contains("message was deleted") =>
+                {
+                    K::Deletion(String::new())
+                }
+                _ if body.ends_with(" joined the group")
+                    || body.ends_with(" joined the group.") =>
+                {
+                    K::Joined
+                }
+                _ if body.ends_with(" left the group") || body.ends_with(" left the group.") => {
+                    K::Left
+                }
+                _ => K::System,
+            }
+        } else {
+            K::Normal
+        };
+        let mut images = vec![];
+        let mut other_attachment = false;
+        let mut links = vec![];
+        let mut reply = None;
+        let mut mentions = vec![];
+        for item in self.attachments.iter().filter(|a| a.kind == "mentions") {
+            if let (Some(users), Some(loci)) = (&item.user_ids, &item.loci) {
+                for (id, &[start, len]) in users.iter().zip(loci) {
+                    if let Some(range) = unpack_locus(&body, start, len) {
+                        mentions.push(Mention {
+                            user_id: id.clone(),
+                            range,
+                        });
+                    }
+                }
+            }
+        }
+        for item in self.attachments {
+            match item.kind.as_str() {
+                "image" if item.url.is_some() || item.preview_url.is_some() => images.push(
+                    Media::Remote(original(item.url.or(item.preview_url).unwrap())),
+                ),
+                "video" if item.url.is_some() => images.push(Media::Video {
+                    url: item.url.unwrap(),
+                    preview: item.preview_url,
+                }),
+                "file" if item.file_id.is_some() => images.push(Media::File {
+                    source: chat_service::FileSource::Remote(item.file_id.unwrap()),
+                    name: item
+                        .name
+                        .or(item.title)
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| "Attachment".into()),
+                    size: item
+                        .size
+                        .and_then(|n| n.as_u64().or_else(|| n.as_str()?.parse().ok()))
+                        .unwrap_or(0),
+                }),
+                "emoji" => {
+                    let marker = item
+                        .placeholder
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "�".into());
+                    let mut codes = item.charmap.unwrap_or_default().into_iter();
+                    let mut start = 0;
+                    while let Some(pos) = body[start..].find(&marker) {
+                        let Some([p, i]) = codes.next() else { break };
+                        let at = start + pos;
+                        let end = at + marker.len();
+                        let token = Icon::Power(p, i).token();
+                        let change = token.len() as isize - marker.len() as isize;
+                        mentions.retain_mut(|m| {
+                            if m.range.start >= end {
+                                m.range = m.range.start.saturating_add_signed(change)
+                                    ..m.range.end.saturating_add_signed(change);
+                            } else if m.range.end > at {
+                                return false;
+                            }
+                            true
+                        });
+                        body.replace_range(at..end, &token);
+                        start = at + token.len();
+                    }
+                }
+                "inline_downloader" | "link_preview" | "url" | "link" => {
+                    if let Some(url) = item.url {
+                        links.push(chat_service::LinkPreview {
+                            external_thumbnail: None,
+                            url,
+                            title: item.title.unwrap_or_default(),
+                            description: item.description.unwrap_or_default(),
+                            image: item.preview_url.map(Media::Remote),
+                        })
+                    }
+                }
+                "reply" => {
+                    if let Some(id) = item.reply_id {
+                        reply = Some(chat_service::Reply {
+                            base: item.base_reply_id.unwrap_or_else(|| id.clone()),
+                            id,
+                            ..Default::default()
+                        })
+                    }
+                }
+                "mentions" => {}
+                _ => {
+                    other_attachment = true;
+                    body.push_str(&format!(" [{}]", item.kind))
+                }
+            }
+        }
+        video::hide_duplicate_links(&images, &mut body, &mut links, &mut mentions);
+        let mut seen = std::collections::HashSet::new();
+        let mut reactions: Vec<Reaction> = vec![];
+        let mut add = |icon: Icon, users: Vec<String>| {
+            for id in users {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(r) = reactions.iter_mut().find(|r| r.icon == icon) {
+                    r.count += 1;
+                    r.mine |= id == me;
+                    r.users.push(id);
+                } else {
+                    reactions.push(Reaction {
+                        icon: icon.clone(),
+                        count: 1,
+                        mine: id == me,
+                        users: vec![id],
+                    });
+                }
+            }
+        };
+        for r in self.reactions.unwrap_or_default() {
+            add(r.icon.icon(), r.user_ids);
+        }
+        add(default.clone(), self.favorited_by);
+        let mut images = images.into_iter();
+        let mut message = Message {
+            source_guid: self.source_guid,
+            other_attachment,
+            kind,
+            reply,
+            links,
+            id: self.id,
+            author: User {
+                id: self.user_id.or(self.sender_id).unwrap_or_default(),
+                name: self.name.unwrap_or_else(|| "GroupMe".into()),
+                photo: self.avatar_url.map(original),
+            },
+            timestamp: self.created_at,
+            body,
+            media: images.next(),
+            extra_images: images.collect(),
+            reactions,
+            mentions,
+        };
+        if message.kind == K::Deleted {
+            message.tombstone()
+        }
+        message
+    }
+}
+fn offset_in(text: &str, units: usize) -> Option<usize> {
+    let mut used = 0;
+    for (i, c) in text.char_indices() {
+        if used == units {
+            return Some(i);
+        }
+        used += c.len_utf16();
+    }
+    (used == units).then_some(text.len())
+}
+fn unpack_locus(text: &str, start: usize, len: usize) -> Option<std::ops::Range<usize>> {
+    let end = start.checked_add(len)?;
+    let utf16 = offset_in(text, start)
+        .zip(offset_in(text, end))
+        .map(|(a, b)| a..b);
+    // Some clients count Unicode scalars instead of UTF-16 units.
+    let scalar = |n| {
+        text.char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .nth(n)
+    };
+    if !utf16
+        .as_ref()
+        .is_some_and(|r| text[r.clone()].starts_with('@'))
+        && let Some((a, b)) = scalar(start).zip(scalar(end))
+        && text[a..b].starts_with('@')
+    {
+        return Some(a..b);
+    }
+    utf16
+}
+impl Session {
+    pub fn convert(&self, id: &str, posts: Vec<Post>) -> Vec<Message> {
+        let default = self
+            .account
+            .defaults
+            .read()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let me = self
+            .account
+            .user_id
+            .get()
+            .map(String::as_str)
+            .unwrap_or_default();
+        posts.into_iter().map(|p| p.message(me, &default)).collect()
+    }
+    pub async fn cached(&self, id: &str) -> Option<Vec<Message>> {
+        let posts = self
+            .account
+            .cache
+            .get()?
+            .json(&format!("history/{id}"), DAY)
+            .await?;
+        Some(self.convert(id, posts))
+    }
+    pub async fn fetch_history(
+        &self,
+        id: &str,
+        before: Option<&str>,
+    ) -> Result<Vec<Message>, String> {
+        let mut path = self.history_path(id, chat_service::PAGE)?;
+        if let Some(cursor) = before {
+            numeric(cursor)?;
+            path.push_str(&format!("&before_id={cursor}"));
+        }
+        let mut posts = self
+            .get::<History>(&path)
+            .await?
+            .map(|h| {
+                if h.message_request.is_some() {
+                    self.block_request(id);
+                }
+                h.messages
+            })
+            .unwrap_or_default();
+        posts.reverse();
+        if before.is_none()
+            && let Some(c) = self.account.cache.get()
+        {
+            c.save(&format!("history/{id}"), &posts).await;
+        }
+        Ok(self.convert(id, posts))
+    }
+    pub(super) async fn post(
+        &self,
+        id: &str,
+        path: String,
+        body: Option<Value>,
+    ) -> Result<reqwest::Response, String> {
+        self.conversation_key(id)?;
+        let mut req = self
+            .http
+            .post(format!("{}/{path}", self.base))
+            .header("X-Access-Token", self.token.clone());
+        if let Some(v) = body {
+            req = req.json(&v);
+        }
+        let res = req
+            .authed(self)
+            .await
+            .map_err(|_| "Unable to confirm write. Refresh before retrying.")?;
+        if !res.status().is_success() {
+            return Err(format!("GroupMe returned HTTP {}", res.status().as_u16()));
+        }
+        if let Some(cache) = self.account.cache.get() {
+            cache.invalidate(&format!("history/{id}")).await;
+            cache.invalidate("groups").await;
+        }
+        Ok(res)
+    }
+    pub async fn change(
+        &self,
+        id: &str,
+        message: &str,
+        choice: Option<Icon>,
+    ) -> Result<(), String> {
+        numeric(message)?;
+        let action = if choice.is_some() { "like" } else { "unlike" };
+        let default = self
+            .account
+            .defaults
+            .read()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let body = choice.filter(|i| *i != default).map(|i| {
+            let icon = match i {
+                Icon::Unicode(code) => json!({"type":"unicode","code":code}),
+                Icon::Power(p, n) => json!({"type":"emoji","pack_id":p,"pack_index":n}),
+            };
+            json!({"like_icon":icon})
+        });
+        let key = self.conversation_key(id)?;
+        self.post(id, format!("messages/{key}/{message}/{action}"), body)
+            .await?;
+        Ok(())
+    }
+}

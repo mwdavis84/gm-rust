@@ -1,0 +1,217 @@
+use super::*;
+
+impl App {
+    #[cfg(test)]
+    pub fn boot(
+        active: Account,
+        list: Vec<Conversation>,
+        connect: Option<Connect>,
+    ) -> (Self, Task<Msg>) {
+        Self::boot_with(active, list, connect, None)
+    }
+    /// Boot, then reopen a remembered sign-in when starting signed out. The
+    /// welcome screen stays up, busy, until GroupMe answers.
+    pub fn boot_with(
+        active: Account,
+        mut list: Vec<Conversation>,
+        connect: Option<Connect>,
+        reopen: Option<Reopen>,
+    ) -> (Self, Task<Msg>) {
+        let mut initial = settings(true);
+        let preferences = crate::preferences::Preferences::load(&mut initial);
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
+            initial.size = initial.min_size.unwrap();
+        }
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--wide") {
+            initial.size = (1250., 690.).into();
+        }
+        if cfg!(debug_assertions) && std::env::args().any(|s| s == "--compact") {
+            initial.size = (600., 560.).into();
+        }
+        let compact_header = initial.size.width < 805.;
+        let wide = initial.size.width >= 1200.;
+        let narrow = initial.size.width < 600.;
+        let (main, open) = branding::open(initial);
+        let capture = cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview");
+        let show = (capture && !std::env::args().any(|s| s == "--empty"))
+            || std::env::args().any(|s| s == "--bench-ui");
+        let mut app = Self {
+            confirm_logout: false,
+            welcome: active.me.id.is_empty(),
+            legal: None,
+            agreed: false,
+            desktop: Desktop {
+                open: show && !list.is_empty(),
+                narrow,
+                wide,
+                compact_header,
+                notifier: (!capture && connect.is_some()).then(|| {
+                    crate::notifications::Queue::new(crate::notifications::Native::default())
+                }),
+                ..Default::default()
+            },
+            fx: Default::default(),
+            layers: Default::default(),
+            pool: Pool::default(),
+            scales: HashMap::new(),
+            picker: None,
+            pack: 0,
+            packs: vec![],
+            catalog_pending: false,
+            sidebar: Sidebar {
+                offset: 0.,
+                height: 760.,
+            },
+            benchmark: crate::benchmark::Benchmark::configure(&mut list),
+            main,
+            windows: HashMap::new(),
+            current: 0,
+            dark: preferences
+                .as_ref()
+                .and_then(|p| p.dark)
+                .unwrap_or_else(|| !std::env::args().any(|s| s == "--light")),
+            organization: organization::Organization::load(preferences.is_some()),
+            preferences,
+            chats: list
+                .into_iter()
+                .map(|c| Chat::from_info(c, &active.me.id))
+                .collect(),
+            search: String::new(),
+            busy: false,
+            status: String::new(),
+            active,
+            pending: None,
+            connect,
+            epoch: 0,
+            previous: None,
+        };
+        app.organization.activate(&app.active.me.id, &app.chats);
+        if capture && std::env::args().any(|s| s == "--inbox") && app.chats.len() > 4 {
+            use organization::Change;
+            app.chats[4].draft = "See you tomorrow".into();
+            for (i, change) in [(4, Change::Pin), (1, Change::Archive), (0, Change::Pin)] {
+                app.organization.menu = Some(i);
+                let _ = app.organize(change);
+            }
+            if std::env::args().any(|s| s == "--options") {
+                app.organization.menu = Some(0);
+            }
+        }
+        let task = open.then(move |id| {
+            if capture {
+                Task::perform(
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        if std::env::args()
+                            .any(|s| matches!(s.as_str(), "--video-test" | "--trim-test"))
+                        {
+                            3100
+                        } else {
+                            600
+                        },
+                    )),
+                    |_| Msg::Capture,
+                )
+            } else {
+                window::scale_factor(id).map(move |s| Msg::Scale(id, s))
+            }
+        });
+        if capture && std::env::args().any(|a| a == "--catch-up") && !app.chats.is_empty() {
+            app.chats[0].unread = 3;
+            app.desktop
+                .seeking
+                .insert(main, (0, desktop::Target::Unread));
+        }
+        let load = if !app.desktop.open {
+            Task::none()
+        } else {
+            Task::batch([app.refresh(0), app.roster(0)])
+        };
+        let tab = if capture && std::env::args().any(|s| s == "--tab") {
+            Task::perform(
+                tokio::time::sleep(std::time::Duration::from_millis(300)),
+                move |_| Msg::Tab(main, false),
+            )
+        } else {
+            Task::none()
+        };
+        if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--my-calendar")
+            && app.chats.len() > 2
+        {
+            app.preview_calendar();
+        }
+        let preview = if capture && std::env::args().any(|s| s == "--picker") {
+            app.update(Msg::Picker(main, None))
+        } else if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--campus")
+        {
+            let tab = if std::env::args().any(|s| s == "--school-profile") {
+                chat_service::campus::Tab::Profile
+            } else if std::env::args().any(|s| s == "--students") {
+                chat_service::campus::Tab::Students
+            } else {
+                chat_service::campus::Tab::Groups
+            };
+            app.campus(campus::Op::Browse(tab))
+        } else {
+            Task::none()
+        };
+        let extra = if capture && std::env::args().any(|s| s == "--unread" || s == "--history") {
+            Task::perform(
+                tokio::time::sleep(std::time::Duration::from_millis(100)),
+                |_| Msg::BenchScroll("thread", 330.),
+            )
+        } else if capture && std::env::args().any(|s| s == "--account") {
+            let _ = app.update(Msg::AccountEdit(profile::Edit::Open));
+            if std::env::args().any(|s| s == "--changed") {
+                app.desktop.account.photo = Some(Media::Encoded(
+                    "fixture-account".into(),
+                    Bytes::from_static(include_bytes!("../../assets/branding/app-icon-128.png")),
+                ));
+                app.update(Msg::AccountEdit(profile::Edit::Name("Jamie Morgan".into())))
+            } else {
+                Task::none()
+            }
+        } else if capture && std::env::args().any(|s| s == "--wrap") {
+            let line = "A message with several lines of text :gm_0_0: and a longer thought that wraps around. ";
+            let _ = app.update(Msg::Draft(0, line.repeat(5)));
+            focus_at(0, false, compose::Display::new(&app.chats[0].draft).len())
+        } else if capture && std::env::args().any(|s| s == "--emoji") {
+            app.update(Msg::Draft(0, ":gm_0_0:".into()))
+        } else if capture && std::env::args().any(|s| s == "--gallery") {
+            let task = app.update(Msg::View(viewer::Action::Gallery(main)));
+            if std::env::args().any(|s| s == "--files") {
+                let _ = app.update(Msg::View(viewer::Action::Files(
+                    main,
+                    Some(if std::env::args().any(|s| s == "--filtered") {
+                        "route".into()
+                    } else {
+                        String::new()
+                    }),
+                )));
+            }
+            task
+        } else if capture && std::env::args().any(|s| s == "--cards") {
+            if let Some(art) = app.chats[0].avatar {
+                app.chats[0].attachments = vec![Media::Illustration(art); 3]
+            }
+            app.update(Msg::Draft(
+                0,
+                "Sunrise :gm_0_0: on the ridge :gm_0_1: @ma".into(),
+            ))
+        } else {
+            Task::none()
+        };
+        let resume = match reopen {
+            Some(reopen) if app.welcome && !capture => {
+                app.busy = true;
+                app.status = "Signing in…".into();
+                Task::perform(reopen(), Msg::Resumed)
+            }
+            _ => Task::none(),
+        };
+        (app, Task::batch([task, load, preview, extra, tab, resume]))
+    }
+}

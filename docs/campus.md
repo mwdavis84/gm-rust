@@ -1,5 +1,7 @@
 # Campus access
 
+Choose **Campus** in the sidebar to browse school groups, filter visible students or check your own school profile. Names filter the current page. Choose **Apply** to search by class year or numeric major code. The local fixture includes class 2028 and major 3702. To choose a student for a group, use **Members → Add → Campus**. Review the selection in Add members before confirming. In **My profile**, review the audience before saving. Change major codes separately from year and visibility. School verification and event publishing stay in GroupMe.
+
 CrabMe checks the current account’s directory membership on each request. It accepts a single school directory from the membership endpoint. It does not infer eligibility from a verified email, a school name on a profile, group membership or a recommendation. An empty response, ambiguous membership, explicit denial or a school change stops the lookup. Verify or switch schools in GroupMe.
 
 All examples below are synthetic. No live OAuth session was used. “Fixture” means the adapter and interface were tested with a simulated response. Actual access depends on GroupMe. Read access never establishes permission to write.
