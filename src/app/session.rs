@@ -51,9 +51,13 @@ impl App {
                 c.paging = false;
                 c.loaded = false;
             }
-            return Task::batch([forget, self.sidebar.jump(0.), self.close_popouts()]);
+            let cleanup = self.notify_desktop(crate::notifications::Request::SignOut);
+            return Task::batch([forget, cleanup, self.sidebar.jump(0.), self.close_popouts()]);
         }
-        forget
+        Task::batch([
+            forget,
+            self.notify_desktop(crate::notifications::Request::SignOut),
+        ])
     }
 
     pub(super) fn groups_loaded(&mut self, result: Result<Inbox, String>) -> Task<Msg> {
@@ -116,6 +120,7 @@ impl App {
             chat_service::Resume::SignedOut => {
                 self.busy = false;
                 self.status.clear();
+                return self.notify_desktop(crate::notifications::Request::SignOut);
             }
             chat_service::Resume::Offline(_) => {
                 self.busy = false;

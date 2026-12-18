@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod alerts;
 pub mod calendar;
 pub mod campus;
 mod chat;
@@ -69,6 +70,7 @@ impl Account {
 #[derive(Clone)]
 pub enum Msg {
     Organize(organization::Change),
+    Alerts(alerts::Edit),
     Plan(Box<planning::Op>),
     Presence(u64, usize, presence::Action),
     AccountEdit(profile::Edit),
@@ -386,7 +388,7 @@ impl App {
                     | Msg::Closed(_)
                     | Msg::Bounds(..)
                     | Msg::Remember(..)
-                    | Msg::Desk(Command::Size(..))
+                    | Msg::Desk(Command::Size(..) | Command::Delivery(..))
                     | Msg::Tab(..)
                     | Msg::Escape(_)
                     | Msg::Scale(..)
@@ -730,6 +732,7 @@ impl App {
             }
             Msg::Closed(id) => return self.window_closed(id),
             Msg::Escape(id) if id != self.main => return window::close(id),
+            Msg::Alerts(edit) => return self.alert_settings(edit),
             Msg::Organize(change) => return self.organize(change),
             Msg::Escape(_) if self.organization.menu.is_some() => self.organization.menu = None,
             Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {

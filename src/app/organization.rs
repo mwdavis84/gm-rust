@@ -139,6 +139,8 @@ pub enum Change {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Layout {
+    #[serde(default)]
+    pub alerts: alerts::Settings,
     pins: Vec<String>,
     folders: HashMap<String, Folder>,
     archived: HashMap<String, (Option<String>, i64)>,

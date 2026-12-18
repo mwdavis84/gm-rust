@@ -5,7 +5,11 @@ use chat_service::Bytes;
 use std::{
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
 };
 use tokio::sync::oneshot;
 
@@ -19,6 +23,8 @@ pub fn key(value: impl Hash) -> String {
 
 #[derive(Clone)]
 pub struct Notice {
+    pub silent: bool,
+    pub show_avatar: bool,
     pub group: String,
     #[cfg(windows)]
     pub tag: String,
@@ -27,6 +33,7 @@ pub struct Notice {
     pub photo: Option<Bytes>,
 }
 pub trait Notifier: Send {
+    fn sign_out(&mut self) -> Result<(), String>;
     fn show(&mut self, notice: Notice) -> Result<(), String>;
     fn clear(&mut self, groups: &[String]) -> Result<(), String>;
 }
@@ -34,33 +41,106 @@ pub use platform::Native;
 
 pub enum Request {
     Show(Notice),
+    SignOut,
     Clear(Vec<String>),
 }
 type Completion = oneshot::Sender<Result<(), String>>;
-pub struct Queue(mpsc::Sender<(Request, Completion)>);
+pub struct Queue {
+    tx: mpsc::Sender<(u64, Request, Completion)>,
+    generation: Arc<AtomicU64>,
+}
 impl Queue {
     pub fn new(mut native: impl Notifier + 'static) -> Self {
-        let (tx, rx) = mpsc::channel::<(Request, Completion)>();
+        let (tx, rx) = mpsc::channel::<(u64, Request, Completion)>();
+        let generation = Arc::new(AtomicU64::new(0));
+        let current = generation.clone();
         std::thread::spawn(move || {
-            for (request, done) in rx {
+            for (serial, request, done) in rx {
                 let result = match request {
+                    Request::SignOut => native.sign_out(),
+                    Request::Show(_) if serial != current.load(Ordering::Acquire) => Ok(()),
                     Request::Show(notice) => native.show(notice),
                     Request::Clear(groups) => native.clear(&groups),
                 };
                 let _ = done.send(result);
             }
         });
-        Self(tx)
+        Self { tx, generation }
     }
     pub fn submit(&self, request: Request) -> impl Future<Output = Result<(), String>> + use<> {
         let (done, received) = oneshot::channel();
-        let _ = self.0.send((request, done));
+        // Invalidate queued previews immediately, even behind a blocked native call.
+        if matches!(request, Request::SignOut) {
+            self.generation.fetch_add(1, Ordering::AcqRel);
+        }
+        let _ = self
+            .tx
+            .send((self.generation.load(Ordering::Acquire), request, done));
         async move {
             received
                 .await
                 .unwrap_or_else(|_| Err("Notification worker stopped".into()))
         }
     }
+}
+
+#[tokio::test]
+async fn sign_out_skips_queued_previews_behind_a_blocked_delivery() {
+    struct Slow {
+        started: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        calls: Arc<AtomicU64>,
+    }
+    impl Notifier for Slow {
+        fn show(&mut self, _: Notice) -> Result<(), String> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.started.send(()).unwrap();
+                self.release
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+            }
+            Ok(())
+        }
+        fn sign_out(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn clear(&mut self, _: &[String]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let calls = Arc::new(AtomicU64::new(0));
+    let (started, waiting) = mpsc::channel();
+    let (resume, release) = mpsc::channel();
+    let queue = Queue::new(Slow {
+        started,
+        release,
+        calls: calls.clone(),
+    });
+    let show = || {
+        queue.submit(Request::Show(Notice {
+            group: "fixture".into(),
+            #[cfg(windows)]
+            tag: "test".into(),
+            title: "Test".into(),
+            preview: "Example".into(),
+            silent: true,
+            show_avatar: false,
+            photo: None,
+        }))
+    };
+    let first = show();
+    waiting
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let stale = show();
+    let cleanup = queue.submit(Request::SignOut);
+    resume.send(()).unwrap();
+    first.await.unwrap();
+    stale.await.unwrap();
+    cleanup.await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    show().await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 pub fn snippet(text: &str) -> String {
@@ -78,12 +158,58 @@ pub fn snippet(text: &str) -> String {
     }
 }
 
-fn avatar(n: &Notice) -> Option<PathBuf> {
-    let root = std::env::var_os("LOCALAPPDATA")
+fn avatar_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join(branding::NAME)
-        .join("notifications");
+        .join("notifications")
+}
+fn clear_thumbnails(root: &Path) -> Result<(), String> {
+    let files = match std::fs::read_dir(root) {
+        Ok(files) => files,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("Could not open notification thumbnails".into()),
+    };
+    let mut result = Ok(());
+    for file in files {
+        let Ok(file) = file else {
+            result = Err("Could not read notification thumbnails".into());
+            continue;
+        };
+        let path = file.path();
+        if path.extension().is_some_and(|s| s == "png")
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            && std::fs::remove_file(path).is_err()
+        {
+            result = Err("Could not remove a notification thumbnail".into());
+        }
+    }
+    result
+}
+#[test]
+fn thumbnail_cleanup_only_removes_generated_images() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "1234567890abcdef.png",
+        "unrelated.png",
+        "1234567890abcdef.txt",
+    ] {
+        std::fs::write(dir.path().join(name), b"fixture").unwrap();
+    }
+    clear_thumbnails(dir.path()).unwrap();
+    assert!(!dir.path().join("1234567890abcdef.png").exists());
+    assert!(dir.path().join("unrelated.png").exists());
+    assert!(dir.path().join("1234567890abcdef.txt").exists());
+}
+fn avatar(n: &Notice) -> Option<PathBuf> {
+    if !n.show_avatar {
+        return None;
+    }
+    let root = avatar_dir();
     std::fs::create_dir_all(&root).ok()?;
     let mut key = std::hash::DefaultHasher::new();
     if let Some(data) = &n.photo {
@@ -179,8 +305,13 @@ mod platform {
                 )
             })
             .unwrap_or_default();
+        let sound = if n.silent {
+            r#"<audio silent="true"/>"#
+        } else {
+            ""
+        };
         format!(
-            r#"<toast><visual><binding template="ToastGeneric">{logo}<text hint-style="base" hint-maxLines="1">{}</text><text hint-maxLines="2">{}</text></binding></visual></toast>"#,
+            r#"<toast>{sound}<visual><binding template="ToastGeneric">{logo}<text hint-style="base" hint-maxLines="1">{}</text><text hint-maxLines="2">{}</text></binding></visual></toast>"#,
             escape(&n.title),
             escape(&n.preview)
         )
@@ -242,6 +373,14 @@ mod platform {
     #[derive(Default)]
     pub struct Native {}
     impl Notifier for Native {
+        fn sign_out(&mut self) -> Result<(), String> {
+            let thumbnails = clear_thumbnails(&avatar_dir());
+            let _apt = Apartment::enter().map_err(|e| e.to_string())?;
+            Manager::History()
+                .and_then(|h| h.ClearWithId(&HSTRING::from(APP)))
+                .map_err(|e| e.to_string())?;
+            thumbnails
+        }
         fn show(&mut self, n: Notice) -> Result<(), String> {
             let _apt = Apartment::enter().map_err(|e| e.to_string())?;
             deliver(&n, avatar(&n).as_deref())
@@ -262,6 +401,8 @@ mod platform {
     fn escapes_chat_text_and_limits_the_preview() {
         let xml = template(
             &Notice {
+                silent: true,
+                show_avatar: false,
                 group: key("test"),
                 tag: key("example"),
                 title: "A & B".into(),
@@ -271,7 +412,8 @@ mod platform {
             None,
         );
         assert!(
-            xml.contains("A &amp; B")
+            xml.contains(r#"<audio silent="true"/>"#)
+                && xml.contains("A &amp; B")
                 && xml.contains("&lt;img/&gt;")
                 && xml.contains("hint-maxLines=\"2\"")
         );
@@ -284,6 +426,8 @@ mod platform {
         let group = key(("test", std::process::id()));
         let other = key(("other", std::process::id()));
         let n = Notice {
+            silent: false,
+            show_avatar: true,
             group: group.clone(),
             tag: key("first"),
             title: "Blue Ridge Crew".into(),
@@ -349,6 +493,14 @@ mod platform {
         authorized: bool,
     }
     impl Notifier for Native {
+        fn sign_out(&mut self) -> Result<(), String> {
+            for handles in self.handles.drain().map(|(_, v)| v) {
+                for handle in handles {
+                    handle.close();
+                }
+            }
+            clear_thumbnails(&avatar_dir())
+        }
         fn show(&mut self, n: Notice) -> Result<(), String> {
             #[cfg(target_os = "macos")]
             if !self.authorized {
@@ -367,6 +519,14 @@ mod platform {
                 .body(&n.preview);
             if let Some(src) = path.as_deref().and_then(Path::to_str) {
                 notification.image_path(src);
+            }
+            #[cfg(target_os = "linux")]
+            if n.silent {
+                notification.hint(notify_rust::Hint::SuppressSound(true));
+            }
+            #[cfg(target_os = "macos")]
+            if !n.silent {
+                notification.sound_name("default");
             }
             let handle = notification.show().map_err(|e| e.to_string())?;
             self.handles.entry(n.group).or_default().push(handle);

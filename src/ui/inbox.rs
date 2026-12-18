@@ -188,6 +188,7 @@ impl App {
                         .font(font(true))
                         .color(p.ink)
                         .width(Fill),
+                    self.alert_button(Some(i), p),
                     tool(
                         CLOSE,
                         "Close chat options",
@@ -413,6 +414,7 @@ impl App {
                     )
                     .clip(true)
                     .width(Fill),
+                    self.alert_button(None, p),
                 ]
                 .align_y(Center)
                 .spacing(10),
@@ -433,10 +435,16 @@ impl App {
             if self.connect.is_some() {
                 actions = actions.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
             }
-            footer = footer
-                .push(policy_links(p))
-                .push(actions)
-                .push(text(&self.active.me.name).size(12).color(p.muted));
+            footer = footer.push(policy_links(p)).push(actions).push(
+                row![
+                    text(&self.active.me.name)
+                        .size(12)
+                        .color(p.muted)
+                        .width(Fill),
+                    self.alert_button(None, p)
+                ]
+                .align_y(Center),
+            );
         }
         container(column![
             top,

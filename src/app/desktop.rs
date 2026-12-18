@@ -32,6 +32,7 @@ pub enum Panel {
     Members(usize),
     Common(User),
     Delete(usize, String),
+    Alerts(Box<alerts::Form>),
 }
 pub enum Target {
     Message(String),
@@ -83,7 +84,7 @@ pub enum Command {
     Delete(Id, usize, String),
     Confirm,
     Deleted(u64, usize, String, Result<(), String>),
-    Ready(u64, usize, u64, Notice),
+    Ready(u64, usize, u64, bool, Notice),
     Delivery(u64, Result<(), String>),
 }
 impl Entry {
@@ -194,7 +195,7 @@ impl App {
                     && !self.fx.unfocused.contains(&id)
             })
     }
-    fn notify_desktop(&self, request: Request) -> Task<Msg> {
+    pub(super) fn notify_desktop(&self, request: Request) -> Task<Msg> {
         let Some(queue) = &self.desktop.notifier else {
             return Task::none();
         };
@@ -234,6 +235,17 @@ impl App {
         {
             return Task::none();
         }
+        let c = &self.chats[i];
+        let settings = &self.layout().alerts;
+        let direct = m.mentions.iter().any(|v| v.user_id == self.active.me.id)
+            || m.reply
+                .as_ref()
+                .is_some_and(|r| c.entries.iter().rev().any(|e| e.id == r.id && e.mine));
+        if !settings.allows(&c.id, direct, Local::now()) {
+            return Task::none();
+        }
+        let privacy = settings.preview;
+        let silent = settings.silent;
         let c = &mut self.chats[i];
         c.has_notices = true;
         let generation = c.notice_generation;
@@ -259,11 +271,18 @@ impl App {
         };
         let epoch = self.epoch;
         let svc = self.active.service.clone();
+        let (title, preview) = match privacy {
+            alerts::Preview::Full => (title, preview),
+            alerts::Preview::Sender => (snippet(&m.author.name), "New message".into()),
+            alerts::Preview::Private => (branding::NAME.into(), "New message".into()),
+        };
+        let show_avatar = privacy == alerts::Preview::Full;
         let url = m
             .author
             .photo
             .as_ref()
             .or(c.photo.as_ref())
+            .filter(|_| show_avatar)
             .map(|s| svc.image_key(s, Some(96)));
         Task::perform(
             async move {
@@ -276,6 +295,8 @@ impl App {
                     None
                 };
                 Notice {
+                    silent,
+                    show_avatar,
                     group,
                     #[cfg(windows)]
                     tag,
@@ -284,7 +305,7 @@ impl App {
                     photo,
                 }
             },
-            move |n| Msg::Desk(Command::Ready(epoch, i, generation, n)),
+            move |n| Msg::Desk(Command::Ready(epoch, i, generation, direct, n)),
         )
     }
     pub(super) fn seek(&mut self, i: usize) -> Task<Msg> {
@@ -634,17 +655,23 @@ impl App {
                     }
                 }
             }
-            Ready(e, i, generation, n)
+            Ready(e, i, generation, direct, n)
                 if epoch == e
-                    && self
-                        .chats
-                        .get(i)
-                        .is_some_and(|c| c.notice_generation == generation)
+                    && self.chats.get(i).is_some_and(|c| {
+                        c.notice_generation == generation
+                            && self.layout().alerts.allows(&c.id, direct, Local::now())
+                    })
                     && !self.quiet(i) =>
             {
                 return self.notify_desktop(Request::Show(n));
             }
-            Delivery(e, Err(error)) if e == epoch => self.status = error,
+            Delivery(e, Err(error)) if e == epoch => {
+                if self.welcome && !self.status.is_empty() {
+                    self.status.push_str(&format!(" {error}"));
+                } else {
+                    self.status = error;
+                }
+            }
             _ => {}
         }
         Task::none()

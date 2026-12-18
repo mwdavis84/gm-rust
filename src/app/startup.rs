@@ -45,7 +45,7 @@ impl App {
                 narrow,
                 wide,
                 compact_header,
-                notifier: (!capture && connect.is_some()).then(|| {
+                notifier: (!cfg!(test) && !capture && connect.is_some()).then(|| {
                     crate::notifications::Queue::new(crate::notifications::Native::default())
                 }),
                 ..Default::default()
@@ -158,6 +158,20 @@ impl App {
         } else {
             Task::none()
         };
+        if capture && std::env::args().any(|a| a == "--alerts") {
+            let chat = std::env::args().any(|a| a == "--chat-alerts").then_some(0);
+            let _ = app.alert_settings(alerts::Edit::Open(chat));
+            let _ = app.alert_settings(alerts::Edit::Preview(alerts::Preview::Private));
+            let _ = app.alert_settings(alerts::Edit::Start(
+                crate::regional::REGION.time(chrono::NaiveTime::from_hms_opt(22, 0, 0).unwrap()),
+            ));
+            let _ = app.alert_settings(alerts::Edit::End(
+                crate::regional::REGION.time(chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap()),
+            ));
+            if chat.is_some() {
+                let _ = app.alert_settings(alerts::Edit::Mode(alerts::Mode::Direct));
+            }
+        }
         let extra = if capture && std::env::args().any(|s| s == "--unread" || s == "--history") {
             Task::perform(
                 tokio::time::sleep(std::time::Duration::from_millis(100)),

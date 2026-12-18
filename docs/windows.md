@@ -36,7 +36,7 @@ If the callback fails, check the registered URL character for character against 
 
 ## What stays on disk
 
-Local inbox settings survive sign-out. Close CrabMe and remove `%LOCALAPPDATA%\CrabMe\inbox.json` to clear all accounts’ pins, folders and archives. This file contains account and conversation IDs, folder assignments, pin order and archived message IDs and timestamps in plain text. It excludes draft text and message bodies.
+Local inbox settings survive sign-out. Close CrabMe and remove `%LOCALAPPDATA%\CrabMe\inbox.json` to clear all accounts’ pins, folders, archives and notification preferences. This file contains account and conversation IDs, folder assignments, pin order and archived message IDs and timestamps in plain text. It excludes draft text and message bodies.
 
 The [cache](../crates/groupme/src/cache.rs) stores account-specific data under `%LOCALAPPDATA%\CrabMe\cache-v1` on Windows. When first opened, it moves the previous version's cache, including read markers, if no CrabMe cache exists. It contains plaintext profile, group, recent message and reaction data and downloaded images. File names and account directories are hashed. **Sign-out leaves the cache on disk.** Close the app and delete this directory to remove all cached accounts. The OAuth token stays in memory and Credential Manager, never in the cache.
 
@@ -44,7 +44,7 @@ The cache has a 192 MiB limit per account. Group metadata is reused for two minu
 
 ## Notifications
 
-[Desktop notifications](../src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. Reading the latest message clears that conversation’s desktop alerts. **Mark all read** clears alerts for the current account’s chats. Windows can clear grouped notifications from earlier sessions. The OS may display previews on the lock screen. Windows registers the per-user application identity `HKCU\Software\Classes\AppUserModelId\CrabMe.Desktop`. Avatar thumbnails are stored in `%LOCALAPPDATA%\CrabMe\notifications` and pruned after a week when new thumbnails are written. Signing out leaves these files and delivered notifications in place.
+[Desktop notifications](../src/notifications.rs) are triggered by new incoming messages while the app is running. A focused window showing the relevant conversation suppresses the alert. Reading the latest message clears that conversation’s desktop alerts. **Mark all read** clears alerts for the current account’s chats. Windows can clear grouped notifications from earlier sessions. The OS may display previews on the lock screen. Windows registers the per-user application identity `HKCU\Software\Classes\AppUserModelId\CrabMe.Desktop`. Avatar thumbnails are stored in `%LOCALAPPDATA%\CrabMe\notifications` and pruned after a week when new thumbnails are written. Signing out requests removal of generated thumbnails and clears CrabMe’s Windows notification history. Sender-only and generic previews skip avatar downloads. System notification settings can override sounds.
 
 ## Camera and video
 

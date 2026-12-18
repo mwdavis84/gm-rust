@@ -6,6 +6,10 @@ struct Sink {
     visible: std::sync::Mutex<Vec<String>>,
 }
 impl Notifier for Arc<Sink> {
+    fn sign_out(&mut self) -> Result<(), String> {
+        self.visible.lock().unwrap().clear();
+        Ok(())
+    }
     fn show(&mut self, n: Notice) -> Result<(), String> {
         self.visible.lock().unwrap().push(n.group.clone());
         self.delivered.lock().unwrap().push(n);
@@ -15,6 +19,107 @@ impl Notifier for Arc<Sink> {
         self.visible.lock().unwrap().retain(|g| !groups.contains(g));
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn private_notifications_filter_mentions_and_revoke_pending_on_sign_out() {
+    use alerts::{Edit, Mode, Preview};
+    let mut app = local().await;
+    let sink = Arc::new(Sink::default());
+    app.desktop.notifier = Some(Queue::new(sink.clone()));
+    for edit in [
+        Edit::Open(None),
+        Edit::Preview(Preview::Private),
+        Edit::Sound(true),
+        Edit::Mode(Mode::Direct),
+        Edit::Apply,
+    ] {
+        dispatch(&mut app, Msg::Alerts(edit)).await;
+    }
+    let normal = event(&app, 1, "ordinary");
+    dispatch(&mut app, normal).await;
+    assert!(sink.delivered.lock().unwrap().is_empty());
+    let mention = |app: &App, key: &str| {
+        let mut msg = event(app, 1, key);
+        if let Msg::Live(_, chat_service::Live::Message(_, m)) = &mut msg {
+            m.mentions.push(Mention {
+                user_id: app.active.me.id.clone(),
+                range: 0..1,
+            });
+            m.author.photo = Some("fixture://private".into());
+        }
+        msg
+    };
+    let msg = mention(&app, "ping");
+    dispatch(&mut app, msg).await;
+    {
+        let notices = sink.delivered.lock().unwrap();
+        assert_eq!(notices.len(), 1);
+        let n = &notices[0];
+        assert_eq!(n.title, branding::NAME);
+        assert_eq!(n.preview, "New message");
+        assert!(n.silent && !n.show_avatar && n.photo.is_none());
+    }
+    let pending = app.update(mention(&app, "in flight"));
+    app.previous = Some((app.active.clone(), vec![]));
+    let cleanup = app.leave();
+    run(&mut app, cleanup).await;
+    run(&mut app, pending).await;
+    assert!(sink.visible.lock().unwrap().is_empty());
+    assert_eq!(sink.delivered.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sign_out_after_inbox_failure_clears_previous_deliveries() {
+    let mut app = local().await;
+    let sink = Arc::new(Sink::default());
+    sink.visible.lock().unwrap().push("previous".into());
+    app.desktop.notifier = Some(Queue::new(sink.clone()));
+    app.pending = Some(app.active.clone());
+    app.welcome = true;
+    dispatch(&mut app, Msg::Logout).await;
+    dispatch(&mut app, Msg::ConfirmLogout(true)).await;
+    assert!(app.pending.is_none());
+    assert!(sink.visible.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn replies_to_my_posts_and_sender_only_previews() {
+    use alerts::{Edit, Mode, Preview};
+    let mut app = local().await;
+    let sink = Arc::new(Sink::default());
+    app.desktop.notifier = Some(Queue::new(sink.clone()));
+    let id = app.main;
+    dispatch(&mut app, Msg::Focused(id, false)).await;
+    for edit in [
+        Edit::Open(Some(0)),
+        Edit::Mode(Mode::Direct),
+        Edit::Apply,
+        Edit::Open(None),
+        Edit::Preview(Preview::Sender),
+        Edit::Apply,
+    ] {
+        dispatch(&mut app, Msg::Alerts(edit)).await;
+    }
+    let mut msg = event(&app, 0, "reply");
+    if let Msg::Live(_, chat_service::Live::Message(_, m)) = &mut msg {
+        m.reply = Some(chat_service::Reply {
+            id: app.chats[0]
+                .entries
+                .iter()
+                .find(|e| e.mine)
+                .unwrap()
+                .id
+                .clone(),
+            ..Default::default()
+        });
+    }
+    dispatch(&mut app, msg).await;
+    let notices = sink.delivered.lock().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "Kai");
+    assert_eq!(notices[0].preview, "New message");
+    assert!(!notices[0].show_avatar);
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 mod agenda;
+mod alerts;
 mod attachments;
 mod body;
 mod campus;
