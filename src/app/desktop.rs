@@ -25,6 +25,7 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
 pub enum Panel {
     Add(usize, iced::Point),
     Info(usize),
+    Campus(Box<campus::Form>),
     Plans(usize),
     Account,
     Profile(User),
@@ -48,6 +49,8 @@ pub struct Desktop {
     pub transition: Option<(Instant, f32)>,
     pub panel: Option<(Id, Panel, Instant)>,
     pub shared: HashMap<String, Result<Vec<SharedGroup>, String>>,
+    pub campus_serial: u64,
+    pub campus_saving: bool,
     pub seeking: HashMap<Id, (usize, Target)>,
     pub notifier: Option<Queue>,
     pub pending_events: Vec<(String, Message)>,

@@ -69,6 +69,17 @@ impl ChatService for api::Session {
     async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
         self.load_plans(chat, section, id).await
     }
+    async fn update_campus(
+        &self,
+        school: &str,
+        old: &campus::Settings,
+        new: campus::Settings,
+    ) -> Result<campus::Page> {
+        self.save_campus(school, old, new).await
+    }
+    async fn campus(&self, q: campus::Query) -> Result<Option<campus::Page>> {
+        self.directory(q).await
+    }
     async fn change_plan(
         &self,
         chat: &str,

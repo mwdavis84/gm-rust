@@ -1,6 +1,8 @@
 mod body;
 use crate::app::organization::{Change, Filter, Folder};
 mod welcome;
+
+mod campus;
 use welcome::policy_links;
 mod manage;
 mod people;
@@ -692,6 +694,13 @@ impl App {
                     p,
                 )
             });
+            footer = footer.push(action(
+                "Campus",
+                crate::app::campus::msg(crate::app::campus::Op::Browse(
+                    chat_service::campus::Tab::Groups,
+                )),
+                p,
+            ));
         }
         if self.pending.is_some() || self.previous.is_some() {
             let user = &self.pending.as_ref().unwrap_or(&self.active).me;

@@ -94,6 +94,7 @@ impl Session {
             return format!("{}/{version}", self.base);
         }
         match version {
+            "v1" => "https://api.groupme.com/v1",
             "v2" => "https://v2.groupme.com",
             _ => "https://api.groupme.com/v4",
         }

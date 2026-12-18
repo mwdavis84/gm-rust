@@ -172,7 +172,7 @@ impl App {
         .style(flat(p.side, p.field, 7.))
         .into()
     }
-    pub(super) fn dialog(&self, id: Id, which: &Panel, t: f32, p: Colors) -> View<'_> {
+    pub(super) fn dialog<'a>(&'a self, id: Id, which: &'a Panel, t: f32, p: Colors) -> View<'a> {
         let (title, body): (&str, View<'_>) = match which {
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
             Panel::Info(i) => {
@@ -310,6 +310,7 @@ impl App {
                 )
             }
             Panel::Members(i) => self.management(id, *i, p),
+            Panel::Campus(f) => ("Campus", self.campus_view(f, p)),
             Panel::Common(u) => {
                 let mut items = column![];
                 if let Some(Ok(groups)) = self.desktop.shared.get(&u.id) {
