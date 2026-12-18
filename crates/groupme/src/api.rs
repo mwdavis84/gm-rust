@@ -3,6 +3,7 @@ mod blocks;
 mod direct;
 mod discovery;
 mod files;
+mod showcase;
 
 mod campus;
 mod downloads;

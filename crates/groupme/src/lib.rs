@@ -121,6 +121,18 @@ impl ChatService for api::Session {
             photo: p.image_url.map(api::original),
         })
     }
+    async fn change_sharing(
+        &self,
+        previous: Option<String>,
+    ) -> std::result::Result<Showcase, ShareError> {
+        self.toggle_sharing(previous).await
+    }
+    async fn showcase(&self) -> Result<Showcase> {
+        self.read_showcase().await
+    }
+    async fn save_showcase(&self, patch: ShowcasePatch) -> Result<Showcase> {
+        self.write_showcase(patch).await
+    }
     async fn update_profile(&self, name: Option<String>, avatar: Option<Bytes>) -> Result<User> {
         let p = self.edit_profile(name, avatar).await?;
         Ok(User {

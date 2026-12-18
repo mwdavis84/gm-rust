@@ -371,6 +371,19 @@ impl Default for LocalService {
                 ],
             )])),
             me: Mutex::new(me),
+            link_counter: Default::default(),
+            showcase: Mutex::new(Showcase {
+                can_toggle: true,
+                bio: Some("Weekend hikes, trail maps and strong coffee.".into()),
+                song: Some("https://open.spotify.com/track/1234567890123456789012".into()),
+                gallery: Some(vec![
+                    Media::Illustration(include_bytes!("../assets/ridge.svg")),
+                    Media::Illustration(include_bytes!("../assets/trail.svg")),
+                    Media::Illustration(include_bytes!("../assets/camp.svg")),
+                ]),
+                interest_count: Some(3),
+                share: Some("https://groupme.com/contact/000000/FixtureOnly".into()),
+            }),
             campus_profile: Mutex::new(campus::Settings {
                 year: "2028".into(),
                 majors: vec!["3702".into()],

@@ -253,7 +253,13 @@ impl App {
             )
         } else if capture && std::env::args().any(|s| s == "--account") {
             let _ = app.update(Msg::AccountEdit(profile::Edit::Open));
-            if std::env::args().any(|s| s == "--changed") {
+            if std::env::args().any(|s| s == "--local")
+                && std::env::args().any(|s| s == "--details")
+            {
+                app.update(profile::details::msg(profile::details::Op::Open(
+                    std::env::args().any(|s| s == "--share-profile"),
+                )))
+            } else if std::env::args().any(|s| s == "--changed") {
                 app.desktop.account.photo = Some(Media::Encoded(
                     "fixture-account".into(),
                     Bytes::from_static(include_bytes!("../../assets/branding/app-icon-128.png")),

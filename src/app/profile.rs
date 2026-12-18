@@ -1,8 +1,10 @@
 use super::*;
+pub mod details;
 use desktop::Panel;
 
 #[derive(Default)]
 pub struct Editor {
+    pub details: Option<details::Form>,
     pub name: String,
     pub photo: Option<Media>,
     pub error: String,
@@ -17,6 +19,7 @@ impl Editor {
 }
 #[derive(Clone)]
 pub enum Edit {
+    Details(Box<details::Op>),
     Open,
     Name(String),
     Pick,
@@ -35,6 +38,9 @@ impl App {
         let open = matches!(self.desktop.panel, Some((_, Panel::Account, _)));
         let editor = &mut self.desktop.account;
         let serial = editor.serial;
+        if let Details(op) = op {
+            return self.account_details(*op, open);
+        }
         match op {
             Open if !editor.saving => {
                 *editor = Editor {
@@ -74,7 +80,7 @@ impl App {
                     _ => {}
                 }
             }
-            _ if !open || editor.saving || editor.picking => {}
+            _ if !open || editor.saving || editor.picking || editor.details.is_some() => {}
             Name(name) => {
                 editor.name = name;
                 editor.error.clear();
