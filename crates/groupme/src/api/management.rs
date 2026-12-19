@@ -320,6 +320,58 @@ impl Session {
         all.sort_by_cached_key(|u| u.name.to_lowercase());
         Ok(all)
     }
+    // The account endpoint is a summary. Never interpret a user's own
+    // memberships/states as actionable applications.
+    pub(crate) async fn pending_summary(&self) -> Result<Vec<(String, usize)>, String> {
+        let Some(value) = self.get::<Value>("groups/pending_memberships").await? else {
+            return Ok(vec![]);
+        };
+        let data = [
+            "pending_memberships",
+            "groups",
+            "pending_requests",
+            "requests",
+        ]
+        .iter()
+        .find_map(|k| value.get(*k))
+        .unwrap_or(&value);
+        let error = "Unrecognized request summary.";
+        let count = |v: &Value| -> Result<usize, String> {
+            let n = [
+                "pending_memberships_count",
+                "pending_requests_count",
+                "pending_count",
+                "count",
+            ]
+            .iter()
+            .find_map(|k| v.get(*k))
+            .unwrap_or(v);
+            n.as_u64()
+                .and_then(|n| n.try_into().ok())
+                .ok_or_else(|| error.into())
+        };
+        let mut summary = std::collections::BTreeMap::new();
+        match data {
+            Value::Array(rows) => {
+                for row in rows {
+                    let id = string(&row["group_id"])
+                        .or_else(|| string(&row["group"]["id"]))
+                        .or_else(|| string(&row["id"]))
+                        .ok_or(error)?;
+                    numeric(&id)?;
+                    summary.insert(id, count(row)?);
+                }
+            }
+            Value::Object(map) => {
+                for (id, n) in map {
+                    numeric(id)?;
+                    summary.insert(id.clone(), count(n)?);
+                }
+            }
+            _ => return Err(error.into()),
+        }
+        Ok(summary.into_iter().filter(|(_, n)| *n > 0).collect())
+    }
     pub(crate) async fn pending_memberships(
         &self,
         id: &str,

@@ -341,3 +341,100 @@ async fn group_overview_and_access_choices_do_not_commit_edits() {
     assert_eq!(app.chats[0].details.as_ref().unwrap().admission, before);
 }
 mod discovery;
+
+#[tokio::test]
+async fn incoming_badges_open_an_unloaded_group_and_clear_after_decisions() {
+    use manage::{Edit, Page};
+    use requests::Op;
+    let mut app = local().await;
+    let key = app.chats[0].id.clone();
+    assert_eq!(app.desktop.requests.count(&key), 2);
+    assert_eq!(app.desktop.requests.total(), 2);
+    assert_eq!(
+        app.active.service.my_join_requests().await.unwrap().len(),
+        1
+    );
+    dispatch(&mut app, Msg::Select(1)).await;
+    app.chats[0].details = None;
+    app.chats[0].members = None;
+    dispatch(&mut app, Msg::Desk(desktop::Command::Tools)).await;
+    dispatch(&mut app, Msg::RailAction(Box::new(Msg::Requests(Op::Open)))).await;
+    assert!(matches!(
+        app.desktop.panel,
+        Some((_, desktop::Panel::Requests, _))
+    ));
+    let _ = app.view(app.main);
+    dispatch(&mut app, Msg::Requests(Op::Review(key.clone()))).await;
+    assert_eq!(app.current, 0);
+    assert!(app.desktop.manage.page == Page::Requests);
+    let list = app.desktop.manage.requests.clone();
+    assert_eq!(list.len(), 2);
+    for (i, r) in list.into_iter().enumerate() {
+        let change = chat_service::GroupChange::Decide {
+            requests: vec![r],
+            approve: i == 0,
+        };
+        dispatch(&mut app, Msg::Manage(Edit::Review(Box::new(change)))).await;
+        dispatch(&mut app, Msg::Manage(Edit::Approve)).await;
+        assert_eq!(app.desktop.requests.total(), 1 - i);
+    }
+    dispatch(&mut app, Msg::Requests(Op::Open)).await;
+    assert_eq!(app.desktop.requests.total(), 0);
+}
+
+#[tokio::test]
+async fn request_counts_ignore_old_sessions_and_late_summaries() {
+    use requests::Op;
+    let mut app = local().await;
+    let id = app.chats[0].id.clone();
+    let e = app.epoch;
+    let _task = app.refresh_requests();
+    let start = app.desktop.requests.loading.unwrap();
+    dispatch(
+        &mut app,
+        Msg::Requests(Op::Loaded(e + 1, start, Ok(vec![]))),
+    )
+    .await;
+    assert_eq!(app.desktop.requests.total(), 2);
+    app.desktop.requests.record(&id, 1);
+    dispatch(
+        &mut app,
+        Msg::Requests(Op::Loaded(
+            e,
+            start,
+            Ok(vec![(id, 2), ("absent".into(), 10)]),
+        )),
+    )
+    .await;
+    assert_eq!(app.desktop.requests.total(), 1);
+    app.desktop.reset();
+    assert_eq!(app.desktop.requests.total(), 0);
+}
+
+#[tokio::test]
+async fn member_list_recovers_badge_when_account_summary_is_unavailable() {
+    use requests::Op;
+    let mut app = local().await;
+    app.desktop.requests = Default::default();
+    let _task = app.refresh_requests();
+    let t = app.desktop.requests.loading.unwrap();
+    let epoch = app.epoch;
+    let main = app.main;
+    dispatch(
+        &mut app,
+        Msg::Requests(Op::Loaded(epoch, t, Err("Unavailable".into()))),
+    )
+    .await;
+    assert!(app.desktop.requests.unavailable);
+    assert_eq!(app.desktop.requests.total(), 0);
+    dispatch(&mut app, Msg::Desk(desktop::Command::Members(main, 0))).await;
+    assert_eq!(app.desktop.requests.total(), 2);
+    let mut info = app.chats[0].details.clone().unwrap();
+    info.members
+        .iter_mut()
+        .find(|m| m.user.id == app.active.me.id)
+        .unwrap()
+        .role = chat_service::Role::Member;
+    dispatch(&mut app, Msg::Members(epoch, 0, Ok(Box::new(info)))).await;
+    assert_eq!(app.desktop.requests.total(), 0);
+}

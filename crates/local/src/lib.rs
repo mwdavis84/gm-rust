@@ -250,6 +250,17 @@ impl ChatService for LocalService {
             next,
         })
     }
+    async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
+        Ok(self
+            .threads()?
+            .iter()
+            .filter_map(|thread| {
+                let group = thread.group.as_ref()?;
+                let count = group.actionable_requests.as_ref()?.len();
+                (count > 0 && group.admin(&self.user_id)).then(|| (thread.info.id.clone(), count))
+            })
+            .collect())
+    }
     fn supports_join_decisions(&self) -> bool {
         true
     }

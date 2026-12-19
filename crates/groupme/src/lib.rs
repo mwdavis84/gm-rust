@@ -153,6 +153,9 @@ impl ChatService for api::Session {
     async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
         self.discover_groups(q).await
     }
+    async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
+        self.pending_summary().await
+    }
     fn supports_join_decisions(&self) -> bool {
         true
     }

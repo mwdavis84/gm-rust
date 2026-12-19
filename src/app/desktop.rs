@@ -23,6 +23,7 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
     Ok(Inbox { rows, warning })
 }
 pub enum Panel {
+    Requests,
     Tools,
     Settings,
     Pinned(usize),
@@ -72,6 +73,7 @@ pub struct Desktop {
     pub planner: planning::Planner,
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
+    pub requests: requests::Summary,
     pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
@@ -234,6 +236,7 @@ impl Desktop {
         self.calendar = Default::default();
         self.planner = Default::default();
         self.manage = Default::default();
+        self.requests = Default::default();
         self.appearance = None;
         self.open = false;
         self.transition = None;
@@ -520,7 +523,10 @@ impl App {
                     .unwrap_or_default();
                 return self.sidebar.reveal(pos);
             }
-            Tools => self.desktop.panel = Some((self.main, Panel::Tools, Instant::now())),
+            Tools => {
+                self.desktop.panel = Some((self.main, Panel::Tools, Instant::now()));
+                return self.refresh_requests();
+            }
             Settings => self.desktop.panel = Some((self.main, Panel::Settings, Instant::now())),
             MarkAll => {
                 self.desktop

@@ -243,3 +243,31 @@ async fn opening_a_group_clears_the_join_question() {
         .unwrap();
     worker.join().unwrap();
 }
+
+#[tokio::test]
+async fn account_summary_uses_one_read_and_rejects_unknown_shapes() {
+    let (s, worker) = fixture(vec![
+        (
+            "groups/pending_memberships",
+            200,
+            r#"{"response":[{"group_id":"12","count":2},{"group_id":13,"pending_memberships_count":4},{"group_id":14,"count":0}]}"#,
+        ),
+        (
+            "groups/pending_memberships",
+            200,
+            r#"{"response":{"pending_memberships":{"12":3}}}"#,
+        ),
+        (
+            "groups/pending_memberships",
+            200,
+            r#"{"response":[{"group_id":"12","state":"requestor_pending"}]}"#,
+        ),
+    ]);
+    assert_eq!(
+        s.join_request_counts().await.unwrap(),
+        [("12".into(), 2), ("13".into(), 4)]
+    );
+    assert_eq!(s.join_request_counts().await.unwrap(), [("12".into(), 3)]);
+    assert!(s.join_request_counts().await.is_err());
+    worker.join().unwrap();
+}

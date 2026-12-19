@@ -46,6 +46,9 @@ impl App {
                 {
                     self.desktop.manage.restrict_to_current();
                 }
+                if c.topic.is_none() && !m.admin(&self.active.me.id) {
+                    self.desktop.requests.record(&c.id, 0);
+                }
                 c.details = Some(*m);
                 c.revision += 1;
                 if cfg!(debug_assertions) && std::env::args().any(|s| s == "--preview") {

@@ -352,6 +352,13 @@ impl App {
             )
         ]
         .spacing(2);
+        if self.active.service.supports_join_decisions() {
+            items = items.push(manage::settings::request_row(
+                Msg::Requests(requests::Op::Open),
+                p,
+                self.desktop.requests.total(),
+            ));
+        }
         if !self.welcome && self.pending.is_none() && !self.busy {
             items = items.push(line(p)).push(item(
                 "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
@@ -470,7 +477,7 @@ impl App {
             } else {
                 View::from(space().width(0))
             },
-            tool("M5 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M12 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M19 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2", "Inbox tools", Msg::Desk(Cmd::Tools), p)
+            self.inbox_button(p)
         ]
         .align_y(Center);
         let search = row![

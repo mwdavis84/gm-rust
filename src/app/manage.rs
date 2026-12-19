@@ -132,7 +132,11 @@ impl App {
             .is_some_and(|g| g.admin(&self.active.me.id));
         let retry =
             !opening && page.access() && self.desktop.manage.page == page && c.members.is_none();
-        if (page.inactive() || page.access()) && !elevated && !retry {
+        // A summary can link to a group before its first roster load.
+        // Both the roster and pending list independently verify admin access.
+        let from_summary =
+            opening && page == Page::Requests && self.desktop.requests.count(&c.id) > 0;
+        if (page.inactive() || page.access()) && !elevated && !retry && !from_summary {
             return Task::none();
         }
         if page == Page::Invite
@@ -196,6 +200,20 @@ impl App {
                 Msg::Manage(Edit::Loaded(epoch, serial, r))
             });
         }
+        let fallback =
+            if opening && page == Page::People && elevated && self.desktop.requests.unavailable {
+                let svc = self.active.service.clone();
+                let key = c.id.clone();
+                Task::perform(
+                    async move { svc.join_requests(&key).await.map(|v| (key, v.len())) },
+                    move |r| match r {
+                        Ok((key, n)) => Msg::Requests(requests::Op::Group(epoch, serial, key, n)),
+                        Err(_) => Msg::Done,
+                    },
+                )
+            } else {
+                Task::none()
+            };
         let load = if page.inactive() && form.former.is_none() && !form.loading_former {
             form.loading_former = true;
             let svc = self.active.service.clone();
@@ -208,6 +226,7 @@ impl App {
         } else {
             self.roster(i)
         };
+        let load = Task::batch([load, fallback]);
         if switching {
             Task::batch([
                 load,
@@ -280,6 +299,7 @@ impl App {
                 self.desktop.panel = None;
             }
             if depart {
+                self.desktop.requests.record(&c.id, 0);
                 c.archived = true;
                 c.entries.clear();
                 c.known.clear();
@@ -316,7 +336,11 @@ impl App {
                     self.dismiss_notices(affected.into_iter()),
                 ]);
             }
-            return Task::batch([self.invalidate_topics(i), self.roster(i)]);
+            return Task::batch([
+                self.invalidate_topics(i),
+                self.roster(i),
+                self.refresh_requests(),
+            ]);
         }
         let Some((id, Panel::Members(i), _)) = &self.desktop.panel else {
             return Task::none();
@@ -353,7 +377,15 @@ impl App {
             {
                 f.loading = false;
                 match result {
-                    Ok(list) => f.requests = list,
+                    Ok(list) => {
+                        if c.details
+                            .as_ref()
+                            .is_none_or(|g| g.admin(&self.active.me.id))
+                        {
+                            self.desktop.requests.record(&c.id, list.len());
+                        }
+                        f.requests = list
+                    }
                     Err(e) => f.error = e,
                 }
             }

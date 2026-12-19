@@ -701,6 +701,7 @@ impl App {
                 )
             }
             Panel::ChatSettings(i) => ("Chat settings", self.chat_settings(id, *i, p)),
+            Panel::Requests => ("Join requests", self.request_queue(p)),
             Panel::Tools => ("Inbox tools", self.inbox_tools(p)),
             Panel::Settings => ("Settings", self.rail_settings(p)),
             Panel::Former => ("Former groups", self.former_groups(p)),

@@ -216,7 +216,14 @@ impl App {
                     "Polls",
                     plans::browse(id, i, chat_service::Section::Polls),
                 ))
-                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))));
+                .push(settings::counted(
+                    PEOPLE,
+                    "Members",
+                    Msg::Desk(Cmd::Members(id, i)),
+                    p,
+                    false,
+                    self.desktop.requests.count(&c.id),
+                ));
         }
         panel_body = panel_body.push(item(
             SETTINGS,
@@ -664,6 +671,10 @@ impl App {
         }
         let mut body = column![].spacing(10).width(Fill);
         if f.page.roster() && g.admin(uid) {
+            let count = self.desktop.requests.count(&c.id);
+            if count > 0 || self.desktop.requests.unavailable {
+                body = body.push(settings::request_row(go(Page::Requests), p, count));
+            }
             body = body.push(choices::tabs(
                 [
                     (Page::People, "Current"),

@@ -240,7 +240,11 @@ pub(super) fn view(
                 p,
                 false,
             ))
-            .push(settings::requests(p))
+            .push(settings::request_row(
+                go(Page::Requests),
+                p,
+                app.desktop.requests.count(&app.chats[app.index(id)].id),
+            ))
             .push(line(p))
             .push(heading("Group details", p));
         if let Some(n) = g.limit {
