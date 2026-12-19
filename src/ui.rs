@@ -34,6 +34,7 @@ mod timeline;
 mod export;
 mod trim_track;
 
+mod voice;
 mod welcome;
 
 use crate::app::desktop::{Command as Cmd, Panel};
@@ -691,7 +692,12 @@ impl App {
         if let Some(v) = &self.layers.player
             && v.window == id
         {
-            scene = scene.push(tab::layer(id, self.player_view(id, v), true));
+            let view = if let Some(note) = &v.voice {
+                voice::player(v, note, p)
+            } else {
+                self.player_view(id, v)
+            };
+            scene = scene.push(tab::layer(id, view, true));
         }
         scene.into()
     }

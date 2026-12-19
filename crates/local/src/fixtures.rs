@@ -10,6 +10,7 @@ impl Default for LocalService {
             kind: MessageKind::Normal,
             reply: None,
             links: vec![],
+            voice_notes: vec![],
             id: format!("seed-{ago}"),
             author: user(name),
             timestamp: now - 60 * ago,
@@ -304,6 +305,33 @@ impl Default for LocalService {
             }
             if i == 0 {
                 t.plans = plans::seed(&me, &mut past);
+            }
+            if i < 2 {
+                let last = past.len() - 1;
+                let index =
+                    if cfg!(debug_assertions) && std::env::args().any(|a| a == "--voice-notes") {
+                        last
+                    } else {
+                        last - 12
+                    };
+                let note = &mut past[index];
+                note.body.clear();
+                note.other_attachment = true;
+                note.voice_notes.push(VoiceNote {
+                    seconds: Some(3),
+                    peaks: vec![
+                        10, 24, 38, 65, 40, 19, 47, 79, 100, 75, 50, 28, 12, 22, 51, 33, 71, 54,
+                        32, 66, 93, 77, 50, 24, 18, 40, 65, 57, 34, 19, 12, 5,
+                    ],
+                    audio: Some("fixture:voice".into()),
+                    transcript_link: i == 0,
+                });
+                if index == last {
+                    let missing = &mut past[last - 1];
+                    missing.body.clear();
+                    missing.other_attachment = true;
+                    missing.voice_notes.push(VoiceNote::default());
+                }
             }
             t.messages = past;
         }

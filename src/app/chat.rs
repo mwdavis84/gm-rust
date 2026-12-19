@@ -11,6 +11,7 @@ pub struct Entry {
     pub timestamp: i64,
     pub urls: Vec<String>,
     pub links: Vec<chat_service::LinkPreview>,
+    pub voice_notes: Vec<chat_service::VoiceNote>,
     pub id: String,
     pub mine: bool,
     pub name: String,
@@ -35,6 +36,9 @@ impl Entry {
         }
         if !self.body.is_empty() {
             return self.body.clone();
+        }
+        if !self.voice_notes.is_empty() {
+            return "Voice note".into();
         }
         match &self.media {
             Some(Media::Remote(url) | Media::Video { url, .. }) => url.clone(),
@@ -65,6 +69,7 @@ impl Entry {
             timestamp: m.timestamp,
             urls: crate::ui::urls(&m.body),
             links: m.links,
+            voice_notes: m.voice_notes,
             id: m.id,
             mine,
             name: if mine { "You".into() } else { m.author.name },

@@ -584,6 +584,13 @@ impl ChatService for LocalService {
         .map(user)
         .collect())
     }
+    async fn voice_audio(&self, key: &str) -> Result<Bytes> {
+        if key == "fixture:voice" {
+            Ok(Bytes::from_static(include_bytes!("../assets/voice.m4a")))
+        } else {
+            Err("Voice note unavailable".into())
+        }
+    }
     async fn image(&self, key: &str) -> Result<Bytes> {
         self.photos
             .lock()
@@ -718,6 +725,7 @@ impl ChatService for LocalService {
                 kind: MessageKind::Normal,
                 reply: draft.reply,
                 links: vec![],
+                voice_notes: vec![],
                 id: format!(
                     "{id}-{}",
                     Utc::now().timestamp_nanos_opt().unwrap_or_default()

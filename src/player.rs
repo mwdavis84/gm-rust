@@ -65,6 +65,8 @@ pub struct Status {
     preview: Option<Preview>,
     pub seeking: bool,
     pub playing: bool,
+    pub ended: bool,
+    pub opened: bool,
     pub muted: bool,
     pub elapsed: u64,
     pub length: u64,
@@ -83,8 +85,16 @@ pub enum Control {
     Mute,
     Seek(u64),
     Range(u64, u64),
+    Speed(u16),
+}
+pub struct Voice {
+    pub peaks: Vec<u8>,
+    pub duration: u64,
+    pub speed: u16,
+    pub menu: bool,
 }
 pub struct Player {
+    pub voice: Option<Voice>,
     pub window: iced::window::Id,
     pub serial: u64,
     pub dragging: Option<u64>,
@@ -98,6 +108,7 @@ impl Player {
             window,
             serial,
             dragging: None,
+            voice: None,
             file: None,
             state: Default::default(),
             tx: None,
@@ -131,10 +142,14 @@ impl Player {
         self.tx = Some(tx);
         self.file = Some(file.clone());
         let state = self.state.clone();
+        let voice = self.voice.as_ref().map(|v| v.duration);
         std::thread::spawn(move || {
-            if let Err(e) = run(&file, rx, &state) {
-                state.lock().unwrap().error =
-                    Some(format!("Windows couldn’t play this video ({})", e.code()));
+            if let Err(e) = run(&file, rx, &state, voice) {
+                state.lock().unwrap().error = Some(if voice.is_some() {
+                    "Windows couldn’t play this voice note.".into()
+                } else {
+                    format!("Windows couldn’t play this video ({})", e.code())
+                });
             }
         });
     }
@@ -245,7 +260,12 @@ impl Surface {
     }
 }
 
-fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status>) -> Result<()> {
+fn run(
+    file: &std::path::Path,
+    rx: mpsc::Receiver<Control>,
+    state: &Mutex<Status>,
+    voice: Option<u64>,
+) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_MULTITHREADED)?;
     }
@@ -271,7 +291,18 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
             Ok(())
         }),
     )?;
-    player.SetIsVideoFrameServerEnabled(true)?;
+    let ended = Arc::new(AtomicBool::new(false));
+    if voice.is_some() {
+        let done = ended.clone();
+        player.MediaEnded(&TypedEventHandler::<MediaPlayer, IInspectable>::new(
+            move |_, _| {
+                done.store(true, Ordering::Release);
+                Ok(())
+            },
+        ))?;
+    } else {
+        player.SetIsVideoFrameServerEnabled(true)?;
+    }
     player.SetSource(&source)?;
     player.Play()?;
     let mut range: Option<(u64, u64)> = None;
@@ -286,11 +317,11 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
     let mut seeking: Option<Instant> = None;
     let mut still = None;
     let mut resume = false;
+    let mut opened = false;
     let mut surface = None;
     let start = Instant::now();
     loop {
-        if failed.load(Ordering::Acquire)
-            || (surface.is_none() && start.elapsed() > Duration::from_secs(10))
+        if failed.load(Ordering::Acquire) || (!opened && start.elapsed() > Duration::from_secs(10))
         {
             return Err(E_FAIL.into());
         }
@@ -308,10 +339,21 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
         } else {
             None
         };
-        let playing = session.PlaybackState()? == MediaPlaybackState::Playing;
+        let playback = session.PlaybackState()?;
+        let playing = playback == MediaPlaybackState::Playing;
+        opened |= if voice.is_some() {
+            playing || playback == MediaPlaybackState::Paused || ended.load(Ordering::Acquire)
+        } else {
+            surface.is_some()
+        };
         let muted = player.IsMuted()?;
         let elapsed = session.Position()?.duration.max(0) as u64 / 10000;
-        let length = session.NaturalDuration()?.duration.max(0) as u64 / 10000;
+        let native = session.NaturalDuration()?.duration.max(0) as u64 / 10000;
+        let length = match voice {
+            Some(fallback) if native == 0 || native > 86_400_000 => fallback,
+            _ => native,
+        };
+        let finished = ended.load(Ordering::Acquire);
         // Keep at most one native seek in flight. Some codecs omit the event
         // on a no-op seek, so allow the next target through after a timeout.
         if seeking.is_some_and(|t| {
@@ -324,12 +366,18 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
             if image.is_some() {
                 status.frame = image;
             }
+            status.opened = opened;
+            status.ended = finished;
             status.muted = muted;
             status.length = length;
             status.seeking = seeking.is_some() || status.preview.is_some();
             if status.preview.is_none() {
-                status.playing = playing && still.is_none();
-                status.elapsed = still.unwrap_or(elapsed);
+                status.playing = !finished && playing && still.is_none();
+                status.elapsed = if finished {
+                    length
+                } else {
+                    still.unwrap_or(elapsed)
+                };
             }
             // Duration can arrive while Windows is still opening the source.
             // Wait for its first frame so autoplay cannot override a scrub.
@@ -391,12 +439,21 @@ fn run(file: &std::path::Path, rx: mpsc::Receiver<Control>, state: &Mutex<Status
         match rx.recv_timeout(Duration::from_millis(delay)) {
             Ok(Control::Wake) => {}
             Ok(Control::Range(start, end)) => range = Some((start, end)),
+            Ok(Control::Speed(rate)) => session.SetPlaybackRate(f64::from(rate) / 100.)?,
+            Ok(Control::Toggle) if ended.swap(false, Ordering::AcqRel) => {
+                session.SetPosition(TimeSpan { duration: 0 })?;
+                player.Play()?;
+            }
             Ok(Control::Toggle) if playing && still.is_none() => player.Pause()?,
+            Ok(Control::Toggle) if voice.is_some() => player.Play()?,
             Ok(Control::Toggle) => resume = true,
             Ok(Control::Mute) => player.SetIsMuted(!muted)?,
-            Ok(Control::Seek(ms)) => session.SetPosition(TimeSpan {
-                duration: ms.min(length) as i64 * 10000,
-            })?,
+            Ok(Control::Seek(ms)) => {
+                ended.store(false, Ordering::Release);
+                session.SetPosition(TimeSpan {
+                    duration: ms.min(length) as i64 * 10000,
+                })?;
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }

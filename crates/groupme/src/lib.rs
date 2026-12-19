@@ -291,6 +291,9 @@ impl ChatService for api::Session {
     async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
         self.manage(id, change).await
     }
+    async fn voice_audio(&self, key: &str) -> Result<Bytes> {
+        self.download_voice(key).await
+    }
     async fn video(&self, key: &str) -> Result<Bytes> {
         self.download(key, true).await
     }
@@ -338,6 +341,7 @@ impl api::Session {
                         kind: Default::default(),
                         reply: None,
                         links: vec![],
+                        voice_notes: vec![],
                         id: s.last_message_id?,
                         timestamp: s.last_message_created_at?,
                         author: User {

@@ -43,6 +43,7 @@ fn event(app: &App, i: usize, id: &str) -> Msg {
         body: "A live message".into(),
         mentions: vec![],
         links: vec![],
+        voice_notes: vec![],
         reactions: vec![],
         media: None,
         extra_images: vec![],

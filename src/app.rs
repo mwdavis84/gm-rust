@@ -781,6 +781,14 @@ impl App {
                 ]);
             }
             Msg::View(action) => return self.media_action(action),
+            #[cfg(windows)]
+            Msg::Escape(id)
+                if self.layers.player.as_ref().is_some_and(|p| {
+                    p.window == id && p.voice.as_ref().is_some_and(|v| v.menu)
+                }) =>
+            {
+                return self.media_action(viewer::Action::VoiceSpeed(None));
+            }
             Msg::Escape(id) if self.layers.open(id) => {
                 return self.media_action(viewer::Action::Close(id));
             }

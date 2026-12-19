@@ -140,6 +140,7 @@ impl chat_service::ChatService for AnotherService {
             kind: Default::default(),
             reply: None,
             links: vec![],
+            voice_notes: vec![],
             id: "a".into(),
             author: self.profile().await?,
             body: "Sent by Test user".into(),

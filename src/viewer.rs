@@ -1,4 +1,5 @@
 //! Shared lightbox, gallery and native media handoff. All I/O stays off the UI thread.
+mod voice;
 use crate::app::{App, Msg};
 use chat_service::{Bytes, GalleryItem, GalleryPage, Media, Service};
 use iced::{
@@ -104,6 +105,10 @@ pub struct Layers {
     pub galleries: HashSet<Id>,
     pub file_filters: HashMap<Id, String>,
     pub images: HashMap<Id, Viewer>,
+    #[cfg(not(windows))]
+    last_voice: Option<Arc<tempfile::TempPath>>,
+    #[cfg(not(windows))]
+    pending_voice: HashMap<usize, u64>,
     videos: HashMap<String, Arc<tempfile::TempPath>>,
     #[cfg(windows)]
     pub player: Option<crate::player::Player>,
@@ -169,6 +174,18 @@ pub enum Action {
     Save(Id),
     Saved(Id, u64, u64, Result<bool, String>),
     Play(Id, usize, Media),
+    Listen(Id, usize, String, usize),
+    VoiceReady(
+        u64,
+        Id,
+        usize,
+        u64,
+        String,
+        usize,
+        Result<Arc<tempfile::TempPath>, String>,
+    ),
+    #[cfg(windows)]
+    VoiceSpeed(Option<u16>),
     Ready(
         u64,
         Id,
@@ -360,6 +377,21 @@ impl App {
                     }
                 }
             }
+            Action::Listen(..) | Action::VoiceReady(..) => return self.voice_action(action),
+            #[cfg(windows)]
+            Action::VoiceSpeed(rate) => {
+                if let Some(player) = &mut self.layers.player
+                    && let Some(voice) = &mut player.voice
+                {
+                    if let Some(rate) = rate {
+                        voice.speed = rate;
+                        voice.menu = false;
+                        player.send(crate::player::Control::Speed(rate));
+                    } else {
+                        voice.menu = !voice.menu;
+                    }
+                }
+            }
             Action::Play(id, i, media) if self.showing(id, i) && self.layers.editing.is_none() => {
                 self.layers.serial += 1;
                 let serial = self.layers.serial;
@@ -494,10 +526,10 @@ fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                open::that(&**path).map_err(|_| String::from("No default video player available."))
+                open::that(&**path).map_err(|_| String::from("No default media player available."))
             })
             .await
-            .unwrap_or_else(|_| Err("Cannot start video player.".into()))
+            .unwrap_or_else(|_| Err("Cannot start media player.".into()))
         },
         move |r| Msg::View(Action::Played(epoch, i, r)),
     )

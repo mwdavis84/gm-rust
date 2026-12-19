@@ -7,7 +7,7 @@ use iced::widget::column;
 use iced::widget::responsive;
 pub(super) const GALLERY: &str = "M2 7v13q0 2 2 2h14M6 3h16v15H6ZM6 14l5-5 4 4 2-2 5 5M17 7h.01";
 const DOCUMENT: &str = "M6 2h8l5 5v15H5V2h1M14 2v6h5M9 12h6M9 16h5";
-const PLAY: &str = "M7 4v16l13-8Z";
+pub(super) const PLAY: &str = "M7 4v16l13-8Z";
 const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";

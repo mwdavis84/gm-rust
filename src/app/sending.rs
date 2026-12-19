@@ -49,6 +49,7 @@ impl App {
                 media: draft.images.first().cloned(),
                 extra_images: draft.images.iter().skip(1).cloned().collect(),
                 links: vec![],
+                voice_notes: vec![],
                 reactions: vec![],
                 place: draft.place.clone(),
                 other_attachment: false,

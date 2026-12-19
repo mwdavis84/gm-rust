@@ -17,6 +17,13 @@ impl App {
         connect: Option<Connect>,
         reopen: Option<Reopen>,
     ) -> (Self, Task<Msg>) {
+        if cfg!(debug_assertions)
+            && std::env::args().any(|a| a == "--local")
+            && std::env::args().any(|a| a == "--voice-dm")
+            && let Some(i) = list.iter().position(|c| c.kind == Kind::Direct)
+        {
+            list.swap(0, i);
+        }
         let mut initial = settings(true);
         let preferences = crate::preferences::Preferences::load(&mut initial);
         if cfg!(debug_assertions) && std::env::args().any(|s| s == "--narrow") {
