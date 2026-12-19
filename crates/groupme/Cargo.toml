@@ -9,7 +9,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chat-service = { path = "../chat" }
 async-trait = "0.1"
 http-body = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "multipart"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "multipart"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "macros", "sync"] }
