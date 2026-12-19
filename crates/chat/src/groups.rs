@@ -60,8 +60,9 @@ impl Admission {
             && self.searchable.is_some() == next.searchable.is_some()
             && self.approval.is_some() == next.approval.is_some()
             && self.ask.is_some() == next.ask.is_some()
-            && (!ask_changed || next.approval == Some(true))
+            && (!ask_changed || next.approval == Some(true) || next.ask == Some(false))
             && (!question_changed
+                || (next.ask == Some(false) && next.question.is_empty())
                 || (next.approval == Some(true)
                     && next.ask == Some(true)
                     && !next.question.trim().is_empty()))
@@ -184,6 +185,14 @@ impl GroupInfo {
         }
     }
     pub fn validate(&self, uid: &str, change: &GroupChange) -> Result<()> {
+        self.validate_with_requests(uid, change, self.actionable_requests.as_deref())
+    }
+    pub fn validate_with_requests(
+        &self,
+        uid: &str,
+        change: &GroupChange,
+        pending: Option<&[JoinRequest]>,
+    ) -> Result<()> {
         use GroupChange::*;
         let Some(me) = self.find(uid) else {
             return Err("You’re no longer an active member.".into());
@@ -202,10 +211,7 @@ impl GroupInfo {
                         r.membership.is_empty()
                             || !seen.insert(&r.membership)
                             || self.find(&r.user.id).is_some()
-                            || !self
-                                .actionable_requests
-                                .as_ref()
-                                .is_some_and(|list| list.contains(r))
+                            || !pending.is_some_and(|list| list.contains(r))
                     })
                 {
                     return Err("Request changed or no longer pending. Refresh the list.".into());

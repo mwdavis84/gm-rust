@@ -388,6 +388,10 @@ impl Default for LocalService {
         })
         .collect();
         Self {
+            outgoing: std::sync::Mutex::new(std::collections::BTreeMap::from([(
+                "fixture-2".to_owned(),
+                ("Neighborhood garden".to_owned(), String::new()),
+            )])),
             featured_group: threads[0].info.id.clone(),
             user_id: me.id.clone(),
             pinned: Mutex::new(std::collections::HashMap::from([(

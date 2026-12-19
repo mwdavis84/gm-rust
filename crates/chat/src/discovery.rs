@@ -25,6 +25,7 @@ pub struct Listing {
     pub category: &'static str,
     pub pending: bool,
     pub approval: bool,
+    pub directory_id: Option<String>,
     pub question: Option<String>,
 }
 
@@ -32,4 +33,22 @@ pub struct Listing {
 pub struct DiscoveryPage {
     pub groups: Vec<Listing>,
     pub next: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinStatus {
+    Pending,
+    Active,
+}
+
+impl Listing {
+    pub fn validate_answer(&self, answer: &str) -> crate::Result<()> {
+        if self.pending || !self.approval {
+            return Err("This group is not accepting a new request.".into());
+        }
+        if self.question.is_some() == answer.trim().is_empty() {
+            return Err("Check the membership question and your answer.".into());
+        }
+        Ok(())
+    }
 }

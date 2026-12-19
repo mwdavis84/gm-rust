@@ -328,6 +328,9 @@ impl Session {
         if !self.details(id).await?.admin(me) {
             return Err("Only admins can review join requests.".into());
         }
+        self.request_list(id).await
+    }
+    async fn request_list(&self, id: &str) -> Result<Vec<chat_service::JoinRequest>, String> {
         let v = self
             .get::<Value>(&format!("groups/{id}/pending_memberships"))
             .await?
@@ -348,7 +351,8 @@ impl Session {
                 Ok(chat_service::JoinRequest {
                     membership,
                     user,
-                    answer: string(&r["join_reason"]["answer"]["response"]),
+                    answer: string(&r["reason"]["answer"]["response"])
+                        .or_else(|| string(&r["join_reason"]["answer"]["response"])),
                     mutuals: r["mutual_groups_count"]
                         .as_u64()
                         .and_then(|n| n.try_into().ok()),
@@ -466,7 +470,10 @@ impl Session {
     }
     pub(crate) async fn manage(&self, id: &str, change: GroupChange) -> Result<(), String> {
         let me = self.account.user_id.get().ok_or("Sign in first")?;
-        let group = self.details(id).await?;
+        let mut group = self.details(id).await?;
+        if matches!(change, GroupChange::Decide { .. }) && group.admin(me) {
+            group.actionable_requests = Some(self.request_list(id).await?);
+        }
         group.validate(me, &change)?;
         if let Some(cache) = self.account.cache.get() {
             cache.invalidate("groups").await;
@@ -479,7 +486,66 @@ impl Session {
             )
         };
         match change {
-            GroupChange::Decide { .. } => return Err("Review requests in GroupMe.".into()),
+            GroupChange::Decide { requests, approve } => {
+                if let [one] = requests.as_slice() {
+                    self.submit(
+                        format!("{root}/members/{}/approval", one.membership),
+                        Some(json!({"approval":approve})),
+                    )
+                    .await?;
+                } else {
+                    let ids: Vec<_> = requests.iter().map(|r| &r.membership).collect();
+                    let result = self
+                        .submit(
+                            format!("{root}/members/approvals"),
+                            Some(json!({
+                                "approval":if approve {"approve"} else {"deny"},
+                                "membership_ids":ids
+                            })),
+                        )
+                        .await?;
+                    let guid = result["guid"]
+                        .as_str()
+                        .filter(|v| {
+                            !v.is_empty()
+                                && v.bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                        })
+                        .ok_or("Could not verify decisions. Refresh the list.")?;
+                    for attempt in 0..5 {
+                        tokio::time::sleep(std::time::Duration::from_millis(500 << attempt)).await;
+                        let status = self
+                            .get::<Value>(&format!("groups/{id}/members/approvals/{guid}"))
+                            .await?
+                            .ok_or("Decision status unavailable. Refresh the list.")?;
+                        match status["state"].as_str() {
+                            Some("completed") => break,
+                            Some("failed") => {
+                                return Err(
+                                    "GroupMe could not process all decisions. Refresh the list."
+                                        .into(),
+                                );
+                            }
+                            _ if attempt == 4 => {
+                                return Err(
+                                    "Decisions are still processing. Refresh the list.".into()
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if self
+                    .request_list(id)
+                    .await?
+                    .iter()
+                    .any(|p| requests.iter().any(|r| p.membership == r.membership))
+                {
+                    return Err(
+                        "Some requests are still pending. Refresh before trying again.".into(),
+                    );
+                }
+            }
             GroupChange::Admission { before, after } => {
                 let mut data = json!({});
                 if before.searchable != after.searchable {
@@ -495,7 +561,13 @@ impl Session {
                 if before.ask != after.ask {
                     data["show_join_question"] = json!(after.ask);
                 }
-                if before.question != after.question {
+                if after.ask == Some(false)
+                    && (before.ask != after.ask
+                        || before.approval != after.approval && after.approval == Some(false))
+                {
+                    data["show_join_question"] = json!(false);
+                    data["join_question"] = Value::Null;
+                } else if before.question != after.question {
                     data["join_question"] =
                         json!({"type":"join_reason/questions/text","text":after.question});
                 }

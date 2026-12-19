@@ -40,3 +40,56 @@ async fn discovery_paging_manual_location_and_membership() {
     assert!(app.desktop.panel.is_none());
     assert_eq!(app.current, 0);
 }
+
+#[tokio::test]
+async fn applicant_answers_then_reviews_and_confirms_cancellation() {
+    use crate::app::discovery::{Browser, Op, msg};
+    fn state(app: &App) -> &Browser {
+        let Some((_, desktop::Panel::Discovery(d), _)) = &app.desktop.panel else {
+            panic!()
+        };
+        d
+    }
+    let mut app = local().await;
+    for op in [Op::Open, Op::Select(0), Op::Answer(" ".into()), Op::Submit] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert!(!state(&app).results[0].pending);
+    for op in [Op::Answer("Summit trail".into()), Op::Submit] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert!(state(&app).results[0].pending);
+    assert!(state(&app).answer.is_empty());
+    let _ = app.view(app.main);
+    for op in [
+        Op::Back,
+        Op::Mine,
+        Op::Select(0),
+        Op::Cancel,
+        Op::ConfirmCancel(true),
+        Op::ConfirmCancel(false),
+        Op::Cancel,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert_eq!(state(&app).results.len(), 2);
+    dispatch(&mut app, msg(Op::ConfirmCancel(true))).await;
+    let _ = app.view(app.main);
+    for op in [Op::Cancel, Op::Mine] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert_eq!(state(&app).results.len(), 1);
+    let link = crate::app::invites::Link::parse("crabme://join_group/900002/FixtureOnly").unwrap();
+    for op in [
+        Op::Invitation(link),
+        Op::Answer("Lake trail".into()),
+        Op::Submit,
+    ] {
+        dispatch(&mut app, msg(op)).await;
+    }
+    assert_eq!(
+        app.active.service.my_join_requests().await.unwrap().len(),
+        2
+    );
+    assert!(!app.directory_member("900002"));
+}

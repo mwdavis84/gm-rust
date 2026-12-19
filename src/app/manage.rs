@@ -432,7 +432,12 @@ impl App {
             Review(change) => {
                 f.selector = None;
                 if let Some(g) = &c.details {
-                    match g.validate(&self.active.me.id, &change) {
+                    match g.validate_with_requests(
+                        &self.active.me.id,
+                        &change,
+                        (f.page == Page::Requests && self.active.service.supports_join_decisions())
+                            .then_some(f.requests.as_slice()),
+                    ) {
                         Ok(()) => {
                             f.error.clear();
                             f.confirm = Some(*change)
@@ -448,7 +453,12 @@ impl App {
                 let Some(g) = &c.details else {
                     return Task::none();
                 };
-                if let Err(e) = g.validate(&self.active.me.id, &change) {
+                if let Err(e) = g.validate_with_requests(
+                    &self.active.me.id,
+                    &change,
+                    (f.page == Page::Requests && self.active.service.supports_join_decisions())
+                        .then_some(f.requests.as_slice()),
+                ) {
                     f.error = e;
                     return Task::none();
                 }

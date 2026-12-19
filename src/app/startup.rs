@@ -118,7 +118,10 @@ impl App {
                 app.organization.menu = Some((0, iced::Point::new(128., 234.)));
             }
         }
-        let capture_delay = if capture && std::env::args().any(|a| a == "--discover") {
+        let capture_delay = if capture
+            && std::env::args()
+                .any(|a| matches!(a.as_str(), "--discover" | "--requests" | "--admission"))
+        {
             2000
         } else {
             600

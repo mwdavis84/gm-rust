@@ -18,6 +18,9 @@ pub struct Link {
     pub url: String,
 }
 impl Link {
+    pub(super) fn token(&self) -> &str {
+        self.url.rsplit('/').next().unwrap_or_default()
+    }
     pub fn parse(s: &str) -> Option<Self> {
         let (scheme, rest) = s.trim().split_once("://")?;
         let (host, path) = rest.split_once('/')?;

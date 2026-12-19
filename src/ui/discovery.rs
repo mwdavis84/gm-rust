@@ -24,7 +24,19 @@ impl App {
         let mut body = column![].spacing(12).width(Fill);
         let title = if let Some(i) = d.selected {
             let g = &d.results[i];
-            body = body.push(button_for("‹ Results", Op::Back)).push(
+            if !d.writing {
+                body = body.push(button_for(
+                    if d.invitation.is_some() {
+                        "‹ Invitation"
+                    } else if d.mine {
+                        "‹ My requests"
+                    } else {
+                        "‹ Results"
+                    },
+                    Op::Back,
+                ));
+            }
+            body = body.push(
                 container(
                     row![
                         self.face(self.main, &g.name, 54., g.photo.as_deref(), true),
@@ -44,7 +56,9 @@ impl App {
             if !g.description.is_empty() {
                 body = body.push(text(g.description.clone()).size(15).color(p.ink));
             }
-            if let Some(q) = &g.question {
+            if let Some(q) = &g.question
+                && !g.pending
+            {
                 body = body.push(
                     container(
                         column![
@@ -62,42 +76,98 @@ impl App {
                 );
             }
             if !d.busy {
-                body=body.push(hint(if g.pending {"Your request is pending. Check its status in GroupMe."}else{"Find this group in GroupMe’s Discover tab to join or request approval. Return here to check membership."}))
-                    .push(row![button_for("Open GroupMe ↗",Op::Handoff),button_for("Check membership",Op::Refresh)].wrap());
+                if g.pending && d.confirming {
+                    body = body
+                        .push(
+                            text(format!("Cancel your request to join “{}”?", g.name)).color(p.ink),
+                        )
+                        .push(
+                            row![
+                                button_for("Keep request", Op::ConfirmCancel(false)),
+                                manage::primary("Cancel request", Some(msg(Op::Cancel)), p, true)
+                            ]
+                            .spacing(6)
+                            .wrap(),
+                        );
+                } else {
+                    if g.pending {
+                        body = body
+                            .push(hint("Waiting for an admin to review your request."))
+                            .push(button_for("Cancel request", Op::ConfirmCancel(true)));
+                    } else if d.ready && g.approval {
+                        if g.question.is_some() {
+                            body = body.push(
+                                text_input("Your answer", &d.answer)
+                                    .on_input(|v| msg(Op::Answer(v)))
+                                    .padding(10)
+                                    .size(15)
+                                    .style(manage::field_style(p)),
+                            );
+                        }
+                        body = body.push(manage::primary(
+                            "Request to join",
+                            g.validate_answer(&d.answer)
+                                .is_ok()
+                                .then(|| msg(Op::Submit)),
+                            p,
+                            false,
+                        ));
+                    } else if d.ready {
+                        body = body.push(hint(
+                            "Continue in GroupMe to join, then check your membership.",
+                        ));
+                    }
+                    body = body.push(
+                        row![
+                            button_for("Open GroupMe ↗", Op::Handoff),
+                            button_for("Check membership", Op::Refresh)
+                        ]
+                        .wrap(),
+                    );
+                }
             }
             "Group preview"
         } else {
-            body = body.push(choices::tabs(
-                [
-                    (Directory::Search, "Search"),
-                    (Directory::Popular, "Popular"),
-                    (Directory::Trending, "Trending"),
-                    (Directory::Nearby, "Nearby"),
-                ]
-                .map(|(mode, label)| (label, d.directory == mode, msg(Op::Tab(mode)))),
-                p,
-            ));
-            let field = |label: &'static str, v: &str, op: fn(String) -> Op| {
-                text_input(label, v)
-                    .on_input(move |s| msg(op(s)))
-                    .on_submit(msg(Op::Find))
-                    .size(14)
-                    .padding(9)
-                    .style(manage::field_style(p))
-            };
-            if d.directory == Directory::Nearby {
-                body=body.push(hint("Enter a point to share with GroupMe for this search. CrabMe won’t access your device location."))
-                    .push(row![field("Latitude",&d.lat,Op::Lat),field("Longitude",&d.lon,Op::Lon)].spacing(8));
-            }
-            if matches!(d.directory, Directory::Search | Directory::Nearby) {
-                body = body.push(
-                    row![
-                        field("Group name or topic", &d.keyword, Op::Keyword),
-                        button_for("Search", Op::Find)
+            if d.mine {
+                body = body.push(row![
+                    button_for("‹ Discover", Op::Open),
+                    space().width(Fill),
+                    button_for("Refresh", Op::Mine)
+                ]);
+            } else {
+                body = body.push(choices::tabs(
+                    [
+                        (Directory::Search, "Search"),
+                        (Directory::Popular, "Popular"),
+                        (Directory::Trending, "Trending"),
+                        (Directory::Nearby, "Nearby"),
                     ]
-                    .align_y(Center)
-                    .spacing(6),
-                );
+                    .map(|(mode, label)| (label, d.directory == mode, msg(Op::Tab(mode)))),
+                    p,
+                ));
+                let field = |label: &'static str, v: &str, op: fn(String) -> Op| {
+                    text_input(label, v)
+                        .on_input(move |s| msg(op(s)))
+                        .on_submit(msg(Op::Find))
+                        .size(14)
+                        .padding(9)
+                        .style(manage::field_style(p))
+                };
+                if d.directory == Directory::Nearby {
+                    body=body.push(hint("Enter a point to share with GroupMe for this search. CrabMe won’t access your device location."))
+                    .push(row![field("Latitude",&d.lat,Op::Lat),field("Longitude",&d.lon,Op::Lon)].spacing(8));
+                }
+                if matches!(d.directory, Directory::Search | Directory::Nearby) {
+                    body = body.push(
+                        row![
+                            field("Group name or topic", &d.keyword, Op::Keyword),
+                            button_for("Search", Op::Find)
+                        ]
+                        .align_y(Center)
+                        .spacing(6),
+                    );
+                }
+                body = body.push(button_for("My requests  ›", Op::Mine));
             }
             for (i, g) in d.results.iter().enumerate() {
                 body = body.push(
@@ -124,12 +194,20 @@ impl App {
                 );
             }
             if d.searched && d.results.is_empty() {
-                body = body.push(hint("No groups found. Try another search."));
+                body = body.push(hint(if d.mine {
+                    "No pending join requests."
+                } else {
+                    "No groups found. Try another search."
+                }));
             }
             if !d.busy && d.next.is_some() {
                 body = body.push(button_for("More groups", Op::More));
             }
-            "Discover groups"
+            if d.mine {
+                "My requests"
+            } else {
+                "Discover groups"
+            }
         };
         if d.busy {
             body = body.push(hint("Checking GroupMe…"));

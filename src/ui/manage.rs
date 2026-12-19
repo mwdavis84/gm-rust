@@ -678,7 +678,10 @@ impl App {
             body = body.push(text(f.error.clone()).color(p.ink).size(13))
         }
         if f.page.access() {
-            return (title, body.push(admission::view(f, g, uid, p)).into());
+            return (
+                title,
+                body.push(admission::view(self, id, f, g, uid, p)).into(),
+            );
         }
         if matches!(f.page, Page::Details | Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))

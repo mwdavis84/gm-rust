@@ -43,9 +43,20 @@ impl App {
                         .push(text(self.chats[i].name.clone()).color(p.ink))
                         .push(choice("Open chat", Op::Chat));
                 } else {
-                    body=body.push(text(format!("groupme.com  ·  Group {}",link.group)).size(14).color(p.blue))
-                        .push(hint("Preview the group and answer any membership questions in GroupMe. Links can expire or be disabled."))
-                        .push(choice("Review in GroupMe ↗",Op::Visit));
+                    body = body
+                        .push(
+                            text(format!("groupme.com  ·  Group {}", link.group))
+                                .size(14)
+                                .color(p.blue),
+                        )
+                        .push(action(
+                            "Preview group",
+                            crate::app::discovery::msg(crate::app::discovery::Op::Invitation(
+                                link.clone(),
+                            )),
+                            p,
+                        ))
+                        .push(choice("Review in GroupMe ↗", Op::Visit));
                 }
                 body = body.push(choice("Use a different invitation", Op::Open(None)));
             } else if !d.busy {
