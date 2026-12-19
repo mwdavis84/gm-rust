@@ -4,7 +4,11 @@ async fn pin_sync_preserves_local_slots_when_missing_chats_return() {
     use organization::Change::*;
     let mut app = local().await;
     for i in [0, 4, 1] {
-        dispatch(&mut app, Msg::Organize(Menu(Some(i)))).await;
+        dispatch(
+            &mut app,
+            Msg::Organize(Menu(Some((i, iced::Point::ORIGIN)))),
+        )
+        .await;
         dispatch(&mut app, Msg::Organize(Pin)).await;
     }
     app.chats[1].archived = true;
@@ -29,7 +33,11 @@ async fn chat_pin_sync_previews_unseen_slots_and_keeps_offline_edits_on_failure(
     let svc = app.active.service.clone();
     let initial = svc.chat_pins().await.unwrap();
     for (i, op) in [(0, Pin), (4, Pin), (4, Move(false))] {
-        dispatch(&mut app, Msg::Organize(Menu(Some(i)))).await;
+        dispatch(
+            &mut app,
+            Msg::Organize(Menu(Some((i, iced::Point::ORIGIN)))),
+        )
+        .await;
         dispatch(&mut app, Msg::Organize(op)).await;
     }
     assert_eq!(app.loaded_pins(), [app.chats[0].id.as_str(), "local-4"]);
@@ -57,7 +65,11 @@ async fn chat_pin_sync_previews_unseen_slots_and_keeps_offline_edits_on_failure(
         [app.chats[0].id.as_str(), "local-4", "local-2"]
     );
     dispatch(&mut app, Msg::Organize(CancelPins)).await;
-    dispatch(&mut app, Msg::Organize(Menu(Some(4)))).await;
+    dispatch(
+        &mut app,
+        Msg::Organize(Menu(Some((4, iced::Point::ORIGIN)))),
+    )
+    .await;
     dispatch(&mut app, Msg::Organize(Pin)).await;
     dispatch(&mut app, Msg::Organize(ComparePins)).await;
     let Some(PinSync::Review { removed, .. }) = &app.organization.sync else {

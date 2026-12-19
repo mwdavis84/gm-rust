@@ -1,6 +1,6 @@
 # Profile sharing
 
-In **Edit account profile**, choose **Bio, song & photos** to change the fields GroupMe returns. Paste a Spotify track link, or empty the song or bio to request removal. Add photos and move them left to set their order. Keep at least three photos when changing the gallery. **Save details** is independent of your name, picture and group overrides. Manage interests in GroupMe.
+Click your name or avatar at the bottom of the chat list. Choose **Bio, song & photos** to change the fields GroupMe returns. Paste a Spotify track link, or empty the song or bio to request removal. Add photos and move them left to set their order. Keep at least three photos when changing the gallery. **Save details** is independent of your name, picture and group overrides. Manage interests in GroupMe.
 
 Choose **Share profile** to see your account link and QR code. Anyone with either can reach your profile. Choose **Turn off** to invalidate existing links and printed QR codes. Enabling sharing again creates a new link. Both actions require confirmation. If sharing is unavailable, check GroupMe and reopen the page. Local mode uses a synthetic link.
 

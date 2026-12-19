@@ -2,6 +2,9 @@ use super::*;
 
 impl App {
     pub(super) fn focus_changed(&mut self, id: Id, yes: bool) -> Task<Msg> {
+        if !yes && id == self.main {
+            self.organization.menu = None;
+        }
         if yes {
             let resumed = self.fx.unfocused.remove(&id);
             let discovery = if resumed
@@ -199,6 +202,20 @@ impl App {
                 self.update(Msg::Select(i)),
             ]);
         }
+        if !self.search.trim().is_empty() {
+            if self.desktop.rail_results.is_none() {
+                self.search_loaded(self.epoch, self.desktop.rail_serial);
+            }
+            if let Some(hit) = self.desktop.rail_results.as_ref().and_then(|s| {
+                s.hits
+                    .iter()
+                    .find(|h| !self.chats[h.chat].archived && !self.chats[h.chat].is_erased(&h.mid))
+            }) {
+                let msg = Msg::SelectResult(hit.chat, hit.mid.clone());
+                self.search.clear();
+                return self.update(msg);
+            }
+        }
         Task::none()
     }
     pub(super) fn next_chat(&mut self, backward: bool) -> Task<Msg> {
@@ -215,6 +232,9 @@ impl App {
                     }
                 })
                 .unwrap_or(if backward { list.len() - 1 } else { 0 });
+            if !self.search.trim().is_empty() {
+                self.desktop.expand_chats = true;
+            }
             return Task::batch([
                 self.sidebar.reveal(index),
                 self.update(Msg::Select(list[index])),

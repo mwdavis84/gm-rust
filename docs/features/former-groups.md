@@ -1,6 +1,6 @@
 # Former groups
 
-Open **Former groups** in the sidebar and search by name. In local mode, Book exchange can be rejoined and Alumni network declines the request. Removed members need someone in the group to add them back. Pending requests do not open chats. Use **GroupMe help** for [official rejoin instructions](https://support.microsoft.com/en-us/groupme/how-do-i-join-or-rejoin-an-existing-group-in-groupme).
+Open **Inbox tools → Former groups** and search by name. In local mode, Book exchange can be rejoined and Alumni network declines the request. Removed members need someone in the group to add them back. Pending requests do not open chats. Use **GroupMe help** for [official rejoin instructions](https://support.microsoft.com/en-us/groupme/how-do-i-join-or-rejoin-an-existing-group-in-groupme).
 
 ## Implementation and limits
 

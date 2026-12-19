@@ -430,7 +430,9 @@ impl App {
         };
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
         let appearance = d.appearance.as_ref().filter(|e| e.window == id);
-        let modal = appearance.is_some()
+        let chat_menu = self.organization.menu.filter(|_| id == self.main);
+        let modal = chat_menu.is_some()
+            || appearance.is_some()
             || confirm
             || (id == self.main && d.calendar.open)
             || self.layers.open(id)
@@ -438,6 +440,11 @@ impl App {
             || self.picker.as_ref().is_some_and(|x| x.0 == id)
             || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
         let mut scene = stack![tab::layer(id, base, !modal)];
+        if let Some((i, at)) = chat_menu {
+            return scene
+                .push(tab::layer(id, self.chat_options(i, at, p), true))
+                .into();
+        }
         if !confirm && id == self.main && d.calendar.open {
             return scene.push(tab::layer(id, self.agenda(p), true)).into();
         }

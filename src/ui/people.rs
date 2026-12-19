@@ -491,8 +491,8 @@ impl App {
                 let f = &self.desktop.account;
                 let busy = f.picking || f.saving;
                 let preview = match &f.photo {
-                    Some(media) => self.thumb(media, 80.),
-                    None => self.face(id, &f.name, 80., self.active.me.photo.as_deref(), false),
+                    Some(media) => self.thumb(media, 52.),
+                    None => self.face(id, &f.name, 52., self.active.me.photo.as_deref(), false),
                 };
                 let mut photos =
                     row![action("Choose picture", Msg::AccountEdit(Edit::Pick), p)].align_y(Center);
@@ -506,12 +506,36 @@ impl App {
                         .push(action("Undo", Msg::AccountEdit(Edit::Undo), p));
                 }
                 use crate::app::profile::details::{Op, msg};
-                let mut content=column![
-                    text("This changes your GroupMe account. Group nicknames and group-specific pictures stay the same.").color(p.muted).size(14),
-                    container(column![preview,text(f.name.trim()).size(18).font(font(true)).color(p.ink).center(),photos].spacing(7).align_x(Center)).padding(12).center_x(Fill).style(panel(p.field,10.)),
+                let mut content = column![
+                    row![preview, photos.wrap()].spacing(8).align_y(Center),
                     text("Display name").size(13).font(font(true)).color(p.ink),
-                    text_input("First and last name",&f.name).on_input_maybe((!busy).then_some(|name|Msg::AccountEdit(Edit::Name(name)))).style(manage::field_style(p)).padding(10).size(15),line(p),manage::settings::destination("M4 4h16v16H4ZM4 16l5-6 4 4 3-3 4 5","Bio, song & photos",msg(Op::Open(false)),p,false),manage::settings::destination("M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h4v4h-7Z","Share profile",msg(Op::Open(true)),p,false)
-                ].spacing(10);
+                    text_input("First and last name", &f.name)
+                        .on_input_maybe(
+                            (!busy).then_some(|name| Msg::AccountEdit(Edit::Name(name)))
+                        )
+                        .style(manage::field_style(p))
+                        .padding(9)
+                        .size(15),
+                    text("Group nicknames and pictures stay the same.")
+                        .color(p.muted)
+                        .size(13),
+                    line(p),
+                    manage::settings::destination(
+                        "M4 4h16v16H4ZM4 16l5-6 4 4 3-3 4 5",
+                        "Bio, song & photos",
+                        msg(Op::Open(false)),
+                        p,
+                        false
+                    ),
+                    manage::settings::destination(
+                        "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h3v3h4v4h-7Z",
+                        "Share profile",
+                        msg(Op::Open(true)),
+                        p,
+                        false
+                    )
+                ]
+                .spacing(7);
                 if !f.error.is_empty() {
                     content = content.push(text(&f.error).size(14).color(p.ink));
                 }
@@ -540,28 +564,25 @@ impl App {
                 ));
                 (
                     "Account profile",
-                    container(
-                        column![
-                            scrollable(content.padding([0, 6]))
-                                .height(Fill)
-                                .direction(rail_direction())
-                                .style(rail_style),
-                            row![
-                                space().width(Fill),
-                                action(
-                                    if f.saving { "Close" } else { "Cancel" },
-                                    Msg::Desk(Cmd::Close),
-                                    p
-                                ),
-                                save
-                            ]
-                            .spacing(8)
-                            .align_y(Center)
-                        ]
-                        .spacing(12),
+                    scrollable(
+                        content
+                            .push(
+                                row![
+                                    space().width(Fill),
+                                    action(
+                                        if f.saving { "Close" } else { "Cancel" },
+                                        Msg::Desk(Cmd::Close),
+                                        p
+                                    ),
+                                    save
+                                ]
+                                .spacing(8)
+                                .align_y(Center),
+                            )
+                            .padding(iced::Padding::ZERO.right(10)),
                     )
-                    .height(Fill)
-                    .max_height(432)
+                    .direction(rail_direction())
+                    .style(rail_style)
                     .into(),
                 )
             }
@@ -679,6 +700,9 @@ impl App {
                     .into(),
                 )
             }
+            Panel::ChatSettings(i) => ("Chat settings", self.chat_settings(id, *i, p)),
+            Panel::Tools => ("Inbox tools", self.inbox_tools(p)),
+            Panel::Settings => ("Settings", self.rail_settings(p)),
             Panel::Former => ("Former groups", self.former_groups(p)),
         };
         let roster = matches!(which, Panel::Members(_))

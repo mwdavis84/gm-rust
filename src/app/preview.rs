@@ -17,6 +17,12 @@ impl App {
             let mid = e.id.clone();
             return Some(self.media_action(viewer::Action::Listen(self.main, i, mid, 0)));
         }
+        if std::env::args().any(|s| s == "--rail-search") {
+            return Some(self.update(Msg::Search("ri".into())));
+        }
+        if std::env::args().any(|s| s == "--rail-settings") {
+            return Some(self.update(Msg::Desk(Command::Settings)));
+        }
         if std::env::args().any(|s| s == "--message-search") {
             use search::{Edit, Field};
             let _ = self.message_search(Edit::Open(self.main));
@@ -78,7 +84,7 @@ impl App {
                     self.chats[1].unread = 0;
                     return Some(self.update(Msg::Select(1)));
                 }
-                c.presence.display = true;
+                self.desktop.privacy.display = true;
                 c.presence.seen = c
                     .entries
                     .iter()

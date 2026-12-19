@@ -296,36 +296,4 @@ impl Session {
             _ => None,
         }
     }
-    pub(crate) async fn receipt(&self, id: &str, mid: &str) -> Result<(), String> {
-        numeric(mid)?;
-        if !id.starts_with("dm:")
-            || !self.allowed(id)
-            || !self.account.activity.visible.borrow().contains_key(id)
-        {
-            return Err("Unavailable".into());
-        }
-        let chat = self.conversation_key(id)?;
-        let result = self
-            .http
-            .post(format!("{}/read_receipts", self.api_host("v2")))
-            .header("X-Access-Token", self.token.clone())
-            .json(&json!({"read_receipt":{"chat_id":chat,"message_id":mid}}))
-            .authed(self)
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|_| "Unavailable")?
-            .json::<Value>()
-            .await
-            .map_err(|_| "Unknown response")?;
-        let r = &result["read_receipt"];
-        if r["chat_id"] == chat
-            && r["message_id"] == mid
-            && r["user_id"].as_str() == self.account.user_id.get().map(String::as_str)
-            && r["read_at"].as_u64().unwrap_or_default() > 0
-        {
-            Ok(())
-        } else {
-            Err("Unconfirmed receipt".into())
-        }
-    }
 }

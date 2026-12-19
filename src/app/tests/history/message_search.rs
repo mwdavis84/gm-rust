@@ -118,3 +118,31 @@ async fn loaded_search_filters_and_cross_chat_jump() {
     assert_eq!(app.fx.jumps[&id].1.as_ref(), Some(&mid));
     assert!(app.chats[1].unread > 0);
 }
+
+#[tokio::test]
+async fn rail_search_matches_both_and_ignores_late_queries() {
+    let mut app = local().await;
+    let _ = app.update(Msg::Search("old".into()));
+    let late = app.desktop.rail_serial;
+    app.chats[0].entries.back_mut().unwrap().body = "Family plans".into();
+    let _ = app.update(Msg::Search("Family".into()));
+    assert_eq!(app.filtered(), vec![2]);
+    let _ = app.update(Msg::SearchLoaded(app.epoch, late));
+    assert!(app.desktop.rail_results.is_none());
+    let _ = app.update(Msg::SearchLoaded(app.epoch, app.desktop.rail_serial));
+    assert!(
+        app.desktop
+            .rail_results
+            .as_ref()
+            .unwrap()
+            .hits
+            .iter()
+            .any(|h| h.chat == 0)
+    );
+    let _ = app.update(Msg::FindMessage(search::Edit::Open(app.main)));
+    assert_eq!(search_state(&app).text, "Family");
+    assert!(search_state(&app).chat.is_none());
+    let _ = app.update(Msg::Escape(app.main));
+    let _ = app.update(Msg::Search(String::new()));
+    assert!(app.desktop.rail_results.is_none());
+}

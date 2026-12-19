@@ -267,6 +267,17 @@ impl Post {
             }
         }
         video::hide_duplicate_links(&images, &voice_urls, &mut body, &mut links, &mut mentions);
+        // Older clients display this compatibility notice instead of a player.
+        if voice_notes.iter().any(|note| note.audio.is_some())
+            && body
+                .trim()
+                .trim_start_matches(['⚠', '\u{fe0f}'])
+                .trim_start()
+                == "You received a voice note. Please update to the latest version of GroupMe to view/respond."
+        {
+            body.clear();
+            mentions.clear();
+        }
         let mut seen = std::collections::HashSet::new();
         let mut reactions: Vec<Reaction> = vec![];
         let mut add = |icon: Icon, users: Vec<String>| {

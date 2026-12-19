@@ -268,6 +268,35 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             return;
         }
         let focused = t.state.downcast_mut::<Focus>();
+        if let Kind::Button(action) = &self.kind
+            && let Msg::Select(i) = action.as_ref()
+            && !shell.is_event_captured()
+        {
+            let at = match e {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => cursor
+                    .position_over(l.bounds())
+                    .filter(|pt| vp.contains(*pt)),
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) if focused.0
+                    && (*key == Key::Named(Named::ContextMenu)
+                        || (*key == Key::Named(Named::F10) && modifiers.shift())) =>
+                {
+                    Some(l.bounds().center())
+                }
+                _ => None,
+            };
+            if let Some(point) = at {
+                shell.capture_event();
+                shell.publish(Msg::Organize(crate::app::organization::Change::Menu(Some(
+                    (*i, point),
+                ))));
+                return;
+            }
+        }
         if focused.0 {
             match e {
                 Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(_) => {

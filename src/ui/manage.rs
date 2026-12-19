@@ -192,7 +192,37 @@ impl App {
         {
             panel_body = panel_body.push(text(clip(&g.topic, 160)).center().size(14).color(p.muted))
         }
-        panel_body = panel_body.push(self.presence_controls(i, p));
+        panel_body = panel_body.push(item(
+            attachments::GALLERY,
+            "Gallery",
+            Msg::View(Action::Gallery(id)),
+        ));
+        panel_body = panel_body.push(item(
+            plans::CALENDAR,
+            "Calendar",
+            plans::browse(id, i, chat_service::Section::Calendar),
+        ));
+        if self.active.service.supports_message_pins() {
+            panel_body = panel_body.push(item(
+                super::message_pins::PIN,
+                "Pinned messages",
+                crate::app::message_pins::msg(crate::app::message_pins::Op::Open(id, i)),
+            ));
+        }
+        if c.group && c.topic.is_none() {
+            panel_body = panel_body
+                .push(item(
+                    plans::POLL,
+                    "Polls",
+                    plans::browse(id, i, chat_service::Section::Polls),
+                ))
+                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))));
+        }
+        panel_body = panel_body.push(item(
+            SETTINGS,
+            "Settings",
+            Msg::Desk(Cmd::ChatSettings(id, i)),
+        ));
         let mut topics = self
             .chats
             .iter()
@@ -225,41 +255,36 @@ impl App {
             }
             panel_body = panel_body.push(line(p));
         }
-        panel_body = panel_body.push(item(
-            attachments::GALLERY,
-            "Gallery",
-            Msg::View(Action::Gallery(id)),
-        ));
-        if self.active.service.supports_message_pins() {
-            panel_body = panel_body.push(item(
-                super::message_pins::PIN,
-                "Pinned messages",
-                crate::app::message_pins::msg(crate::app::message_pins::Op::Open(id, i)),
-            ));
-        }
+        container(
+            scrollable(
+                panel_body
+                    .width(Fill)
+                    .padding(iced::Padding::ZERO.right(10)),
+            )
+            .direction(rail_direction())
+            .style(rail_style),
+        )
+        .width(292)
+        .height(Fill)
+        .padding([18, 14])
+        .style(panel(p.side, 0.))
+        .into()
+    }
+    pub(super) fn chat_settings(&self, id: Id, i: usize, p: Colors) -> View<'static> {
+        let c = &self.chats[i];
+        let item = |path: &str, name: &str, msg| settings::destination(path, name, msg, p, false);
+        let mut panel_body = column![].spacing(2);
         panel_body = panel_body.push(item(
             PHOTO,
             "Appearance",
             appearance::msg(appearance::Op::Open(id, Some(i))),
         ));
-        panel_body = panel_body.push(item(
-            plans::CALENDAR,
-            "Calendar",
-            plans::browse(id, i, chat_service::Section::Calendar),
-        ));
         if c.group && c.topic.is_none() {
             panel_body = panel_body.push(item(
-                plans::POLL,
-                "Polls",
-                plans::browse(id, i, chat_service::Section::Polls),
+                SETTINGS,
+                "Group settings",
+                edit(Edit::Open(id, i, Page::Settings)),
             ));
-            panel_body = panel_body
-                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))))
-                .push(item(
-                    SETTINGS,
-                    "Settings",
-                    edit(Edit::Open(id, i, Page::Settings)),
-                ));
         } else if let Some(uid) = &c.peer {
             panel_body = panel_body.push(item(
                 PEOPLE,
@@ -281,7 +306,7 @@ impl App {
                 photo: c.photo.clone(),
             });
             panel_body = panel_body.push(item(
-                PEOPLE,
+                "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
                 if person.is_some() {
                     "Block or unblock"
                 } else {
@@ -299,20 +324,8 @@ impl App {
             },
             Msg::Safety(safety::Op::Report),
         ));
-        container(
-            scrollable(
-                panel_body
-                    .width(Fill)
-                    .padding(iced::Padding::ZERO.right(10)),
-            )
-            .direction(rail_direction())
-            .style(rail_style),
-        )
-        .width(292)
-        .height(Fill)
-        .padding([18, 14])
-        .style(panel(p.side, 0.))
-        .into()
+
+        inbox::rail_menu(panel_body.into())
     }
     pub(super) fn former_groups(&self, p: Colors) -> View<'_> {
         use crate::app::former::{HELP, Op};

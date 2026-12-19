@@ -1,20 +1,8 @@
 use super::*;
 use crate::app::alerts::{Edit, Form, Mode, Preview};
 use iced::widget::column;
-const BELL: &str = "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0";
+pub(super) const BELL: &str = "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0";
 impl App {
-    pub(super) fn alert_button(&self, i: Option<usize>, p: Colors) -> View<'static> {
-        tool(
-            BELL,
-            if i.is_some() {
-                "Chat notifications"
-            } else {
-                "Notification settings"
-            },
-            Msg::Alerts(Edit::Open(i)),
-            p,
-        )
-    }
     pub(super) fn alert_form(&self, f: &Form, p: Colors) -> View<'static> {
         use crate::app::alerts::Selector;
         let field = |hint: &str, value: &str, edit: fn(String) -> Edit| {

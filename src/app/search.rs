@@ -157,6 +157,25 @@ impl Search {
             }
         }
     }
+    fn loaded(&mut self, chats: &[Chat]) {
+        for (i, c) in chats.iter().enumerate() {
+            if c.archived || self.chat.is_some_and(|j| j != i) {
+                continue;
+            }
+            if let InboxHead::Summary(Some(head)) = &c.inbox_head
+                && !c.entries.iter().any(|e| e.id == head.id)
+            {
+                self.scan(i, c, std::iter::once(head.as_ref()));
+            }
+            self.scan(i, c, c.entries.iter().rev());
+            if self.chat.is_some() {
+                self.cursor = c.entries.front().map(|e| e.id.clone());
+                self.more = c.loaded && c.more && self.cursor.is_some();
+            }
+        }
+
+        self.summary();
+    }
     fn summary(&mut self) {
         self.hits.sort_by_key(|h| std::cmp::Reverse(h.time));
         let since = self
@@ -184,6 +203,40 @@ impl Chat {
 }
 
 impl App {
+    pub(super) fn search_rail(&mut self, query: String) -> Task<Msg> {
+        self.search = query;
+        self.desktop.expand_chats = false;
+        self.desktop.rail_results = None;
+        self.desktop.rail_serial += 1;
+        let scroll = self.sidebar.jump(0.);
+        if self.search.trim().is_empty() {
+            return scroll;
+        }
+        let epoch = self.epoch;
+        let serial = self.desktop.rail_serial;
+        Task::batch([
+            scroll,
+            Task::perform(
+                tokio::time::sleep(std::time::Duration::from_millis(180)),
+                move |_| Msg::SearchLoaded(epoch, serial),
+            ),
+        ])
+    }
+    pub(super) fn search_loaded(&mut self, epoch: u64, serial: u64) {
+        if epoch != self.epoch
+            || serial != self.desktop.rail_serial
+            || self.search.trim().is_empty()
+        {
+            return;
+        }
+        let mut results = Box::new(Search {
+            text: self.search.clone(),
+            generation: serial,
+            ..Default::default()
+        });
+        results.loaded(&self.chats);
+        self.desktop.rail_results = Some(results);
+    }
     pub(super) fn message_search(&mut self, edit: Edit) -> Task<Msg> {
         use Edit::*;
         if let Open(id) = edit {
@@ -193,6 +246,17 @@ impl App {
                 || self.picker.is_some()
             {
                 return Task::none();
+            }
+            if id == self.main && !self.search.trim().is_empty() {
+                let mut results = Box::new(Search {
+                    text: self.search.clone(),
+                    ..Default::default()
+                });
+                self.desktop.search_serial += 1;
+                results.generation = self.desktop.search_serial;
+                results.loaded(&self.chats);
+                self.desktop.panel = Some((id, Panel::Search(results), std::time::Instant::now()));
+                return operation::focus("message-query");
             }
             let chat = self.showing(id, self.index(id)).then(|| self.index(id));
             self.desktop.panel = Some((
@@ -264,22 +328,7 @@ impl App {
                 }
                 self.desktop.search_serial += 1;
                 s.generation = self.desktop.search_serial;
-                for (i, c) in self.chats.iter().enumerate() {
-                    if c.archived || s.chat.is_some_and(|j| j != i) {
-                        continue;
-                    }
-                    if let InboxHead::Summary(Some(head)) = &c.inbox_head
-                        && !c.entries.iter().any(|e| e.id == head.id)
-                    {
-                        s.scan(i, c, std::iter::once(head.as_ref()));
-                    }
-                    s.scan(i, c, c.entries.iter().rev());
-                    if s.chat.is_some() {
-                        s.cursor = c.entries.front().map(|e| e.id.clone());
-                        s.more = c.loaded && c.more && s.cursor.is_some();
-                    }
-                }
-                s.summary();
+                s.loaded(&self.chats);
                 return operation::scroll_to("message-results", AbsoluteOffset { x: 0., y: 0. });
             }
             Cancel => {

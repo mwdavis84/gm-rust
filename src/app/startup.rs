@@ -111,11 +111,11 @@ impl App {
             use organization::Change;
             app.chats[4].draft = "See you tomorrow".into();
             for (i, change) in [(4, Change::Pin), (1, Change::Archive), (0, Change::Pin)] {
-                app.organization.menu = Some(i);
+                app.organization.menu = Some((i, iced::Point::new(128., 234.)));
                 let _ = app.organize(change);
             }
             if std::env::args().any(|s| s == "--options") {
-                app.organization.menu = Some(0);
+                app.organization.menu = Some((0, iced::Point::new(128., 234.)));
             }
         }
         let capture_delay = if capture && std::env::args().any(|a| a == "--discover") {
@@ -281,7 +281,7 @@ impl App {
         {
             app.desktop.open = !app.desktop.narrow;
             if std::env::args().any(|s| s == "--unpin") {
-                app.organization.menu = Some(4);
+                app.organization.menu = Some((4, iced::Point::new(128., 234.)));
                 let _ = app.organize(organization::Change::Pin);
             }
             app.organize(organization::Change::ComparePins)

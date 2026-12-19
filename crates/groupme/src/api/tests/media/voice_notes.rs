@@ -1,4 +1,27 @@
 use super::*;
+
+#[test]
+fn only_playable_voice_notes_hide_the_standalone_update_notice() {
+    let notice = "You received a voice note. Please update to the latest version of GroupMe to view/respond.";
+    let audio = json!({"type":"audio","url":"https://m.groupme.com/test/group/synthetic.m4a"});
+    let decode = |text: &str, attachments: serde_json::Value| {
+        let post: Post = serde_json::from_value(json!({
+            "id":"1", "created_at":1, "text":text, "attachments":attachments
+        }))
+        .unwrap();
+        post.message("42", &Icon::default())
+    };
+    for prefix in ["⚠️ ", "⚠ ", ""] {
+        let m = decode(&format!("{prefix}{notice}"), json!([audio]));
+        assert!(m.body.is_empty());
+        assert!(m.voice_notes[0].audio.is_some());
+    }
+    let caption = format!("Example: {notice}");
+    assert_eq!(decode(&caption, json!([audio])).body, caption);
+    assert_eq!(decode(notice, json!([])).body, notice);
+    assert_eq!(decode(notice, json!([{"type":"audio"}])).body, notice);
+}
+
 #[tokio::test]
 async fn voice_notes_decode_in_group_and_dm_history_without_requesting_media() {
     let (s, worker) = fixture(vec![
