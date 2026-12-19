@@ -75,9 +75,6 @@ impl ChatService for api::Session {
     fn typing(&self, id: &str) {
         self.signal(id)
     }
-    async fn share_seen(&self, id: &str, mid: &str) -> Result<()> {
-        self.receipt(id, mid).await
-    }
     async fn plans(&self, chat: &str, section: Section, id: Option<&str>) -> Result<Vec<Plan>> {
         self.load_plans(chat, section, id).await
     }

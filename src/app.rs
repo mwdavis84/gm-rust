@@ -89,7 +89,9 @@ pub enum Msg {
     Organize(organization::Change),
     Alerts(alerts::Edit),
     Plan(Box<planning::Op>),
-    Presence(u64, usize, presence::Action),
+    RailAction(Box<Msg>),
+    Privacy(u64, presence::Preference),
+    ExpireTyping,
     AccountEdit(profile::Edit),
     Calendar(Box<calendar::Op>),
     Manage(manage::Edit),
@@ -137,6 +139,8 @@ pub enum Msg {
     Remember(Option<iced::Size>, Option<iced::Point>, bool),
     Select(usize),
     Search(String),
+    ExpandChats,
+    SearchLoaded(u64, u64),
     FindMessage(search::Edit),
     SelectResult(usize, String),
     Find(Id),
@@ -436,6 +440,37 @@ impl App {
             return Task::none();
         }
         match msg {
+            Msg::Escape(id) if id == self.main && self.organization.menu.is_some() => {
+                self.organization.menu = None
+            }
+            Msg::KeyMenu(_)
+            | Msg::Next(_)
+            | Msg::Pop
+            | Msg::Find(_)
+            | Msg::FindMessage(search::Edit::Open(_))
+            | Msg::Suggest(..)
+            | Msg::View(viewer::Action::Paste(_))
+                if self.organization.menu.is_some() => {}
+            Msg::RailAction(action) => {
+                if matches!(
+                    self.desktop.panel,
+                    Some((
+                        _,
+                        desktop::Panel::Settings
+                            | desktop::Panel::Tools
+                            | desktop::Panel::ChatSettings(_),
+                        _
+                    ))
+                ) {
+                    self.desktop.panel = None;
+                    return self.update(*action);
+                }
+            }
+            Msg::Privacy(epoch, pref) => {
+                if epoch == self.epoch {
+                    self.set_privacy(pref);
+                }
+            }
             Msg::Appearance(op) => return self.appearance_action(*op),
             Msg::Escape(id)
                 if self
@@ -868,7 +903,6 @@ impl App {
             Msg::Escape(id) if id == self.main && self.organization.sync.is_some() => {
                 return self.organize(organization::Change::CancelPins);
             }
-            Msg::Escape(_) if self.organization.menu.is_some() => self.organization.menu = None,
             Msg::Escape(_) if self.desktop.open && self.search.is_empty() => {
                 return self.desktop_action(Command::Back);
             }
@@ -897,8 +931,11 @@ impl App {
             }
             Msg::Search(s) => {
                 self.organization.menu = None;
-                self.search = s;
-                return self.sidebar.jump(0.);
+                return self.search_rail(s);
+            }
+            Msg::ExpandChats => self.desktop.expand_chats = !self.desktop.expand_chats,
+            Msg::SearchLoaded(epoch, serial) => {
+                self.search_loaded(epoch, serial);
             }
             Msg::Find(source) => return self.find_chat(source),
             Msg::First => return self.first_chat(),
@@ -913,7 +950,7 @@ impl App {
                     return self.roster(i);
                 }
             }
-            Msg::Presence(epoch, i, a) => return self.presence_action(epoch, i, a),
+            Msg::ExpireTyping => self.expire(std::time::Instant::now()),
             Msg::Expand(i, mid) => self.chats[i].toggle_events(&mid),
             Msg::Members(epoch, i, r) if epoch == self.epoch => return self.members_loaded(i, r),
             Msg::Suggest(id, back)

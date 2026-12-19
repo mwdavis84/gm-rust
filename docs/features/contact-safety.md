@@ -1,6 +1,6 @@
 # Contact safety
 
-On a profile or in DM details, choose **Block or unblock**, review the effect and confirm. Open **Blocked contacts** in the sidebar to review your own list. Blocking stops incoming direct messages. Group members can still see each other in shared chats. Group bans are separate.
+On a profile or in the DM’s **Settings**, choose **Block or unblock**, review the effect and confirm. Open **Settings → Blocked contacts** beside your account to review your own list. Blocking stops incoming direct messages. Group members can still see each other in shared chats. Group bans are separate.
 
 **Report contact**, **Report message** and **Report group** open [official reporting instructions](https://support.microsoft.com/en-us/groupme/how-do-i-report-abuse-in-groupme). Complete the report in GroupMe. CrabMe does not include account identifiers or conversation text in the link.
 

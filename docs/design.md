@@ -54,8 +54,7 @@ In group settings, group profile and membership destinations apart from
 ownership. Show visibility and admission as two distinct decisions. Keep a
 plain-language audience preview next to the review action.
 
-**Activity.** In chat details, group typing and receipt visibility under
-privacy. Show the actual message beside an explicit one-time receipt action.
+**Activity.** Keep typing and read receipt preferences in the main settings.
 A display preference must never send a receipt. For an activity feed, use
 tabs for feeds such as Mentions and Replies, a single period selector and a
 list of messages. Keep time, sender and conversation readable. Open the
@@ -87,9 +86,9 @@ the final action after the output, for example Save GIF.
 | --- | --- |
 | ![Month agenda with response and chat filters collapsed](screenshots/calendar-month.png) | ![Week agenda with one event expanded for replies and reminders](screenshots/calendar-week.png) |
 
-| A short window with the delivery list open | Incoming receipt and outgoing action kept separate |
+| A short window with the delivery list open | Account-wide privacy controls |
 | --- | --- |
-| ![Notification selector with Apply still visible](screenshots/notification-selector.png) | ![DM privacy switches and a one-time receipt action beside the message](screenshots/dm-receipt.png) |
+| ![Notification selector with Apply still visible](screenshots/notification-selector.png) | ![Privacy switches in Settings](screenshots/rail-settings.png) |
 
 ## Implement with the shared controls
 

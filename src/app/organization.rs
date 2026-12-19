@@ -8,8 +8,28 @@ mod tests {
     use Change::*;
 
     fn change(app: &mut App, i: usize, op: Change) {
-        let _ = app.update(Msg::Organize(Menu(Some(i))));
+        let _ = app.update(Msg::Organize(Menu(Some((i, iced::Point::ORIGIN)))));
         let _ = app.update(Msg::Organize(op));
+    }
+
+    #[tokio::test]
+    async fn context_menu_anchors_after_scrolling_without_selecting_chat() {
+        let mut app = super::super::tests::local().await;
+        let _ = app.update(Msg::SidebarScrolled(180., 300.));
+        let open = || Msg::Organize(Menu(Some((1, iced::Point::new(92., 418.)))));
+        let _ = app.update(open());
+        assert_eq!(
+            app.organization.menu,
+            Some((1, iced::Point::new(92., 238.)))
+        );
+        assert_eq!(app.current, 0);
+        let _ = app.update(Msg::Escape(app.main));
+        assert!(app.organization.menu.is_none());
+        assert_eq!(app.sidebar.offset, 180.);
+        let _ = app.update(open());
+        let _ = app.update(Msg::Organize(Pin));
+        assert!(app.layout().rank(&app.chats[1]).is_some());
+        assert!(app.organization.menu.is_none());
     }
 
     #[tokio::test]
@@ -132,7 +152,7 @@ pub enum Filter {
 #[derive(Clone, Copy)]
 pub enum Change {
     Show(Filter),
-    Menu(Option<usize>),
+    Menu(Option<(usize, iced::Point)>),
     ComparePins,
     CancelPins,
     PublishPins,
@@ -163,7 +183,7 @@ pub struct Organization {
     pub sync: Option<PinSync>,
     serial: u64,
     pub filter: Filter,
-    pub menu: Option<usize>,
+    pub menu: Option<(usize, iced::Point)>,
     accounts: HashMap<String, Layout>,
 }
 
@@ -289,12 +309,14 @@ impl App {
                 self.organization.menu = None;
                 return self.sidebar.jump(0.);
             }
-            Menu(i) => {
-                self.organization.menu =
-                    i.filter(|&j| self.chats.get(j).is_some_and(|c| !c.archived));
+            Menu(target) => {
+                // Row events use scroll content coordinates. The overlay uses window coordinates.
+                self.organization.menu = target
+                    .filter(|&(i, _)| self.chats.get(i).is_some_and(|c| !c.archived))
+                    .map(|(i, point)| (i, point - iced::Vector::new(0., self.sidebar.offset)));
             }
             _ => {
-                let Some(i) = self.organization.menu.take() else {
+                let Some((i, _)) = self.organization.menu.take() else {
                     return Task::none();
                 };
                 let c = &self.chats[i];

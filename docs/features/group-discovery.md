@@ -1,6 +1,6 @@
 # Finding a group
 
-Open **Discover groups**. Browse Popular or Trending, search by topic, or choose Nearby and enter decimal coordinates manually. Search sends them to GroupMe. Switching tabs or closing the dialog clears them. If discovery is unavailable, check your permissions in GroupMe.
+Open **Inbox tools → Discover groups**. Browse Popular or Trending, search by topic, or choose Nearby and enter decimal coordinates manually. Search sends them to GroupMe. Switching tabs or closing the dialog clears them. If discovery is unavailable, check your permissions in GroupMe.
 
 Select a group to see its description and any membership question. **Open GroupMe** takes you to the web app. Find the group by name in Discover to request access. Come back to check your membership, or choose **Check membership** later if approval is pending. Groups you already belong to open directly after verification.
 

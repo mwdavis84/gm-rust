@@ -23,9 +23,12 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
     Ok(Inbox { rows, warning })
 }
 pub enum Panel {
+    Tools,
+    Settings,
     Pinned(usize),
     Add(usize, iced::Point),
     Safety(Box<safety::Dialog>),
+    ChatSettings(usize),
     Info(usize),
     Campus(Box<campus::Form>),
     Search(Box<search::Search>),
@@ -61,6 +64,10 @@ pub enum Target {
 }
 #[derive(Default)]
 pub struct Desktop {
+    pub privacy: presence::Preferences,
+    pub expand_chats: bool,
+    pub rail_serial: u64,
+    pub rail_results: Option<Box<search::Search>>,
     pub search_serial: u64,
     pub planner: planning::Planner,
     pub calendar: calendar::Calendar,
@@ -89,9 +96,12 @@ pub struct Desktop {
 pub enum Command {
     Add(Id, usize),
     Anchor(Id, usize, iced::Point),
+    ChatSettings(Id, usize),
     Info(Id, usize),
     Size(Id, f32),
     Back,
+    Tools,
+    Settings,
     MarkAll,
     Profile(Id, User),
     Common(Id, User),
@@ -217,6 +227,8 @@ impl Desktop {
                 .is_some_and(|(_, _, t)| t.elapsed().as_millis() < 195)
     }
     pub fn reset(&mut self) {
+        self.rail_results = None;
+        self.privacy = Default::default();
         self.picture = None;
         self.account = Default::default();
         self.calendar = Default::default();
@@ -477,6 +489,9 @@ impl App {
                 self.desktop.panel = None;
                 return self.desktop_action(action);
             }
+            ChatSettings(id, i) if self.showing(id, i) => {
+                self.desktop.panel = Some((id, Panel::ChatSettings(i), Instant::now()));
+            }
             Info(id, i) if self.showing(id, i) => {
                 self.fx.hover = None;
                 self.desktop.panel = Some((id, Panel::Info(i), Instant::now()));
@@ -505,6 +520,8 @@ impl App {
                     .unwrap_or_default();
                 return self.sidebar.reveal(pos);
             }
+            Tools => self.desktop.panel = Some((self.main, Panel::Tools, Instant::now())),
+            Settings => self.desktop.panel = Some((self.main, Panel::Settings, Instant::now())),
             MarkAll => {
                 self.desktop
                     .seeking

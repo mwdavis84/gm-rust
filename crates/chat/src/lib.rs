@@ -576,9 +576,6 @@ pub trait ChatService: Send + Sync {
     }
     fn watch_activity(&self, _visible: Vec<(String, bool)>) {}
     fn typing(&self, _id: &str) {}
-    async fn share_seen(&self, _id: &str, _mid: &str) -> Result<()> {
-        Err("Unavailable".into())
-    }
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
     async fn send_with_progress(
         &self,

@@ -5,6 +5,9 @@ the waveform when present and supports pause, seek, playback speed and replay.
 Press Escape to dismiss an open speed selector or close the player. Other
 platforms hand the temporary M4A to the default media player.
 
+For playable notes, CrabMe hides GroupMe’s standalone update warning.
+Captions and warnings on notes without a supported audio source stay visible.
+
 | Conversation | Evidence | Playback |
 | --- | --- | --- |
 | Group | An authorized read-only check of a sent note using the remembered CrabMe sign-in | The authenticated M4A download succeeded and Windows MediaPlayer reached the end. |

@@ -1,6 +1,10 @@
 # Connected chats
 
-After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. The double check marks all chats read locally. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the welcome screen. GroupMe may reject a direct message or deletion. Failed sends restore the draft.
+After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMeCommunityDocs/api/dms/) appear together in chronological order. Groups have square avatars. DMs have circles. Select a conversation to load the newest 40 messages and scroll up for older pages. Open **Inbox tools** (⋯) for **Mark all read**, My Calendar, activity, saved messages and group discovery. Click your name or avatar to edit your profile. The cog opens appearance, notifications and privacy settings. Pull down at the top of the list to refresh. The app also refreshes when returning to the foreground and checks the live connection on chat open. **Sending, reacting and confirming a deletion on the connected account affect real conversations.** Sign out to return to the welcome screen. GroupMe may reject a direct message or deletion. Failed sends restore the draft.
+
+Right-click a chat or press Shift+F10 on its row to pin it, change notifications, assign a folder or archive it. Escape or a click outside the menu closes it.
+
+Open chat details for Gallery, Calendar, Pinned messages when available, and Settings. Open **Settings** for appearance, profile or group tools, blocking and reporting.
 
 Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply, or focus it with Tab and press the Menu key or Shift+F10. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
 

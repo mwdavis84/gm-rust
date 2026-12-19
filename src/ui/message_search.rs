@@ -93,67 +93,7 @@ impl App {
         ]
         .spacing(8);
         if !s.hits.is_empty() {
-            let list: View<'_> = Element::new(List {
-                len: s.hits.len(),
-                fixed: Some(76.),
-                seek: None,
-                measure: None,
-                revision: s.generation,
-                from_bottom: false,
-                prefetch: None,
-                key: Box::new(move |j| {
-                    let hit = &s.hits[j];
-                    hash((
-                        s.generation,
-                        hit.chat,
-                        &hit.mid,
-                        j,
-                        self.dark,
-                        self.chats[hit.chat].revision,
-                        self.scale(id).to_bits(),
-                    ))
-                }),
-                build: Box::new(move |j| {
-                    let hit = &s.hits[j];
-                    if self.chats[hit.chat].is_erased(&hit.mid) {
-                        return container(text("Message deleted").color(p.muted).size(13))
-                            .height(76)
-                            .into();
-                    }
-                    let [before, matched, after] = hit.snippet.clone();
-                    let excerpt = rich_text([
-                        span::<(), Font>(before).color(p.ink),
-                        span(matched)
-                            .color(p.blue)
-                            .font(font(true))
-                            .background(p.active),
-                        span(after).color(p.ink),
-                    ])
-                    .size(14);
-                    button(
-                        container(
-                            column![
-                                text(hit.context.clone())
-                                    .size(12)
-                                    .color(p.muted)
-                                    .wrapping(text::Wrapping::None)
-                                    .height(17),
-                                excerpt
-                            ]
-                            .spacing(4),
-                        )
-                        .clip(true)
-                        .width(Fill)
-                        .height(60),
-                    )
-                    .height(76)
-                    .padding(8)
-                    .width(Fill)
-                    .style(flat(p.side, p.field, 6.))
-                    .on_press(msg(Edit::Jump(hit.chat, hit.mid.clone())))
-                    .into()
-                }),
-            });
+            let list = self.message_hits(id, s, false, p);
             body = body.push(
                 scrollable(list)
                     .height(Fill)
@@ -162,5 +102,86 @@ impl App {
             );
         }
         container(body).height(Fill).max_height(528).into()
+    }
+
+    pub(super) fn message_hits<'a>(
+        &'a self,
+        id: Id,
+        s: &'a crate::app::search::Search,
+        rail: bool,
+        p: Colors,
+    ) -> View<'a> {
+        let list: View<'_> = Element::new(List {
+            len: s.hits.len(),
+            fixed: Some(76.),
+            seek: None,
+            measure: None,
+            revision: s.generation,
+            from_bottom: false,
+            prefetch: None,
+            key: Box::new(move |j| {
+                let hit = &s.hits[j];
+                hash((
+                    s.generation,
+                    hit.chat,
+                    &hit.mid,
+                    j,
+                    self.dark,
+                    self.chats[hit.chat].revision,
+                    self.chats[hit.chat].archived,
+                    self.scale(id).to_bits(),
+                ))
+            }),
+            build: Box::new(move |j| {
+                let hit = &s.hits[j];
+                if self.chats[hit.chat].archived || self.chats[hit.chat].is_erased(&hit.mid) {
+                    return container(text("Message deleted").color(p.muted).size(13))
+                        .height(76)
+                        .into();
+                }
+                let [before, matched, after] = hit.snippet.clone();
+                let excerpt = rich_text([
+                    span::<(), Font>(before).color(p.ink),
+                    span(matched)
+                        .color(p.blue)
+                        .font(font(true))
+                        .background(p.active),
+                    span(after).color(p.ink),
+                ])
+                .size(14);
+                button(
+                    container(
+                        column![
+                            text(if rail {
+                                clip(&hit.context, 29)
+                            } else {
+                                hit.context.clone()
+                            })
+                            .size(12)
+                            .color(p.muted)
+                            .wrapping(text::Wrapping::None)
+                            .height(17),
+                            excerpt
+                        ]
+                        .spacing(4),
+                    )
+                    .clip(true)
+                    .width(Fill)
+                    .height(60),
+                )
+                .height(76)
+                .padding(8)
+                .width(Fill)
+                .style(flat(p.side, p.field, 6.))
+                .on_press(if rail {
+                    Msg::SelectResult(hit.chat, hit.mid.clone())
+                } else {
+                    msg(Edit::Jump(hit.chat, hit.mid.clone()))
+                })
+                .into()
+            }),
+        });
+
+        list
     }
 }

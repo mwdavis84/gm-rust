@@ -1,7 +1,112 @@
 use super::*;
 use crate::app::organization::{Change, Filter, Folder};
 use iced::widget::column;
+const FOLDERS: [(Folder, &str); 3] = [
+    (Folder::Work, "Work"),
+    (Folder::Friends, "Friends"),
+    (Folder::Teams, "Teams"),
+];
 impl App {
+    pub(super) fn chat_options(&self, i: usize, at: iced::Point, p: Colors) -> View<'_> {
+        let chat = &self.chats[i];
+        let pinned = self.layout().rank(chat).is_some();
+        let archived = self.layout().matches(chat, Filter::Archive);
+        let folder = self.layout().folder(chat);
+        iced::widget::responsive(move |size| {
+            let option = |path: &str, label: &'static str, msg| {
+                button(
+                    row![
+                        icon(path, p.muted, 16., false),
+                        text(label).size(14).color(p.ink)
+                    ]
+                    .spacing(10)
+                    .align_y(Center),
+                )
+                .padding([6, 9])
+                .width(Fill)
+                .height(32)
+                .style(flat(Color::TRANSPARENT, p.active, 5.))
+                .on_press(msg)
+            };
+            let mut items = column![option(
+                message_pins::PIN,
+                if pinned { "Unpin" } else { "Pin" },
+                Msg::Organize(Change::Pin)
+            )];
+            if pinned {
+                items = items
+                    .push(option(
+                        "M12 20V4M5 11l7-7 7 7",
+                        "Move up",
+                        Msg::Organize(Change::Move(true)),
+                    ))
+                    .push(option(
+                        "M12 4v16M5 13l7 7 7-7",
+                        "Move down",
+                        Msg::Organize(Change::Move(false)),
+                    ));
+            }
+            items = items
+                .push(option(
+                    "M3 4h18v4H3ZM5 8v12h14V8M10 12h4",
+                    if archived { "Restore" } else { "Archive" },
+                    Msg::Organize(Change::Archive),
+                ))
+                .push(option(
+                    alerts::BELL,
+                    "Notifications",
+                    Msg::Alerts(crate::app::alerts::Edit::Open(Some(i))),
+                ))
+                .push(line(p));
+            for (value, label) in FOLDERS {
+                let selected = folder == value;
+                items = items.push(option(
+                    if selected {
+                        "M4 12l5 5L20 6"
+                    } else {
+                        "M3 5h7l2 3h9v11H3Z"
+                    },
+                    label,
+                    Msg::Organize(Change::File(if selected { Folder::None } else { value })),
+                ));
+            }
+            items = items.push(line(p)).push(option(
+                "M4 10a8 8 0 0 1 14-4l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 4l-2-3m0 6v-6h6",
+                "Sync chat pins…",
+                Msg::Organize(Change::ComparePins),
+            ));
+            let menu = container(
+                scrollable(items)
+                    .direction(rail_direction())
+                    .style(rail_style),
+            )
+            .max_height((size.height - 16.).max(40.))
+            .width(196)
+            .padding(6)
+            .style(move |_| container::Style {
+                background: Some(p.side.into()),
+                border: Border::default().color(p.rule).rounded(9).width(1),
+                shadow: iced::Shadow {
+                    color: Color::BLACK.scale_alpha(0.24),
+                    offset: iced::Vector::new(0., 4.),
+                    blur_radius: 18.,
+                },
+                ..Default::default()
+            });
+            let height = 14. + 32. * if pinned { 9. } else { 7. };
+            let pinned = iced::widget::pin(opaque(menu))
+                .x(at.x.min(size.width - 204.).max(8.))
+                .y(at.y.min(size.height - height - 8.).max(8.));
+            let close = Msg::Organize(Change::Menu(None));
+            opaque(
+                mouse_area(container(pinned).width(Fill).height(Fill))
+                    .on_press(close.clone())
+                    .on_right_press(close),
+            )
+        })
+        .into()
+    }
+
     fn chat_row(&self, i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
         let latest = c.inbox_preview();
         let preview = latest
@@ -59,21 +164,24 @@ impl App {
             }
         });
         let mut bottom = row![
-            text(format!(
-                "{}{}{}",
-                if self.layout().rank(c).is_some() {
-                    "Pinned · "
-                } else {
-                    ""
-                },
-                if c.has_draft() { "Draft · " } else { "" },
-                preview
-            ))
-            .font(font(c.unread > 0))
-            .wrapping(text::Wrapping::None)
-            .height(19)
-            .size(13)
-            .color(if c.unread > 0 { p.ink } else { p.muted })
+            container(
+                text(format!(
+                    "{}{}{}",
+                    if self.layout().rank(c).is_some() {
+                        "Pinned · "
+                    } else {
+                        ""
+                    },
+                    if c.has_draft() { "Draft · " } else { "" },
+                    preview
+                ))
+                .font(font(c.unread > 0))
+                .wrapping(text::Wrapping::None)
+                .height(19)
+                .size(13)
+                .color(if c.unread > 0 { p.ink } else { p.muted })
+            )
+            .clip(true)
             .width(Fill)
         ]
         .align_y(Center);
@@ -89,20 +197,24 @@ impl App {
         }
         let labels = column![
             row![
-                text(clip(
-                    c.topic.as_ref().map_or(&c.name, |t| &t.name),
-                    if stamp.is_empty() { 22 } else { 17 }
-                ))
-                .wrapping(text::Wrapping::None)
-                .height(21)
-                .font(font(selected || c.unread > 0))
-                .size(15)
-                .color(p.ink)
+                container(
+                    text(clip(
+                        c.topic.as_ref().map_or(&c.name, |t| &t.name),
+                        if stamp.is_empty() { 22 } else { 17 }
+                    ))
+                    .wrapping(text::Wrapping::None)
+                    .height(21)
+                    .font(font(selected || c.unread > 0))
+                    .size(15)
+                    .color(p.ink)
+                )
+                .clip(true)
                 .width(Fill),
                 text(stamp.to_owned())
                     .size(12)
                     .color(if c.unread > 0 { p.blue } else { p.muted })
             ]
+            .spacing(4)
             .align_y(Center),
             bottom
         ]
@@ -117,29 +229,20 @@ impl App {
         ]
         .spacing(11)
         .align_y(Center);
-        row![
-            button(
-                container(content)
-                    .clip(true)
-                    .padding(iced::Padding::default().right(4))
-                    .center_y(ROW_HEIGHT - 3.),
-            )
-            .padding(0)
-            .width(Fill)
-            .on_press(Msg::Select(i))
-            .style(flat(
-                if selected { p.active } else { p.side },
-                if selected { p.active } else { p.field },
-                8.,
-            )),
-            button(text("…").size(18).color(p.muted))
-                .padding([5, 6])
-                .style(flat(Color::TRANSPARENT, p.field, 6.))
-                .on_press(Msg::Organize(Change::Menu(
-                    (self.organization.menu != Some(i)).then_some(i)
-                )))
-        ]
-        .align_y(Center)
+        button(
+            container(content)
+                .clip(true)
+                .padding(iced::Padding::default().right(4))
+                .center_y(ROW_HEIGHT - 3.),
+        )
+        .padding(0)
+        .width(Fill)
+        .on_press(Msg::Select(i))
+        .style(flat(
+            if selected { p.active } else { p.side },
+            if selected { p.active } else { p.field },
+            8.,
+        ))
         .into()
     }
 
@@ -162,69 +265,13 @@ impl App {
             ))
             .on_press(Msg::Organize(change))
         };
-        let folder_row = |menu: Option<usize>| {
-            let mut folders = row![].spacing(2);
-            for (folder, name) in [
-                (Folder::Work, "Work"),
-                (Folder::Friends, "Friends"),
-                (Folder::Teams, "Teams"),
-            ] {
-                let (change, on) = if let Some(i) = menu {
-                    let on = self.layout().folder(&self.chats[i]) == folder;
-                    (Change::File(if on { Folder::None } else { folder }), on)
-                } else {
-                    (
-                        Change::Show(Filter::In(folder)),
-                        self.organization.filter == Filter::In(folder),
-                    )
-                };
-                folders = folders.push(chip(name.into(), change, on));
-            }
-            folders
-        };
-        if let Some(i) = self.organization.menu {
-            let c = &self.chats[i];
-            let pinned = self.layout().rank(c).is_some();
-            let mut actions = row![chip(
-                if pinned { "Unpin" } else { "Pin" }.into(),
-                Change::Pin,
-                false
-            )];
-            if pinned {
-                actions = actions
-                    .push(chip("Up".into(), Change::Move(true), false))
-                    .push(chip("Down".into(), Change::Move(false), false));
-            }
-            let archived = self.layout().matches(c, Filter::Archive);
-            return column![
-                row![
-                    text(clip(&c.name, 22))
-                        .size(13)
-                        .font(font(true))
-                        .color(p.ink)
-                        .width(Fill),
-                    self.alert_button(Some(i), p),
-                    tool(
-                        CLOSE,
-                        "Close chat options",
-                        Msg::Organize(Change::Menu(None)),
-                        p
-                    )
-                ]
-                .align_y(Center),
-                actions.push(chip(
-                    if archived { "Restore" } else { "Archive" }.into(),
-                    Change::Archive,
-                    false
-                )),
-                folder_row(Some(i)),
-                action("Sync chat pins…", Msg::Organize(Change::ComparePins), p),
-                text("Archive is local. New messages restore chats.")
-                    .size(12)
-                    .color(p.muted)
-            ]
-            .spacing(3)
-            .into();
+        let mut folders = row![].spacing(2);
+        for (folder, name) in FOLDERS {
+            folders = folders.push(chip(
+                name.into(),
+                Change::Show(Filter::In(folder)),
+                self.organization.filter == Filter::In(folder),
+            ));
         }
         let mut tabs = row![].spacing(2);
         let counts = self.inbox_counts();
@@ -265,7 +312,7 @@ impl App {
         }
         column![
             tabs,
-            folder_row(None).push(
+            folders.push(
                 chip(
                     format!("Archive {}", counts[4]),
                     Change::Show(Filter::Archive),
@@ -276,6 +323,118 @@ impl App {
         ]
         .spacing(3)
         .into()
+    }
+
+    pub(super) fn inbox_tools(&self, p: Colors) -> View<'static> {
+        let item = |path: &str, label: &str, msg| {
+            manage::settings::destination(path, label, msg, p, false)
+        };
+        let mut items = column![
+            item(
+                plans::CALENDAR,
+                "My Calendar",
+                calendar::msg(calendar::Op::Open(true))
+            ),
+            item(
+                "M2 12l5 5L18 6M10 15l3 3L23 8",
+                "Mark all read",
+                Msg::Desk(Cmd::MarkAll)
+            ),
+            item(
+                "M5 4h14v17l-7-5-7 5z",
+                "Activity and saved messages",
+                highlights::msg(highlights::Op::Show(
+                    self.main,
+                    highlights::Feed::Mentions,
+                    0,
+                    30
+                ))
+            )
+        ]
+        .spacing(2);
+        if !self.welcome && self.pending.is_none() && !self.busy {
+            items = items.push(line(p)).push(item(
+                "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
+                "Discover groups",
+                crate::app::discovery::msg(crate::app::discovery::Op::Open),
+            ));
+
+            if self.active.caps.edit_profile {
+                items = items.push(item(
+                    "M2 9l10-5 10 5-10 5ZM6 12v5q6 5 12 0v-5M22 9v7",
+                    "Campus",
+                    crate::app::campus::msg(crate::app::campus::Op::Browse(
+                        chat_service::campus::Tab::Groups,
+                    )),
+                ));
+            }
+            items = items.push(item(
+                "M3 5h18v14H3ZM3 6l9 7 9-7",
+                "Invitations",
+                Msg::Invite(crate::app::invites::Op::Open(None)),
+            ));
+            if self.active.service.supports_former_groups() {
+                items = items.push(item(
+                    "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
+                    "Former groups",
+                    Msg::Former(former::Op::Open),
+                ));
+            }
+        }
+
+        rail_menu(items.into())
+    }
+
+    pub(super) fn rail_settings(&self, p: Colors) -> View<'static> {
+        let signed_in = self.pending.is_some() || self.previous.is_some();
+        let item = |path: &str, label: &str, msg| {
+            manage::settings::destination(path, label, msg, p, false)
+        };
+        let mut items = column![
+            item(
+                if self.dark { SUN } else { MOON },
+                "Appearance",
+                appearance::msg(appearance::Op::Open(self.main, Some(self.current)))
+            ),
+            item(
+                alerts::BELL,
+                "Notifications",
+                Msg::Alerts(crate::app::alerts::Edit::Open(None))
+            )
+        ]
+        .spacing(2);
+
+        if self.active.service.supports_blocks()
+            && self.pending.is_none()
+            && !self.busy
+            && !self.welcome
+        {
+            items = items.push(item(
+                "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
+                "Blocked contacts",
+                Msg::Safety(safety::Op::Open(self.main, None)),
+            ));
+        }
+
+        let mut links = row![].align_y(Center);
+        if signed_in && !self.busy {
+            links = links.push(action("Sign out", Msg::Logout, p));
+        }
+        if !signed_in && self.connect.is_some() {
+            items = items.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
+        }
+        let mut body = column![
+            items,
+            line(p),
+            self.privacy_controls(p),
+            line(p),
+            links.push(policy_links(p))
+        ]
+        .spacing(10);
+        if signed_in {
+            body = body.push(text("powered by GroupMe®").size(11).color(p.muted));
+        }
+        rail_menu(body.into())
     }
 
     pub(super) fn rail(&self, p: Colors) -> View<'_> {
@@ -292,7 +451,7 @@ impl App {
         } else {
             row![
                 mascot(self.dark, 34.),
-                text(branding::NAME).size(25).font(font(true)).color(p.ink),
+                text(branding::NAME).size(22).font(font(true)).color(p.ink),
             ]
             .spacing(8)
             .align_y(Center)
@@ -311,40 +470,12 @@ impl App {
             } else {
                 View::from(space().width(0))
             },
-            tool(
-                plans::CALENDAR,
-                "My Calendar",
-                calendar::msg(calendar::Op::Open(true)),
-                p
-            ),
-            tool(
-                "M2 12l5 5L18 6M10 15l3 3L23 8",
-                "Mark all read",
-                Msg::Desk(Cmd::MarkAll),
-                p
-            ),
-            tool(
-                "M5 4h14v17l-7-5-7 5z",
-                "Activity and saved messages",
-                highlights::msg(highlights::Op::Show(
-                    self.main,
-                    highlights::Feed::Mentions,
-                    0,
-                    30
-                )),
-                p
-            ),
-            tool(
-                if self.dark { SUN } else { MOON },
-                "Appearance",
-                appearance::msg(appearance::Op::Open(self.main, Some(self.current))),
-                p
-            )
+            tool("M5 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M12 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2M19 11a1 1 0 1 1 0 2 1 1 0 1 1 0-2", "Inbox tools", Msg::Desk(Cmd::Tools), p)
         ]
         .align_y(Center);
         let search = row![
             icon(SEARCH, p.muted, 17., false),
-            text_input("Search chats", &self.search)
+            text_input("Search chats and messages", &self.search)
                 .id("search")
                 .on_input(Msg::Search)
                 .on_submit(Msg::First)
@@ -366,28 +497,50 @@ impl App {
         let top = container(
             column![
                 header,
-                row![
-                    container(search)
-                        .width(Fill)
-                        .padding([10, 10])
-                        .style(panel(p.base, 7.)),
-                    action(
-                        "Messages",
-                        Msg::FindMessage(search::Edit::Open(self.main)),
-                        p
-                    )
-                ]
-                .align_y(Center),
+                container(search)
+                    .width(Fill)
+                    .padding([10, 10])
+                    .style(panel(p.base, 7.)),
                 self.inbox_controls(p)
             ]
             .spacing(13),
         )
         .padding([16, 18]);
         let filtered = self.filtered();
-        let list: View<'_> = if filtered.is_empty() {
+        let chat_count = filtered.len();
+        let has_chats = chat_count > 0;
+        let list: View<'_> = if !has_chats {
             container(text("No matching chats").size(14).color(p.muted))
                 .padding(16)
                 .into()
+        } else if !self.search.trim().is_empty() && !self.desktop.expand_chats {
+            let mut rows = column![];
+            for &i in filtered.iter().take(2) {
+                let c = &self.chats[i];
+                let name = c.topic.as_ref().map_or(&c.name, |t| &t.name);
+                rows = rows.push(
+                    button(
+                        row![
+                            self.face(self.main, &c.name, 28., c.photo.as_deref(), c.group),
+                            container(
+                                text(name.clone())
+                                    .wrapping(text::Wrapping::None)
+                                    .size(14)
+                                    .color(p.ink)
+                            )
+                            .clip(true)
+                            .width(Fill)
+                        ]
+                        .spacing(10)
+                        .align_y(Center),
+                    )
+                    .width(Fill)
+                    .padding([5, 6])
+                    .style(flat(p.side, p.field, 6.))
+                    .on_press(Msg::Select(i)),
+                );
+            }
+            rows.into()
         } else {
             let keys = filtered.clone();
             Element::new(List {
@@ -412,7 +565,6 @@ impl App {
                             c.pin.as_ref().map(|p| p.name()),
                         ),
                         self.layout().rank(c).is_some(),
-                        self.organization.menu == Some(i),
                         self.desktop.open && self.current == i,
                         self.scale(self.main).to_bits(),
                     ))
@@ -425,54 +577,66 @@ impl App {
                 prefetch: None,
             })
         };
+        let list: View<'_> = if self.search.trim().is_empty() {
+            list
+        } else {
+            let matches: View<'_> = match &self.desktop.rail_results {
+                None => text("Searching messages…").size(13).color(p.muted).into(),
+                Some(s) if s.hits.is_empty() => text(if has_chats {
+                    "No matches in loaded messages"
+                } else {
+                    "No matching chats or loaded messages"
+                })
+                .size(13)
+                .color(p.muted)
+                .into(),
+                Some(s) => self.message_hits(self.main, s, true, p),
+            };
+            let mut results = column![].spacing(6);
+            if has_chats {
+                let mut heading = row![
+                    text(format!("Chats ({chat_count})"))
+                        .size(13)
+                        .font(font(true))
+                        .color(p.muted)
+                        .width(Fill)
+                ]
+                .align_y(Center);
+                if chat_count > 2 {
+                    heading = heading.push(action(
+                        if self.desktop.expand_chats {
+                            "Show fewer"
+                        } else {
+                            "Show all"
+                        },
+                        Msg::ExpandChats,
+                        p,
+                    ));
+                }
+                results = results.push(heading).push(list).push(line(p));
+            }
+            results
+                .push(
+                    row![
+                        text("Messages")
+                            .size(13)
+                            .font(font(true))
+                            .color(p.muted)
+                            .width(Fill),
+                        action(
+                            "Filters",
+                            Msg::FindMessage(search::Edit::Open(self.main)),
+                            p
+                        )
+                    ]
+                    .align_y(Center),
+                )
+                .push(matches)
+                .into()
+        };
         let mut footer = column![].spacing(4);
         if !self.status.is_empty() {
             footer = footer.push(text(&self.status).size(13).color(p.muted));
-        }
-        let can_edit = self.active.caps.edit_profile && self.pending.is_none() && !self.busy;
-        let shortcut = |path: &str, label: &'static str, message| {
-            button(
-                row![
-                    icon(path, p.muted, 17., false),
-                    text(label).size(14).color(p.ink)
-                ]
-                .spacing(7)
-                .align_y(Center),
-            )
-            .padding([7, 5])
-            .on_press(message)
-            .style(flat(Color::TRANSPARENT, p.active, 6.))
-        };
-        if !self.welcome && self.pending.is_none() && !self.busy {
-            footer = footer.push(shortcut(
-                "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
-                "Discover groups",
-                crate::app::discovery::msg(crate::app::discovery::Op::Open),
-            ));
-            let mut shortcuts = row![].align_y(Center);
-            if can_edit {
-                shortcuts = shortcuts
-                    .push(shortcut(
-                        "M2 9l10-5 10 5-10 5ZM6 12v5q6 5 12 0v-5M22 9v7",
-                        "Campus",
-                        crate::app::campus::msg(crate::app::campus::Op::Browse(
-                            chat_service::campus::Tab::Groups,
-                        )),
-                    ))
-                    .push(space().width(Fill));
-            }
-            footer = footer.push(shortcuts.push(shortcut(
-                "M3 5h18v14H3ZM3 6l9 7 9-7",
-                "Invitations",
-                Msg::Invite(crate::app::invites::Op::Open(None)),
-            )));
-            if self.active.service.supports_former_groups() {
-                footer = footer.push(shortcut(
-                    "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
-                    "Former groups",
-                    Msg::Former(former::Op::Open),
-                ));
-            }
         }
         let signed_in = self.pending.is_some() || self.previous.is_some();
         if signed_in || !self.busy {
@@ -495,44 +659,26 @@ impl App {
             } else if !signed_in {
                 identity = identity.push(text("Local only").size(12).color(p.muted));
             }
-            let mut account = row![
+            let account = row![
                 self.face(self.main, &user.name, 34., user.photo.as_deref(), false),
                 identity
             ]
             .align_y(Center)
             .spacing(6);
-            if can_edit && !self.desktop.account.saving {
-                account = account.push(tool(
-                    "M4 16L16 4l4 4-12 12H4ZM14 6l4 4",
-                    "Edit account profile",
-                    Msg::AccountEdit(crate::app::profile::Edit::Open),
-                    p,
-                ));
-            }
-            if self.active.service.supports_blocks()
+            let can_edit = self.active.caps.edit_profile
                 && self.pending.is_none()
                 && !self.busy
-                && !self.welcome
-            {
-                account = account.push(tool(
-                    "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12",
-                    "Blocked contacts",
-                    Msg::Safety(safety::Op::Open(self.main, None)),
-                    p,
-                ));
-            }
-            footer = footer.push(account.push(self.alert_button(None, p)));
-            let mut links = row![].align_y(Center);
-            if signed_in && !self.busy {
-                links = links.push(action("Sign out", Msg::Logout, p));
-            }
-            if !signed_in && self.connect.is_some() {
-                footer = footer.push(action("Sign in with GroupMe", Msg::Welcome(true), p));
-            }
-            footer = footer.push(links.push(policy_links(p)));
-            if signed_in {
-                footer = footer.push(text("powered by GroupMe®").size(11).color(p.muted));
-            }
+                && !self.desktop.account.saving;
+            let profile = button(account)
+                .width(Fill)
+                .padding(4)
+                .style(flat(Color::TRANSPARENT, p.active, 6.))
+                .on_press_maybe(
+                    can_edit.then_some(Msg::AccountEdit(crate::app::profile::Edit::Open)),
+                );
+            footer = footer.push(row![profile,tool(
+                "M10 2H14L14.6 4.4L16 5L18.2 3.7L20.3 5.8L19 8L19.6 9.4L22 10V14L19.6 14.6L19 16L20.3 18.2L18.2 20.3L16 19L14.6 19.6L14 22H10L9.4 19.6L8 19L5.8 20.3L3.7 18.2L5 16L4.4 14.6L2 14V10L4.4 9.4L5 8L3.7 5.8L5.8 3.7L8 5L9.4 4.4ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+                "Settings", Msg::Desk(Cmd::Settings), p)].align_y(Center));
         }
         let rail: View<'_> = if let Some(sync) = &self.organization.sync {
             self.pin_review(sync, p)
@@ -571,4 +717,20 @@ impl App {
             .style(panel(p.side, 0.))
             .into()
     }
+}
+
+pub(super) fn rail_menu(body: View<'static>) -> View<'static> {
+    View::from(
+        scrollable(
+            container(body)
+                .width(Fill)
+                .padding(iced::Padding::ZERO.right(10)),
+        )
+        .direction(rail_direction())
+        .style(rail_style),
+    )
+    .map(|msg| match msg {
+        Msg::Privacy(..) => msg,
+        _ => Msg::RailAction(Box::new(msg)),
+    })
 }
