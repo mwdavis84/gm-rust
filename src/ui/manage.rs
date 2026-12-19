@@ -209,6 +209,15 @@ impl App {
                 crate::app::message_pins::msg(crate::app::message_pins::Op::Open(id, i)),
             ));
         }
+        if c.group && c.topic.is_none() {
+            panel_body = panel_body
+                .push(item(
+                    plans::POLL,
+                    "Polls",
+                    plans::browse(id, i, chat_service::Section::Polls),
+                ))
+                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))));
+        }
         panel_body = panel_body.push(item(
             SETTINGS,
             "Settings",
@@ -272,17 +281,10 @@ impl App {
         ));
         if c.group && c.topic.is_none() {
             panel_body = panel_body.push(item(
-                plans::POLL,
-                "Polls",
-                plans::browse(id, i, chat_service::Section::Polls),
+                SETTINGS,
+                "Group settings",
+                edit(Edit::Open(id, i, Page::Settings)),
             ));
-            panel_body = panel_body
-                .push(item(PEOPLE, "Members", Msg::Desk(Cmd::Members(id, i))))
-                .push(item(
-                    SETTINGS,
-                    "Group settings",
-                    edit(Edit::Open(id, i, Page::Settings)),
-                ));
         } else if let Some(uid) = &c.peer {
             panel_body = panel_body.push(item(
                 PEOPLE,

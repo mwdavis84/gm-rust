@@ -4,7 +4,7 @@ After sign-in, groups and [direct messages](https://groupme-js.github.io/GroupMe
 
 Right-click a chat or press Shift+F10 on its row to pin it, change notifications, assign a folder or archive it. Escape or a click outside the menu closes it.
 
-Open chat details for Gallery, Calendar, Pinned messages when available, and Settings. Open **Settings** for appearance, profile or group tools, blocking and reporting.
+Open chat details for Gallery, Calendar, Pinned messages when available, and Settings. In groups, **Polls** and **Members** appear directly above **Settings**. Open **Settings** for appearance, profile or group tools, blocking and reporting.
 
 Click a sender’s avatar for a profile, direct chat and shared groups. Click the member count for a scrollable roster. Hover or right-click a message to reply, or focus it with Tab and press the Menu key or Shift+F10. A quoted reply links back to its parent, paging older history as needed. Press Escape to cancel a long search. Right-click your own message to request deletion and review the confirmation.
 
