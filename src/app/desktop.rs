@@ -55,7 +55,7 @@ pub enum Panel {
     Pin(usize, Box<pins::Form>),
     Common(User),
     Recipient(recipient::Picker),
-    Delete(usize, String),
+    Moderate(usize, Box<moderation::Review>),
     Alerts(Box<alerts::Form>),
     Signals(usize, Box<signals::Form>),
 }
@@ -127,8 +127,17 @@ pub enum Command {
     CatchUp(Id, usize),
     Return(Id),
     Delete(Id, usize, String),
+    DeleteAndKick(Id, usize, String),
+    RemoveFromGroup(Id, usize, String),
     Confirm,
-    Deleted(u64, usize, String, Result<(), String>),
+    Deleted(
+        u64,
+        usize,
+        String,
+        Option<Box<chat_service::Member>>,
+        Result<(), String>,
+    ),
+    Removed(u64, usize, usize, bool, Result<(), String>),
     Ready(u64, usize, u64, bool, Notice),
     Delivery(u64, Result<(), String>),
 }
@@ -719,51 +728,15 @@ impl App {
                 self.desktop.seeking.insert(id, (i, Target::Message(mid)));
                 return self.seek(i);
             }
-            Delete(id, i, mid) if self.showing(id, i) => {
-                self.fx.menu = None;
-                if self.chats[i].can_delete()
-                    && self.chats[i]
-                        .entries
-                        .iter()
-                        .any(|m| m.mine && m.can_reply() && m.id == mid)
-                {
-                    self.desktop.panel = Some((id, Panel::Delete(i, mid), Instant::now()))
-                }
+            Delete(id, i, mid) => self.review_delete(id, i, mid, false),
+            DeleteAndKick(id, i, mid) => self.review_delete(id, i, mid, true),
+            RemoveFromGroup(id, i, uid) => self.review_removal(id, i, uid),
+            Confirm => return self.confirm_moderation(),
+            Deleted(e, i, mid, kick, result) if e == epoch => {
+                return self.deletion_finished(i, mid, kick, result);
             }
-            Confirm => {
-                if let Some((id, Panel::Delete(i, mid), _)) = self.desktop.panel.take()
-                    && self.showing(id, i)
-                {
-                    let c = &mut self.chats[i];
-                    if c.can_delete()
-                        && !c.writing
-                        && !c.loading
-                        && c.entries
-                            .iter()
-                            .any(|m| m.mine && m.can_reply() && m.id == mid)
-                    {
-                        c.writing = true;
-                        let key = c.id.clone();
-                        return Task::perform(
-                            async move {
-                                let r = service.delete(&key, &mid).await;
-                                (mid, r)
-                            },
-                            move |(mid, r)| Msg::Desk(Deleted(epoch, i, mid, r)),
-                        );
-                    }
-                }
-            }
-            Deleted(e, i, mid, r) if e == epoch => {
-                let c = &mut self.chats[i];
-                c.writing = false;
-                match r {
-                    Err(e) => c.notice = e,
-                    Ok(()) => {
-                        c.deleted(&mid);
-                        c.regroup();
-                    }
-                }
+            Removed(e, i, group, combined, result) if e == epoch => {
+                return self.removal_finished(i, group, combined, result);
             }
             Ready(e, i, generation, direct, n)
                 if epoch == e

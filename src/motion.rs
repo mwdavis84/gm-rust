@@ -166,6 +166,9 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
     ) {
         if let Some(pt) = cursor.position() {
             self.pointers.borrow_mut().insert(self.id, (pt, *vp));
+        } else {
+            // A keyboard-opened menu also needs the viewport before the first mouse move.
+            self.pointers.borrow_mut().entry(self.id).or_default().1 = *vp;
         }
         let s = t.state.downcast_mut::<State>();
         if cursor.is_over(l.bounds())

@@ -123,6 +123,8 @@ impl App {
                 matches!(
                     a.as_str(),
                     "--discover"
+                        | "--moderation"
+                        | "--profile"
                         | "--requests"
                         | "--admission"
                         | "--members"
@@ -188,6 +190,20 @@ impl App {
             Task::none()
         } else {
             Task::batch([app.refresh(app.current), app.roster(app.current)])
+        };
+        let load = if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--moderation")
+            && let Some(e) = app.chats.get(app.current).and_then(|c| c.entries.back())
+        {
+            // Wait for both the history and the permission snapshot.
+            load.chain(Task::done(if std::env::args().any(|s| s == "--review") {
+                Msg::Desk(Command::DeleteAndKick(main, app.current, e.id.clone()))
+            } else {
+                Msg::MenuAt(main, e.id.clone(), iced::Point::new(560., 320.))
+            }))
+        } else {
+            load
         };
         let tab = if capture && std::env::args().any(|s| s == "--request-queue") {
             app.request_action(requests::Op::Open)

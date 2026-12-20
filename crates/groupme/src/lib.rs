@@ -99,6 +99,7 @@ impl ChatService for api::Session {
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            group_moderation: true,
             send: true,
             like: true,
             images: true,

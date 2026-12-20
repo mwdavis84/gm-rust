@@ -92,6 +92,7 @@ pub struct GroupInfo {
     pub open: bool,
     pub announcement: bool,
     pub self_delete: Option<bool>,
+    pub admin_delete: bool,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum MemberAction {
@@ -161,6 +162,9 @@ impl GroupInfo {
     }
     pub fn manage(&self, uid: &str) -> bool {
         self.admin(uid) || (self.open && self.find(uid).is_some())
+    }
+    pub fn allows_deletion(&self, uid: &str, author: &str) -> bool {
+        (uid == author && self.self_delete != Some(false)) || (self.admin_delete && self.admin(uid))
     }
     pub fn allows(&self, uid: &str, action: MemberAction, target: &Member) -> bool {
         if uid == target.user.id || target.id.is_empty() || target.role == Role::Owner {

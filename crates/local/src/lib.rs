@@ -121,6 +121,7 @@ impl ChatService for LocalService {
     }
     fn capabilities(&self) -> Capabilities {
         Capabilities {
+            group_moderation: true,
             send: true,
             like: true,
             images: true,
@@ -479,23 +480,42 @@ impl ChatService for LocalService {
             .flatten()
     }
     async fn delete(&self, id: &str, mid: &str) -> Result<()> {
-        self.with_thread(id, |t| {
-            let pos = t
-                .messages
+        let mut threads = self.threads()?;
+        let index = threads
+            .iter()
+            .position(|t| t.info.id == id)
+            .ok_or("Unknown conversation")?;
+        let t = &threads[index];
+        let pos = t
+            .messages
+            .iter()
+            .position(|m| m.id == mid && m.kind == MessageKind::Normal)
+            .ok_or("Message unavailable")?;
+        let author = &t.messages[pos].author.id;
+        let group = match &t.info.kind {
+            Kind::Direct => None,
+            Kind::Group { .. } => t.group.as_ref(),
+            Kind::Topic(topic) => threads
                 .iter()
-                .position(|m| m.id == mid && m.author.id == self.user_id)
-                .ok_or("Only your own messages can be deleted")?;
-            t.messages[pos].tombstone();
-            for m in &mut t.messages {
-                if let Some(reply) = &mut m.reply
-                    && reply.id == mid
-                {
-                    reply.text = "Message deleted".into();
-                    reply.attachment = false;
-                }
+                .find(|p| p.info.id == topic.parent)
+                .and_then(|p| p.group.as_ref()),
+        };
+        if !group.map_or(author == &self.user_id, |g| {
+            g.allows_deletion(&self.user_id, author)
+        }) {
+            return Err("You can’t delete this message.".into());
+        }
+        let t = &mut threads[index];
+        t.messages[pos].tombstone();
+        for m in &mut t.messages {
+            if let Some(reply) = &mut m.reply
+                && reply.id == mid
+            {
+                reply.text = "Message deleted".into();
+                reply.attachment = false;
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
     fn activity_available(&self, id: &str) -> bool {
         id.starts_with("local-") || id == "900001"
@@ -872,6 +892,34 @@ impl ChatService for LocalService {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[tokio::test]
+    async fn only_moderators_can_delete_others_messages() {
+        let service = LocalService::default();
+        let chats = service.conversations().await.unwrap();
+        for (index, allowed) in [
+            (0, true),
+            (1, false),
+            (2, true),
+            (3, false),
+            (68, true),
+            (71, false),
+        ] {
+            let id = &chats[index].id;
+            let m = service
+                .history(id)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|m| m.author.id != service.user_id && m.kind == MessageKind::Normal)
+                .unwrap();
+            assert_eq!(service.delete(id, &m.id).await.is_ok(), allowed);
+            assert_eq!(
+                service.quote(id, &m.id).await.unwrap().kind == MessageKind::Deleted,
+                allowed
+            );
+            assert!(service.delete(id, &m.id).await.is_err());
+        }
+    }
     #[tokio::test]
     async fn local_service_is_stateful_and_isolated() {
         let service: Service = Arc::new(LocalService::default());

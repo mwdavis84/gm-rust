@@ -1,5 +1,40 @@
 use super::*;
 #[tokio::test]
+async fn moderation_distinguishes_admin_sender_and_disabled_deletion() {
+    let (s, server) = fixture(vec![
+        PROFILE,
+        (
+            "groups/1",
+            200,
+            r#"{"response":{"message_deletion_mode":["admin"],"members":[{"id":"500","user_id":"42","roles":["admin"]},{"id":"501","user_id":"44"}]}}"#,
+        ),
+        ("DELETE conversations/1/messages/72", 204, ""),
+        (
+            "groups/1",
+            200,
+            r#"{"response":{"message_deletion_mode":["sender"],"members":[{"id":"500","user_id":"42","roles":["owner"]}]}}"#,
+        ),
+        (
+            "groups/1",
+            200,
+            r#"{"response":{"message_deletion_mode":[],"members":[{"id":"500","user_id":"42","roles":["owner"]}]}}"#,
+        ),
+        GROUP,
+    ]);
+    s.profile().await.unwrap();
+    let g = s.group_info("1").await.unwrap();
+    assert!(g.allows_deletion("42", "44") && g.allows_deletion("42", "42"));
+    assert!(!g.allows_deletion("44", "44"));
+    s.delete("1", "72").await.unwrap();
+    let g = s.group_info("1").await.unwrap();
+    assert!(g.allows_deletion("42", "42") && !g.allows_deletion("42", "44"));
+    let g = s.group_info("1").await.unwrap();
+    assert!(!g.allows_deletion("42", "42") && !g.allows_deletion("42", "44"));
+    assert!(!s.group_info("1").await.unwrap().allows_deletion("42", "44"));
+    server.join().unwrap()
+}
+
+#[tokio::test]
 async fn group_changes_check_roles_and_use_membership_ids() {
     use chat_service::{GroupChange as C, MemberAction as A, Status};
     let (s, server) = fixture(vec![

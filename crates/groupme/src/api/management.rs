@@ -114,6 +114,9 @@ fn details(v: Value) -> Result<GroupInfo, String> {
         self_delete: v["message_deletion_mode"]
             .as_array()
             .map(|list| list.iter().any(|item| item == "sender")),
+        admin_delete: v["message_deletion_mode"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|item| item == "admin")),
     })
 }
 fn restriction(row: &Value, me: &str) -> Option<Eligibility> {

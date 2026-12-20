@@ -450,6 +450,10 @@ impl App {
                         .padding(10)
                         .on_press(Msg::Desk(Cmd::Dm(id, u.clone()))),
                     );
+                    let i = self.index(id);
+                    if self.showing(id, i) && self.removable(i, &u.id).is_some() {
+                        profile = profile.push(self.remove_button(id, i, &u.id, p));
+                    }
                     if self.active.service.supports_blocks() {
                         profile = profile.push(action(
                             "Block or unblock",
@@ -670,36 +674,7 @@ impl App {
             }
             Panel::Alerts(form) => ("Notifications", self.alert_form(form, p)),
             Panel::Signals(i, f) => ("Group like and notices", self.signal_view(id, *i, f, p)),
-            Panel::Delete(i, mid) => {
-                let c = &self.chats[*i];
-                let preview = c
-                    .entries
-                    .iter()
-                    .find(|e| e.id == *mid)
-                    .map(Entry::brief)
-                    .unwrap_or_default();
-                (
-                    "Delete message?",
-                    column![
-                        text(clip(&preview, 100)).size(14).color(p.muted),
-                        text("This can’t be undone.").color(p.ink).size(14),
-                        row![
-                            space().width(Fill),
-                            action("Cancel", Msg::Desk(Cmd::Close), p),
-                            button(text("Delete").font(font(true)).size(14).color(Color::WHITE))
-                                .padding([8, 16])
-                                .style(flat(rgb(0xbe3549), rgb(0xdd4051), 7.))
-                                .on_press_maybe(
-                                    (!c.writing && !c.loading).then_some(Msg::Desk(Cmd::Confirm))
-                                )
-                        ]
-                        .align_y(Center)
-                        .spacing(12)
-                    ]
-                    .spacing(16)
-                    .into(),
-                )
-            }
+            Panel::Moderate(i, review) => self.moderation_dialog(*i, review, p),
             Panel::ChatSettings(i) => ("Chat settings", self.chat_settings(id, *i, p)),
             Panel::Requests => ("Join requests", self.request_queue(p)),
             Panel::Tools => ("Inbox tools", self.inbox_tools(p)),
