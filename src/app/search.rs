@@ -124,6 +124,7 @@ impl Search {
                     e.kind,
                     chat_service::MessageKind::Deleted
                         | chat_service::MessageKind::Deletion(_)
+                        | chat_service::MessageKind::Edit(_)
                         | chat_service::MessageKind::Joined
                         | chat_service::MessageKind::Left
                         | chat_service::MessageKind::Removed

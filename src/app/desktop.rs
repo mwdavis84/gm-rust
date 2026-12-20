@@ -675,7 +675,14 @@ impl App {
                     return Task::none();
                 }
                 let r = result
-                    .map(|m| Entry::from_message(*m, &self.active.me.id).as_reply())
+                    .filter(|m| m.id == mid)
+                    .map(|m| {
+                        let mut original = Entry::from_message(*m, &self.active.me.id);
+                        if let Some(revision) = c.revisions.get(&mid) {
+                            original.revise(revision);
+                        }
+                        original.as_reply()
+                    })
                     .unwrap_or_else(|| chat_service::Reply {
                         id: mid.clone(),
                         text: "Original message unavailable".into(),

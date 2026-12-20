@@ -29,6 +29,7 @@ impl App {
     pub(super) fn cached_history(&mut self, i: usize, rows: Vec<Message>) -> Task<Msg> {
         let c = &mut self.chats[i];
         if !c.archived && !c.loaded && c.loading && c.arrivals.is_empty() {
+            let rows = c.history_revisions(rows);
             c.revision += 1;
             c.loaded = true;
             c.snapshot += 1;
@@ -53,6 +54,12 @@ impl App {
         }
         match result {
             Ok(mut rows) => {
+                for m in &rows {
+                    c.acknowledge(m, &self.active.me.id);
+                }
+                if let Some(f) = &mut c.failure {
+                    f.checked = true;
+                }
                 c.inbox_head = InboxHead::Timeline;
                 let tombstones = c
                     .entries
@@ -68,6 +75,7 @@ impl App {
                         rows.push(m)
                     }
                 }
+                let rows = c.history_revisions(rows);
                 let overlap = rows
                     .first()
                     .and_then(|r| c.entries.iter().position(|e| e.id == r.id));
@@ -146,6 +154,9 @@ impl App {
                 ])
             }
             Err(e) => {
+                if let Some(f) = &mut c.failure {
+                    f.checked = false;
+                }
                 c.arrivals.clear();
                 c.notice = e;
                 self.seek(i)
@@ -182,7 +193,10 @@ impl App {
             Ok(rows) => {
                 let count = rows.len();
                 let previous = c.entries.len();
-                for m in rows.into_iter().rev() {
+                for m in &rows {
+                    c.acknowledge(m, &self.active.me.id);
+                }
+                for m in c.history_revisions(rows).into_iter().rev() {
                     if c.known.insert(m.id.clone()) {
                         c.entries
                             .push_front(Entry::from_message(m, &self.active.me.id));

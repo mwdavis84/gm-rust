@@ -153,7 +153,21 @@ impl App {
                     .size(13),
             );
         } else {
-            footer = footer.push(self.compose_box(id, i, c, p));
+            if self.fx.reconnecting {
+                footer = footer.push(
+                    text("Reconnecting to live updates…")
+                        .size(13)
+                        .color(p.muted),
+                );
+            }
+            if let Some(form) = &c.correction {
+                footer = footer.push(self.correction_box(id, i, form, p));
+            } else {
+                if let Some(f) = &c.failure {
+                    footer = footer.push(self.recovery_box(id, i, c, f, p));
+                }
+                footer = footer.push(self.compose_box(id, i, c, p));
+            }
         }
         container(column![
             container(header).padding([14, if compact { 8 } else { 16 }]),

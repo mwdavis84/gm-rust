@@ -72,6 +72,9 @@ impl App {
         ]
         .spacing(9)
         .align_y(Center);
+        if e.edited.is_some() {
+            line1 = line1.push(text("Edited").size(12).color(p.muted));
+        }
         if e.mine {
             line1 = line1.push(
                 container(space())

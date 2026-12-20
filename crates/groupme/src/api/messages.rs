@@ -57,14 +57,70 @@ impl Attachment {
 impl Post {
     pub fn message(self, me: &str, default: &Icon) -> Message {
         use chat_service::MessageKind as K;
+        let seconds = |v: &Value| {
+            v.as_i64()
+                .or_else(|| v.as_str()?.parse().ok())
+                .filter(|v| *v > 0)
+        };
+        let edited = self
+            .edited_at
+            .as_ref()
+            .and_then(seconds)
+            .or_else(|| {
+                self.updated_at
+                    .as_ref()
+                    .and_then(seconds)
+                    .filter(|t| *t > self.created_at)
+            })
+            .map(|at| chat_service::Revision { at, sequence: 0 });
         let mut body = self.text.unwrap_or_default();
         let event = self.event.unwrap_or_default();
+        // A message.update is its own post, even if history already contains
+        // the revised original. Decode the nested content like a regular post.
+        if self.deleted_at.is_none()
+            && matches!(
+                event["type"].as_str(),
+                Some("message.update" | "message.edited" | "message.updated")
+            )
+        {
+            let data = &event["data"];
+            let content = &data["message"];
+            let key = data.get("message_id").unwrap_or(&content["id"]);
+            let target = key
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| key.as_u64().map(|n| n.to_string()))
+                .unwrap_or_default();
+            let at = seconds(&data["updated_at"])
+                .or_else(|| seconds(&content["updated_at"]))
+                .unwrap_or(self.created_at);
+            let sequence = self.id.parse().unwrap_or_default();
+            let revision = json!({"id":self.id,"created_at":self.created_at,"user_id":data["sender_id"],
+                "text":content.get("text").unwrap_or(&data["text"]),
+                "attachments":content.get("attachments").or_else(|| data.get("attachments")).cloned().unwrap_or_else(|| json!([]))});
+            let valid = revision["text"].is_string()
+                || revision["attachments"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty());
+            if let Ok(post) = serde_json::from_value::<Post>(revision) {
+                let mut m = post.message(me, default);
+                m.kind = K::Edit(target);
+                m.edited = valid.then_some(chat_service::Revision { at, sequence });
+                return m;
+            }
+            body.clear();
+        }
         let system = event["type"] == "message.deleted"
             || self.system == Some(true)
             || self.user_id.as_deref() == Some("system")
             || self.sender_id.as_deref() == Some("system");
         let kind = if self.deleted_at.is_some() {
             K::Deleted
+        } else if matches!(
+            event["type"].as_str(),
+            Some("message.update" | "message.edited" | "message.updated")
+        ) {
+            K::Edit(String::new())
         } else if let Some(key) = plans::reference(&event, &self.attachments) {
             if event["type"].as_str().is_some_and(|t| {
                 t.starts_with("calendar.event.user.")
@@ -305,6 +361,7 @@ impl Post {
         add(default.clone(), self.favorited_by);
         let mut images = images.into_iter();
         let mut message = Message {
+            edited: if kind == K::Normal { edited } else { None },
             source_guid: self.source_guid,
             place,
             other_attachment,
@@ -424,6 +481,15 @@ impl Session {
         path: String,
         body: Option<Value>,
     ) -> Result<reqwest::Response, String> {
+        self.post_tracked(id, path, body, None).await
+    }
+    pub(super) async fn post_tracked(
+        &self,
+        id: &str,
+        path: String,
+        body: Option<Value>,
+        progress: Option<&chat_service::Progress>,
+    ) -> Result<reqwest::Response, String> {
         self.conversation_key(id)?;
         let mut req = self
             .http
@@ -432,11 +498,23 @@ impl Session {
         if let Some(v) = body {
             req = req.json(&v);
         }
-        let res = req
-            .authed(self)
-            .await
-            .map_err(|_| "Unable to confirm write. Refresh before retrying.")?;
+        let res = req.authed(self).await.map_err(|error| {
+            if error.is_connect() {
+                if let Some(p) = progress {
+                    p.resolve();
+                }
+                "Offline. Check your connection and try again."
+            } else {
+                "Unable to confirm write. Refresh before retrying."
+            }
+        })?;
         if !res.status().is_success() {
+            if let Some(p) = progress
+                && res.status().is_client_error()
+                && !matches!(res.status().as_u16(), 408 | 409)
+            {
+                p.resolve();
+            }
             return Err(format!("GroupMe returned HTTP {}", res.status().as_u16()));
         }
         if let Some(cache) = self.account.cache.get() {

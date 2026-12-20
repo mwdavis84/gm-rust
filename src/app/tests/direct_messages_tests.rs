@@ -25,8 +25,9 @@ async fn picker_opens_one_empty_dm_and_keeps_rejected_draft() {
     let _ = app.update(Msg::Draft(before, "Hello".into()));
     let _pending = app.update(Msg::Send(before));
     let _ = app.update(Msg::Written(app.epoch, before, Err("DM rejected".into())));
-    assert_eq!(app.chats[before].draft, "Hello");
-    assert_eq!(app.chats[before].notice, "DM rejected");
+    let failure = app.chats[before].failure.as_ref().unwrap();
+    assert_eq!(failure.draft.body, "Hello");
+    assert_eq!(failure.reason, "DM rejected");
     assert!(app.chats[before].entries.is_empty());
 }
 

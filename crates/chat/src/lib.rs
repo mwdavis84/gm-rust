@@ -117,34 +117,45 @@ pub fn valid_document(name: &str) -> bool {
 /// One slot per attachment. A transport reports submitted bytes and only marks
 /// completion once the service has returned a usable attachment reference.
 #[derive(Clone, Default)]
-pub struct Progress(
-    std::sync::Arc<[std::sync::atomic::AtomicU8]>,
-    std::sync::Arc<std::sync::OnceLock<String>>,
-);
+pub struct Progress {
+    uploads: Arc<[std::sync::atomic::AtomicU8]>,
+    guid: Arc<std::sync::OnceLock<String>>,
+    resolved: Arc<std::sync::atomic::AtomicBool>,
+}
 impl Progress {
     pub fn new(count: usize) -> Self {
-        Self(
-            (0..count)
+        Self {
+            uploads: (0..count)
                 .map(|_| std::sync::atomic::AtomicU8::new(0))
                 .collect(),
-            Default::default(),
-        )
+            ..Self::default()
+        }
+    }
+    pub fn guid(&self) -> Option<&str> {
+        self.guid.get().map(String::as_str)
+    }
+    /// A definitive rejection or matching echo ends delivery uncertainty.
+    pub fn resolve(&self) {
+        self.resolved
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn uncertain(&self) -> bool {
+        self.guid().is_some() && !self.resolved.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn set_guid(&self, guid: String) {
-        let _ = self.1.set(guid);
+        let _ = self.guid.set(guid);
     }
     pub fn matches(&self, m: &Message) -> bool {
-        self.1
-            .get()
-            .is_some_and(|g| m.source_guid.as_ref() == Some(g))
+        self.guid()
+            .is_some_and(|g| m.source_guid.as_deref() == Some(g))
     }
     pub fn percent(&self, i: usize) -> u8 {
-        self.0
+        self.uploads
             .get(i)
             .map_or(0, |v| v.load(std::sync::atomic::Ordering::Relaxed))
     }
     pub fn transferred(&self, i: usize, bytes: usize, total: usize) {
-        if let Some(v) = self.0.get(i) {
+        if let Some(v) = self.uploads.get(i) {
             v.fetch_max(
                 (100u64 * bytes as u64 / total.max(1) as u64).min(99) as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -152,7 +163,7 @@ impl Progress {
         }
     }
     pub fn finish(&self, i: usize) {
-        if let Some(v) = self.0.get(i) {
+        if let Some(v) = self.uploads.get(i) {
             v.store(100, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -270,6 +281,49 @@ impl Place {
         format!("{}, {}", self.latitude, self.longitude)
     }
 }
+pub const MESSAGE_LIMIT: usize = 1000;
+
+pub fn message_len(body: &str) -> usize {
+    encode_body(body).0.chars().count()
+}
+
+pub fn encode_body(body: &str) -> (String, Vec<[u32; 2]>) {
+    let mut text = String::new();
+    let mut codes = vec![];
+    let mut tail = body;
+    while let Some((head, rest)) = tail.split_once(":gm_") {
+        text.push_str(head);
+        if let Some((code, left)) = rest.split_once(':')
+            && let Some(Icon::Power(p, i)) = Icon::parse_token(&format!(":gm_{code}:"))
+        {
+            text.push('�');
+            codes.push([p, i]);
+            tail = left;
+        } else {
+            text.push_str(":gm_");
+            tail = rest;
+        }
+    }
+    text.push_str(tail);
+    (text, codes)
+}
+
+#[derive(Clone)]
+pub struct MessageEdit {
+    pub original: String,
+    pub body: String,
+    pub mentions: Vec<Mention>,
+}
+
+pub fn edit_allowed(sent: i64, now: i64, announcement_admin: bool) -> bool {
+    let window = if announcement_admin {
+        30 * 86400
+    } else {
+        15 * 60
+    };
+    (0..window).contains(&now.saturating_sub(sent))
+}
+
 #[derive(Clone, Default)]
 pub struct Draft {
     pub place: Option<Place>,
@@ -343,6 +397,8 @@ pub enum MessageKind {
     Removed,
     Deleted,
     Deletion(String),
+    /// A hidden revision notice targeting the original in this conversation.
+    Edit(String),
 }
 /// An opaque audio key. Resolve it through the originating service only on Play.
 #[derive(Clone, Default)]
@@ -352,8 +408,16 @@ pub struct VoiceNote {
     pub audio: Option<String>,
     pub transcript_link: bool,
 }
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Revision {
+    pub at: i64,
+    /// Transport-specific ordering of updates in the same second.
+    pub sequence: u128,
+}
+
 #[derive(Clone)]
 pub struct Message {
+    pub edited: Option<Revision>,
     pub voice_notes: Vec<VoiceNote>,
     pub source_guid: Option<String>,
     pub place: Option<Place>,
@@ -597,6 +661,12 @@ pub trait ChatService: Send + Sync {
     fn watch_activity(&self, _visible: Vec<(String, bool)>) {}
     fn typing(&self, _id: &str) {}
     async fn history(&self, conversation: &str) -> Result<Vec<Message>>;
+    fn supports_edits(&self, _direct: bool) -> bool {
+        false
+    }
+    async fn edit_message(&self, _id: &str, _mid: &str, _edit: MessageEdit) -> Result<Message> {
+        Err("Editing is unavailable for this conversation".into())
+    }
     async fn send_with_progress(
         &self,
         id: &str,
@@ -715,6 +785,7 @@ pub trait ChatService: Send + Sync {
 impl Message {
     pub fn tombstone(&mut self) {
         self.kind = MessageKind::Deleted;
+        self.edited = None;
         self.place = None;
         self.other_attachment = false;
         self.body = "Message deleted".into();

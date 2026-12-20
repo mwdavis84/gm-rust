@@ -743,6 +743,46 @@ impl ChatService for LocalService {
         }
         self.send(id, draft).await
     }
+    fn supports_edits(&self, _direct: bool) -> bool {
+        true
+    }
+    async fn edit_message(&self, id: &str, mid: &str, edit: MessageEdit) -> Result<Message> {
+        self.with_thread(id, |t| {
+            let announcement_admin = match (&t.info.kind, &t.group) {
+                (Kind::Direct, _) => false,
+                (Kind::Group { .. }, Some(group)) if !group.announcement => false,
+                (Kind::Group { .. }, Some(group)) if group.admin(&self.user_id) => true,
+                _ => return Err("Editing is unavailable in this conversation".into()),
+            };
+            let m = t
+                .messages
+                .iter_mut()
+                .find(|m| m.id == mid)
+                .ok_or("Message unavailable")?;
+            let now = Utc::now().timestamp();
+            if m.author.id != self.user_id
+                || m.kind != MessageKind::Normal
+                || m.other_attachment
+                || !edit_allowed(m.timestamp, now, announcement_admin)
+            {
+                return Err("Editing is unavailable or the edit window has closed".into());
+            }
+            if m.body != edit.original
+                || edit.body.trim().is_empty()
+                || message_len(&edit.body) > MESSAGE_LIMIT
+            {
+                return Err("Check the original message and new text".into());
+            }
+            m.body = edit.body;
+            m.mentions = edit.mentions;
+            m.links.clear();
+            m.edited = Some(Revision {
+                at: now,
+                sequence: m.edited.map_or(1, |v| v.sequence + 1),
+            });
+            Ok(m.clone())
+        })
+    }
     fn supports_pins(&self) -> bool {
         true
     }
@@ -784,6 +824,7 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                edited: None,
                 source_guid: None,
                 place: draft.place,
                 other_attachment: false,

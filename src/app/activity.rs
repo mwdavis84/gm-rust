@@ -153,11 +153,10 @@ impl App {
         let visible = self.viewing(i);
         let c = &mut self.chats[i];
         // A push echo may beat the POST response. Only match the exact local send.
-        if m.author.id == self.active.me.id
-            && c.pending.as_ref().is_some_and(|p| p.progress.matches(&m))
-        {
-            c.pending = None;
-            c.revision += 1;
+        c.acknowledge(&m, &self.active.me.id);
+        if matches!(m.kind, chat_service::MessageKind::Edit(_)) {
+            c.receive_edit(m);
+            return Task::none();
         }
         if !c.known.insert(m.id.clone()) {
             return Task::none();
@@ -184,6 +183,9 @@ impl App {
         c.bump = self.fx.sequence;
         c.entries
             .push_back(Entry::from_message(m, &self.active.me.id));
+        if !c.revisions.is_empty() {
+            c.apply_latest_revision();
+        }
         self.organization
             .layout_mut(&self.active.me.id)
             .check(&c.id, c.latest());
@@ -225,6 +227,11 @@ impl App {
             Live::Message(id, m) => {
                 if let Some(i) = self.chats.iter().position(|c| c.id == id) {
                     if self.chats[i].archived {
+                        return Task::none();
+                    }
+                    self.chats[i].acknowledge(&m, &self.active.me.id);
+                    if matches!(m.kind, chat_service::MessageKind::Edit(_)) || m.edited.is_some() {
+                        self.chats[i].receive_edit(*m);
                         return Task::none();
                     }
                     self.chats[i].presence.posted(&m.author.id);
@@ -421,6 +428,10 @@ impl App {
         }
         for (key, m) in std::mem::take(&mut self.desktop.pending_events) {
             if let Some(i) = self.chats.iter().position(|c| c.id == key) {
+                if matches!(m.kind, chat_service::MessageKind::Edit(_)) || m.edited.is_some() {
+                    self.chats[i].receive_edit(m);
+                    continue;
+                }
                 tasks.push(self.alert(i, &m));
                 if self.chats[i]
                     .latest()

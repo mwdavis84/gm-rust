@@ -294,10 +294,30 @@ impl App {
             } else {
                 space().width(0).into()
             };
-            tray = tray.push(stack![
-                container(card).width(72).height(72).align_bottom(72),
-                container(remove).align_right(72),
-                container(edit).align_bottom(72)
+            let mut order = row![].spacing(3);
+            if j > 0 {
+                order = order.push(tool(
+                    "M15 6l-6 6 6 6",
+                    "Move earlier",
+                    Msg::Reorder(i, j, j - 1),
+                    p,
+                ));
+            }
+            if j + 1 < c.attachments.len() {
+                order = order.push(tool(
+                    "M9 6l6 6-6 6",
+                    "Move later",
+                    Msg::Reorder(i, j, j + 1),
+                    p,
+                ));
+            }
+            tray = tray.push(column![
+                stack![
+                    container(card).width(72).height(72).align_bottom(72),
+                    container(remove).align_right(72),
+                    container(edit).align_bottom(72)
+                ],
+                order
             ]);
         }
         if !c.reviews.is_empty() {
@@ -320,10 +340,22 @@ impl App {
                     ))
                     .style(rail_style)
                     .width(Fill)
-                    .height(80)
+                    .height(if c.attachments.len() > 1 { 118 } else { 80 })
                     .into()
             };
+        if !c.draft.is_empty() || !c.attachments.is_empty() {
+            let mut info = row![].spacing(6).align_y(Center);
+            if c.duplicate_draft() {
+                info = info.push(text("Possible duplicate").size(13).color(p.ink));
+            }
+            above = above.push(
+                info.push(space().width(Fill))
+                    .push(delivery::remaining(&c.draft, p)),
+            );
+        }
         let ready = !c.writing
+            && c.failure.is_none()
+            && chat_service::message_len(&c.draft) <= chat_service::MESSAGE_LIMIT
             && !c.loading
             && c.preparing == 0
             && c.reviews.is_empty()

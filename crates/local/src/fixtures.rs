@@ -4,6 +4,7 @@ impl Default for LocalService {
         let me = user("Jamie Taylor");
         let now = Utc::now().timestamp();
         let line = |name: &str, ago: i64, body: &str| Message {
+            edited: None,
             source_guid: None,
             place: None,
             other_attachment: false,

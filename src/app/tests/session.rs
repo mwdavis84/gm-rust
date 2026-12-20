@@ -134,6 +134,7 @@ impl chat_service::ChatService for AnotherService {
     async fn history(&self, id: &str) -> Result<Vec<Message>, String> {
         assert_eq!(id, "not-a-number");
         Ok(vec![Message {
+            edited: None,
             source_guid: None,
             place: None,
             other_attachment: false,

@@ -6,6 +6,7 @@ pub mod campus;
 mod chat;
 pub mod desktop;
 pub mod discovery;
+pub mod edits;
 mod events;
 
 pub mod former;
@@ -31,7 +32,7 @@ pub mod requests;
 mod roster;
 pub mod safety;
 pub mod search;
-mod sending;
+pub mod sending;
 mod session;
 pub mod signals;
 mod startup;
@@ -86,6 +87,9 @@ impl Account {
 
 #[derive(Clone)]
 pub enum Msg {
+    Correct(usize, edits::Op),
+    Recover(usize, sending::Op),
+    Reorder(usize, usize, usize),
     Pin(pins::Op),
     Organize(organization::Change),
     Alerts(alerts::Edit),
@@ -899,6 +903,14 @@ impl App {
                 }
             }
             Msg::Closed(id) => return self.window_closed(id),
+            Msg::Escape(id)
+                if self
+                    .chats
+                    .get(self.index(id))
+                    .is_some_and(|c| c.correction.is_some()) =>
+            {
+                return self.correct(self.index(id), edits::Op::Cancel(id));
+            }
             Msg::Escape(id) if id != self.main => return window::close(id),
             Msg::Alerts(edit) => return self.alert_settings(edit),
             Msg::Organize(change) => return self.organize(change),
@@ -978,6 +990,14 @@ impl App {
                         range: start..start + name.len(),
                     });
                     return focus_at(i, id != self.main, pos);
+                }
+            }
+            Msg::Correct(i, op) => return self.correct(i, op),
+            Msg::Recover(i, op) => return self.recover(i, op),
+            Msg::Reorder(i, a, b) => {
+                let images = &mut self.chats[i].attachments;
+                if a < images.len() && b < images.len() {
+                    images.swap(a, b);
                 }
             }
             Msg::Send(i)

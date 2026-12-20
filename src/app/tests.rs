@@ -28,6 +28,7 @@ pub(super) async fn local() -> App {
 
 fn event(app: &App, i: usize, id: &str) -> Msg {
     let message = Message {
+        edited: None,
         source_guid: None,
         place: None,
         other_attachment: false,
@@ -66,6 +67,7 @@ mod account_sharing;
 mod campus;
 mod chat_pins_tests;
 mod composer;
+mod delivery;
 mod direct_messages_tests;
 mod former_groups_tests;
 mod groups;

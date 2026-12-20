@@ -57,6 +57,31 @@ impl App {
             }
             return Some(Task::none());
         }
+        if std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--delivery-test")
+        {
+            if let Some(entry) = c.entries.back_mut() {
+                entry.edited = Some(chat_service::Revision {
+                    at: entry.timestamp,
+                    sequence: 1,
+                });
+                entry.invalidate();
+            }
+            let progress = chat_service::Progress::default();
+            progress.set_guid("fixture".into());
+            c.failure = Some(sending::Failure {
+                draft: Draft {
+                    body: "I can pick up Sam on the way.".into(),
+                    ..Default::default()
+                },
+                progress,
+                reason: "Timed out".into(),
+                checked: false,
+                discarding: false,
+            });
+            c.draft = "See you there!".into();
+            return Some(Task::none());
+        }
         if std::env::args().any(|s| s == "--pending-test") {
             c.draft = "Map and notes for tomorrow".into();
             if let Some(art) = c.entries.iter().find_map(|e| e.media.clone()) {
