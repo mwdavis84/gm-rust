@@ -6,7 +6,7 @@ Choose **+ → Photos and videos** or **+ → File**, drop files on a chat, or p
 
 Oversized photos and Windows videos offer compression before attaching. The original file is unchanged. The image editor limits input to 256 MiB and 100 megapixels. Re-encoding can remove metadata. Animated GIF and WebP inputs use animated GIF output when compressed. Document cards save to a location you choose. A received file with a blocked extension is suggested as `attachment.download`. On Windows, saved attachments and images, and the temporary MP4 handed to the default player, get a `Zone.Identifier` stream marking them as Internet content, like a browser download ([zone.rs](../src/zone.rs)). Volumes without alternate data streams, such as FAT and exFAT, keep files untagged.
 
-**Send** immediately puts a pending row in the conversation. Each attachment shows byte progress up to 99% while the service processes it. A check marks each confirmed upload. The message spinner remains until the server confirms the post. A failed send restores the draft. The offline service simulates progress.
+**Send** immediately puts a pending row in the conversation. Each attachment shows byte progress up to 99% while the service processes it. A check marks each confirmed upload. The message spinner remains until the server confirms the post. A [failed send](features/message-delivery.md) stays separate from the next draft. The offline service simulates progress.
 
 See [file preparation](../src/prepare.rs), [attachment editing](../src/app/uploads.rs) and the [Windows camera and trim controls](windows.md#camera-and-video).
 

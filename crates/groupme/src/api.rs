@@ -2,6 +2,7 @@ mod auth;
 mod blocks;
 mod direct;
 mod discovery;
+mod edits;
 mod files;
 mod showcase;
 
@@ -110,6 +111,8 @@ struct WireReaction {
 pub struct Post {
     #[serde(default, deserialize_with = "string_value")]
     source_guid: Option<String>,
+    updated_at: Option<Value>,
+    edited_at: Option<Value>,
     system: Option<bool>,
     deleted_at: Option<Value>,
     event: Option<Value>,

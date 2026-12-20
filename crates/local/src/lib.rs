@@ -666,6 +666,45 @@ impl ChatService for LocalService {
         }
         self.send(id, draft).await
     }
+    fn supports_edits(&self, direct: bool) -> bool {
+        !direct
+    }
+    async fn edit_message(&self, id: &str, mid: &str, edit: MessageEdit) -> Result<Message> {
+        self.with_thread(id, |t| {
+            let group = t
+                .group
+                .as_ref()
+                .ok_or("Editing is available in groups only")?;
+            let m = t
+                .messages
+                .iter_mut()
+                .find(|m| m.id == mid)
+                .ok_or("Message unavailable")?;
+            let now = Utc::now().timestamp();
+            if m.author.id != self.user_id
+                || m.kind != MessageKind::Normal
+                || m.other_attachment
+                || group.announcement && !group.admin(&self.user_id)
+                || !edit_allowed(m.timestamp, now, group.announcement)
+            {
+                return Err("Editing is unavailable or the edit window has closed".into());
+            }
+            if m.body != edit.original
+                || edit.body.trim().is_empty()
+                || message_len(&edit.body) > MESSAGE_LIMIT
+            {
+                return Err("Check the original message and new text".into());
+            }
+            m.body = edit.body;
+            m.mentions = edit.mentions;
+            m.links.clear();
+            m.edited = Some(Revision {
+                at: now,
+                sequence: m.edited.map_or(1, |v| v.sequence + 1),
+            });
+            Ok(m.clone())
+        })
+    }
     fn supports_pins(&self) -> bool {
         true
     }
@@ -707,6 +746,7 @@ impl ChatService for LocalService {
         self.with_thread(id, |t| {
             let mut images = draft.images.into_iter();
             let message = Message {
+                edited: None,
                 source_guid: None,
                 place: draft.place,
                 other_attachment: false,

@@ -281,6 +281,9 @@ impl App {
             }
             if depart {
                 c.archived = true;
+                c.revisions.clear();
+                c.failure = None;
+                c.correction = None;
                 c.entries.clear();
                 c.known.clear();
                 c.attachments.clear();
@@ -292,6 +295,9 @@ impl App {
                     if child.topic.as_ref().is_some_and(|t| t.parent == parent) {
                         affected.push(j);
                         child.archived = true;
+                        child.revisions.clear();
+                        child.failure = None;
+                        child.correction = None;
                         child.details = None;
                         child.draft.clear();
                         child.attachments.clear();

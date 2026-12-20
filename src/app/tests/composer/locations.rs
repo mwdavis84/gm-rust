@@ -40,8 +40,19 @@ async fn location_picker_cancel_validation_retry_and_delivery() {
         assert!(app.chats[i].pin.is_none());
         let epoch = app.epoch;
         dispatch(&mut app, Msg::Written(epoch, i, Err("Offline".into()))).await;
-        assert_eq!(app.chats[i].pin.as_ref().unwrap().name(), "Lookout");
-        dispatch(&mut app, Msg::Send(i)).await;
+        assert_eq!(
+            app.chats[i]
+                .failure
+                .as_ref()
+                .unwrap()
+                .draft
+                .place
+                .as_ref()
+                .unwrap()
+                .name(),
+            "Lookout"
+        );
+        dispatch(&mut app, Msg::Recover(i, sending::Op::Retry)).await;
         let sent = app.chats[i].entries.back().unwrap();
         assert_eq!(sent.place.as_ref().unwrap().coordinates(), "-12.3, 0");
         assert_eq!(sent.menu_text(), "-12.3, 0");

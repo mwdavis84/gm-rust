@@ -50,6 +50,7 @@ impl App {
             for c in &mut self.chats {
                 c.loading = false;
                 c.writing = false;
+                c.correction = None;
                 c.sending = None;
                 c.pending = None;
                 c.reviews.clear();

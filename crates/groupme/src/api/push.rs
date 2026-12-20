@@ -86,12 +86,24 @@ impl Session {
         }
         let data = &frame["data"];
         let post = &data["subject"];
-        if data["type"] == "direct_message.create" {
+        if matches!(
+            data["type"].as_str(),
+            Some("direct_message.create" | "direct_message.update")
+        ) {
             let me = self.account.user_id.get()?;
             let sender = post["sender_id"]
                 .as_str()
                 .or_else(|| post["user_id"].as_str())?;
-            let peer = if sender == me {
+            let peer = if sender == "system" {
+                let (a, b) = post["conversation_id"].as_str()?.split_once('+')?;
+                if a == me {
+                    b
+                } else if b == me {
+                    a
+                } else {
+                    return None;
+                }
+            } else if sender == me {
                 post["recipient_id"].as_str()?
             } else {
                 sender
@@ -123,6 +135,18 @@ impl Session {
             .or_else(|| post["conversation_id"].as_str())?;
         numeric(id).ok()?;
         match data["type"].as_str()? {
+            "line.update"
+                if post["event"]["type"] == "message.update" || post["updated_at"].is_number() =>
+            {
+                let Ok(p) = serde_json::from_value::<Post>(post.clone()) else {
+                    return Some(Live::Changed(id.into()));
+                };
+                let m = self.convert(id, vec![p]).pop()?;
+                if m.edited.is_none() {
+                    return Some(Live::Changed(id.into()));
+                }
+                Some(Live::Message(id.into(), Box::new(m)))
+            }
             "line.create" => {
                 let Ok(p) = serde_json::from_value::<Post>(post.clone()) else {
                     return Some(Live::Changed(id.into()));
@@ -291,6 +315,24 @@ mod tests {
             let frame = json!({"channel":"/user/42","data":{"type":"direct_message.create","subject":{"id":"200","sender_id":sender,"recipient_id":recipient,"created_at":20,"text":"hello"}}});
             assert!(
                 matches!(s.event("/user/42",&frame),Some(Live::Message(id,m)) if id=="dm:9"&&m.author.id==sender)
+            );
+        }
+    }
+    #[test]
+    fn edit_notices_are_routed_to_their_group_or_dm_peer() {
+        use chat_service::MessageKind;
+        let s = Session::new("fixture").unwrap();
+        s.account.user_id.set("42".into()).unwrap();
+        for (kind, chat, conversation) in [
+            ("line.create", "9", "9"),
+            ("direct_message.create", "dm:9", "9+42"),
+        ] {
+            let frame = json!({"channel":"/user/42","data":{"type":kind,"subject":{
+                "conversation_id":conversation,"id":"200","sender_id":"system","created_at":20,
+                "event":{"type":"message.update","data":{"message_id":"100","sender_id":"9","updated_at":19,"message":{"text":"fixed"}}}
+            }}});
+            assert!(
+                matches!(s.event("/user/42",&frame),Some(Live::Message(id,m)) if id==chat && m.kind==MessageKind::Edit("100".into()) && m.edited.unwrap().at==19)
             );
         }
     }

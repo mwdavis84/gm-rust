@@ -232,6 +232,12 @@ impl ChatService for api::Session {
     async fn react(&self, id: &str, message: &str, choice: Option<Icon>) -> Result<()> {
         self.change(id, message, choice).await
     }
+    fn supports_edits(&self, direct: bool) -> bool {
+        !direct
+    }
+    async fn edit_message(&self, id: &str, mid: &str, edit: MessageEdit) -> Result<Message> {
+        self.revise(id, mid, edit).await
+    }
     fn supports_pins(&self) -> bool {
         true
     }
@@ -332,6 +338,7 @@ impl api::Session {
                 latest: g.messages.and_then(|s| {
                     let preview = s.preview?;
                     Some(Message {
+                        edited: None,
                         source_guid: None,
                         place: None,
                         other_attachment: false,

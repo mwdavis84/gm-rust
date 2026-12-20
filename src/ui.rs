@@ -12,6 +12,7 @@ mod discovery;
 
 mod choices;
 mod conversation;
+mod delivery;
 mod highlights_view;
 mod inbox;
 mod pin_sync;
@@ -655,6 +656,17 @@ impl App {
                         action("Pinned messages", msg(Op::Open(id, i)), p)
                     },
                 );
+            }
+            if !self.chats[i].writing
+                && self.chats[i].correction.is_none()
+                && self.can_correct(i, mid)
+            {
+                count += 1;
+                items = items.push(action(
+                    "Edit message",
+                    Msg::Correct(i, edits::Op::Open(id, Some(mid.clone()))),
+                    p,
+                ));
             }
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
             items = items.push(action("Report message", Msg::Safety(safety::Op::Report), p));

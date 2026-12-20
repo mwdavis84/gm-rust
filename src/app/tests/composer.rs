@@ -164,8 +164,11 @@ async fn pending_message_independent_progress_and_retry_draft() {
     let _ = app.update(Msg::Written(app.epoch, 0, Err("offline".into())));
     let c = &app.chats[0];
     assert!(!c.writing && c.pending.is_none());
-    assert_eq!(c.draft, "Notes Next");
-    assert_eq!(c.attachments.len(), 2);
+    assert_eq!(c.draft, "Next");
+    assert!(c.attachments.is_empty());
+    let failed = &c.failure.as_ref().unwrap().draft;
+    assert_eq!(failed.body, "Notes");
+    assert_eq!(failed.images.len(), 2);
     assert_eq!(c.entries.len(), before);
 }
 #[tokio::test]

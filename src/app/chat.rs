@@ -1,6 +1,7 @@
 use super::*;
 #[derive(Clone)]
 pub struct Entry {
+    pub edited: Option<chat_service::Revision>,
     pub place: Option<chat_service::Place>,
     pub other_attachment: bool,
     pub kind: chat_service::MessageKind,
@@ -59,6 +60,7 @@ impl Entry {
             })
             .unwrap_or_default();
         Self {
+            edited: m.edited,
             kind: m.kind,
             place: m.place,
             other_attachment: m.other_attachment,
@@ -103,10 +105,13 @@ pub(super) enum InboxHead {
 
 #[derive(Default)]
 pub struct Chat {
+    pub(super) revisions: HashMap<String, Message>,
     pub topic: Option<chat_service::Topic>,
     pub(super) topic_dirty: bool,
     pub(super) inbox_head: InboxHead,
     pub pending: Option<Pending>,
+    pub failure: Option<sending::Failure>,
+    pub correction: Option<edits::Correction>,
     pub reviews: std::collections::VecDeque<crate::prepare::Review>,
     pub rendering: bool,
     pub edit_error: String,
@@ -236,6 +241,38 @@ impl Chat {
 }
 
 impl Chat {
+    pub fn duplicate_draft(&self) -> bool {
+        if self.attachments.is_empty()
+            && self.pin.is_none()
+            && !self.draft.is_empty()
+            && self
+                .last_visible()
+                .is_some_and(|e| e.mine && e.body == self.draft && e.media.is_none())
+        {
+            return true;
+        }
+        // Compare stable keys or small samples, never scan large files per frame.
+        self.attachments.iter().enumerate().any(|(j, m)| {
+            self.attachments[..j].iter().any(|other| match (m, other) {
+                (Media::Encoded(a, _), Media::Encoded(b, _))
+                | (Media::Remote(a), Media::Remote(b)) => a == b,
+                (
+                    Media::File {
+                        name: a, size: x, ..
+                    },
+                    Media::File {
+                        name: b, size: y, ..
+                    },
+                ) => a == b && x == y,
+                (Media::Clip(a, _), Media::Clip(b, _)) => {
+                    a.len() == b.len() && a.get(..128) == b.get(..128)
+                }
+                (Media::Illustration(a), Media::Illustration(b)) => std::ptr::eq(*a, *b),
+                _ => false,
+            })
+        })
+    }
+
     pub fn sending_images(&self) -> Option<usize> {
         self.sending
             .as_ref()
@@ -294,7 +331,7 @@ impl Chat {
         self.replace(range, text)
     }
     pub(super) fn slots(&self) -> usize {
-        // Reserve space to restore the previous draft if an upload fails.
+        // Limit the total number of in-flight and newly prepared attachments.
         MAX_IMAGES.saturating_sub(
             self.attachments.len() + self.reviews.len() + self.sending_images().unwrap_or_default(),
         )

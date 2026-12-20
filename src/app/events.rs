@@ -26,6 +26,7 @@ impl Entry {
     }
     fn erase(&mut self) {
         self.kind = Kind::Deleted;
+        self.edited = None;
         self.other_attachment = false;
         self.body = "Message deleted".into();
         self.place = None;
@@ -72,6 +73,7 @@ impl Chat {
         if mid.is_empty() {
             return;
         }
+        self.revisions.remove(mid);
         self.erased.insert(mid.to_owned());
         self.pins.deleted(mid);
         self.gallery.refresh();
@@ -133,13 +135,17 @@ impl Chat {
             } else {
                 self.set_span(
                     j,
-                    usize::from(!matches!(self.entries[j].kind, Kind::Deletion(_))),
+                    usize::from(!matches!(
+                        self.entries[j].kind,
+                        Kind::Deletion(_) | Kind::Edit(_)
+                    )),
                 )
             }
         }
         if let Some(start) = head {
             self.set_span(start, self.entries.len() - start)
         }
+        self.apply_revisions();
         if self.erased.is_empty() {
             return;
         }

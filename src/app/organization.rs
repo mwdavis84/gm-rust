@@ -266,7 +266,8 @@ impl Layout {
 
 impl Chat {
     pub fn has_draft(&self) -> bool {
-        self.pin.is_some()
+        self.failure.is_some()
+            || self.pin.is_some()
             || !self.draft.trim().is_empty()
             || !self.attachments.is_empty()
             || self.reply.is_some()
