@@ -358,11 +358,47 @@ pub fn group_name(input: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// Omit access to keep the service's defaults.
+#[derive(Clone, Default)]
+pub struct NewGroup {
+    pub name: String,
+    pub topic: String,
+    pub avatar: Option<Bytes>,
+    pub access: Option<GroupAccess>,
+}
+
+#[derive(Clone, Default)]
+pub struct GroupAccess {
+    pub open: bool,
+    pub searchable: bool,
+    pub approval: bool,
+    pub question: String,
+}
+
+impl NewGroup {
+    pub fn validate(&self) -> Result<&str> {
+        let name = group_name(&self.name)?;
+        if self.topic.trim().chars().count() > 255 {
+            return Err("Use up to 255 characters for the group topic.".into());
+        }
+        if self
+            .access
+            .as_ref()
+            .is_some_and(|a| !a.approval && !a.question.is_empty())
+        {
+            return Err("A join question requires approval.".into());
+        }
+        Ok(name)
+    }
+}
+
 /// Creation returns an owner-verified roster, without inviting anyone.
 #[derive(Clone)]
 pub struct CreatedGroup {
     pub id: String,
     pub info: GroupInfo,
+    /// Creation succeeded, but optional settings could not be verified.
+    pub warning: Option<String>,
 }
 impl CreatedGroup {
     pub fn conversation(&self) -> super::Conversation {

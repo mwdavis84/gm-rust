@@ -53,7 +53,12 @@ async fn photo_editor_undo_cancel_and_apply_target_the_correct_draft() {
         assert!(app.desktop.picture.is_none());
         assert!(matches!(&app.chats[0].attachments[0],Media::Encoded(_,b) if b.as_ref()==source));
     }
-    for target in [Target::Account, Target::Group, draft] {
+    dispatch(&mut app, Msg::CreateGroup(creation::Op::Open)).await;
+    let Some((_, desktop::Panel::CreateGroup(form), _)) = &mut app.desktop.panel else {
+        panic!()
+    };
+    form.photo = app.desktop.manage.photo.clone();
+    for target in [Target::Account, Target::Group, draft, Target::Creation] {
         dispatch(&mut app, msg(Op::Open(id, target))).await;
         for op in [
             Op::Move(0.1, 0.1),
@@ -68,6 +73,12 @@ async fn photo_editor_undo_cancel_and_apply_target_the_correct_draft() {
             Target::Draft(..) => &app.chats[0].attachments[0],
             Target::Account => app.desktop.account.photo.as_ref().unwrap(),
             Target::Group => app.desktop.manage.photo.as_ref().unwrap(),
+            Target::Creation => {
+                let Some((_, desktop::Panel::CreateGroup(form), _)) = &app.desktop.panel else {
+                    panic!()
+                };
+                form.photo.as_ref().unwrap()
+            }
         };
         let Media::Encoded(_, data) = media else {
             panic!()

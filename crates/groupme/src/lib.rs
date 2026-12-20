@@ -318,8 +318,8 @@ impl ChatService for api::Session {
     fn supports_group_creation(&self) -> bool {
         true
     }
-    async fn create_group(&self, name: &str) -> Result<CreatedGroup> {
-        self.create_owned_group(name).await
+    async fn create_group(&self, group: chat_service::NewGroup) -> Result<CreatedGroup> {
+        self.create_owned_group(group).await
     }
     async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
         self.manage(id, change).await

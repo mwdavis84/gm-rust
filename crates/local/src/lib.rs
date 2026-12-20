@@ -266,8 +266,8 @@ impl ChatService for LocalService {
     fn supports_group_creation(&self) -> bool {
         true
     }
-    async fn create_group(&self, name: &str) -> Result<CreatedGroup> {
-        self.new_owned_group(name)
+    async fn create_group(&self, group: chat_service::NewGroup) -> Result<CreatedGroup> {
+        self.new_owned_group(group)
     }
     fn supports_join_decisions(&self) -> bool {
         true

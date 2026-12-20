@@ -43,6 +43,7 @@ pub enum Selector {
 }
 #[derive(Default)]
 pub struct Management {
+    pub after_creation: bool,
     pub selector: Option<Selector>,
     pub page: Page,
     pub policy: Option<(Admission, Admission)>,
@@ -425,22 +426,9 @@ impl App {
             Pick => {
                 f.loading = true;
                 f.error.clear();
-                return Task::perform(
-                    async {
-                        let Some(file) = rfd::AsyncFileDialog::new()
-                            .add_filter("Group picture", crate::photo::FORMATS)
-                            .pick_file()
-                            .await
-                        else {
-                            return Ok(None);
-                        };
-                        tokio::task::spawn_blocking(move || compose::file(file.path().to_owned()))
-                            .await
-                            .map_err(|_| "Could not read photo")?
-                            .map(Some)
-                    },
-                    move |r| Msg::Manage(Photo(epoch, serial, r)),
-                );
+                return Task::perform(pick_group_photo(), move |r| {
+                    Msg::Manage(Photo(epoch, serial, r))
+                });
             }
             ClearPhoto => f.photo = None,
             Photo(e, n, r) if epoch == e && serial == n => {
@@ -513,4 +501,18 @@ impl App {
         }
         Task::none()
     }
+}
+
+pub(super) async fn pick_group_photo() -> Result<Option<Media>, String> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .add_filter("Group picture", crate::photo::FORMATS)
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || compose::file(file.path().to_owned()))
+        .await
+        .map_err(|_| "Could not read photo")?
+        .map(Some)
 }

@@ -3,15 +3,52 @@ use super::*;
 use desktop::Panel;
 use std::time::Instant;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Form {
     pub name: String,
+    pub topic: String,
+    pub customize: bool,
+    pub access: chat_service::GroupAccess,
+    pub type_menu: bool,
+    pub photo: Option<Media>,
+    pub picking: Option<Instant>,
     pub error: String,
+}
+impl Form {
+    pub fn draft(&self) -> chat_service::NewGroup {
+        chat_service::NewGroup {
+            name: self.name.clone(),
+            topic: self.topic.clone(),
+            avatar: match &self.photo {
+                Some(Media::Encoded(_, bytes)) => Some(bytes.clone()),
+                _ => None,
+            },
+            access: self.customize.then(|| {
+                let mut a = self.access.clone();
+                a.question = if a.approval {
+                    a.question.trim().into()
+                } else {
+                    String::new()
+                };
+                a
+            }),
+        }
+    }
 }
 #[derive(Clone)]
 pub enum Op {
     Open,
     Name(String),
+    Topic(String),
+    Pick,
+    Photo(u64, Instant, Result<Option<Media>, String>),
+    Remove,
+    Customize,
+    TypeMenu,
+    OpenGroup(bool),
+    Discover,
+    Approve,
+    Question(String),
     Submit,
     Finished(
         u64,
@@ -28,24 +65,16 @@ impl App {
                     && !self.busy
                     && self.active.service.supports_group_creation() =>
             {
-                let form = Form {
-                    name: self
-                        .desktop
-                        .creating
-                        .as_ref()
-                        .map(|(_, name)| name.clone())
-                        .unwrap_or_default(),
-                    ..Default::default()
-                };
+                let form = self
+                    .desktop
+                    .creating
+                    .as_ref()
+                    .map(|(_, draft)| draft.clone())
+                    .unwrap_or_default();
                 self.desktop.panel = Some((self.main, Panel::CreateGroup(form), Instant::now()));
                 return operation::focus("group-name");
             }
-            Op::Name(value) if self.desktop.creating.is_none() => {
-                if let Some((_, Panel::CreateGroup(form), _)) = &mut self.desktop.panel {
-                    form.name = value;
-                    form.error.clear();
-                }
-            }
+
             Op::Submit
                 if self.desktop.creating.is_none()
                     && self.active.service.supports_group_creation() =>
@@ -53,20 +82,21 @@ impl App {
                 let Some((_, Panel::CreateGroup(form), _)) = &mut self.desktop.panel else {
                     return Task::none();
                 };
-                let name = match chat_service::group_name(&form.name) {
-                    Ok(name) => name.to_owned(),
-                    Err(e) => {
-                        form.error = e;
-                        return Task::none();
-                    }
-                };
+                if form.picking.is_some() {
+                    return Task::none();
+                }
+                let group = form.draft();
+                if let Err(e) = group.validate() {
+                    form.error = e;
+                    return Task::none();
+                }
                 let service = self.active.service.clone();
                 let epoch = self.epoch;
                 let start = Instant::now();
-                self.desktop.creating = Some((start, name.clone()));
+                self.desktop.creating = Some((start, form.clone()));
                 form.error.clear();
                 return Task::perform(
-                    async move { service.create_group(&name).await.map(Box::new) },
+                    async move { service.create_group(group).await.map(Box::new) },
                     move |r| Msg::CreateGroup(Op::Finished(epoch, start, r)),
                 );
             }
@@ -112,9 +142,69 @@ impl App {
                     {
                         self.organization.filter = organization::Filter::All;
                     }
-                    return Task::batch([roster, self.choose(i)]);
+                    let choose = self.choose(i);
+                    if let Some(warning) = group.warning {
+                        let settings =
+                            self.manage(manage::Edit::Open(self.main, i, manage::Page::Settings));
+                        self.desktop.manage.error = format!("Group created. {warning}");
+                        return Task::batch([roster, choose, settings]);
+                    }
+                    let invite =
+                        self.manage(manage::Edit::Open(self.main, i, manage::Page::Invite));
+                    self.desktop.manage.after_creation = true;
+                    return Task::batch([roster, choose, invite]);
+                }
+                if let Some(warning) = group.warning {
+                    self.status = format!("Group created. {warning}");
                 }
                 return roster;
+            }
+            edit if self.desktop.creating.is_none() => {
+                let Some((_, Panel::CreateGroup(f), _)) = &mut self.desktop.panel else {
+                    return Task::none();
+                };
+                if let Op::Photo(epoch, t, result) = edit {
+                    if epoch == self.epoch && f.picking == Some(t) {
+                        f.picking = None;
+                        match result {
+                            Ok(Some(photo)) => f.photo = Some(photo),
+                            Err(e) => f.error = e,
+                            _ => {}
+                        }
+                    }
+                    return Task::none();
+                }
+                if f.picking.is_some() {
+                    return Task::none();
+                }
+                match edit {
+                    Op::Name(name) => f.name = name,
+                    Op::Topic(topic) => f.topic = topic,
+                    Op::Remove => f.photo = None,
+                    Op::Pick => {
+                        let epoch = self.epoch;
+                        let t = Instant::now();
+                        f.picking = Some(t);
+                        f.error.clear();
+                        return Task::perform(manage::pick_group_photo(), move |r| {
+                            Msg::CreateGroup(Op::Photo(epoch, t, r))
+                        });
+                    }
+                    Op::Customize => {
+                        f.customize = !f.customize;
+                        f.type_menu = false;
+                    }
+                    Op::TypeMenu if f.customize => f.type_menu = !f.type_menu,
+                    Op::OpenGroup(open) if f.customize => {
+                        f.access.open = open;
+                        f.type_menu = false;
+                    }
+                    Op::Discover if f.customize => f.access.searchable = !f.access.searchable,
+                    Op::Approve if f.customize => f.access.approval = !f.access.approval,
+                    Op::Question(s) if f.customize && f.access.approval => f.access.question = s,
+                    _ => return Task::none(),
+                }
+                f.error.clear();
             }
             _ => {}
         }

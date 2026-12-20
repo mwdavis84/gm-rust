@@ -736,7 +736,7 @@ impl App {
             .width(Fill)
             .max_width(if matches!(which, Panel::Plans(_) | Panel::Search(_)) {
                 482
-            } else if matches!(which, Panel::Members(_)) {
+            } else if matches!(which, Panel::Members(_) | Panel::CreateGroup(_)) {
                 456
             } else if matches!(which, Panel::Highlights(..)) {
                 520

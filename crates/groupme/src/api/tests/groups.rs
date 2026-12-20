@@ -290,6 +290,13 @@ async fn relationships_page_and_add_status_are_verified() {
 
 mod discovery;
 
+fn named(name: &str) -> chat_service::NewGroup {
+    chat_service::NewGroup {
+        name: name.into(),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
 async fn create_group_posts_only_name_and_disabled_sharing_then_verifies_owner() {
     let (s, worker) = fixture(vec![
@@ -308,9 +315,9 @@ async fn create_group_posts_only_name_and_disabled_sharing_then_verifies_owner()
     s.profile().await.unwrap();
     assert!(s.supports_group_creation());
     for name in [" ", "two\nlines", &"a".repeat(141)] {
-        assert!(s.create_group(name).await.is_err());
+        assert!(s.create_group(named(name)).await.is_err());
     }
-    let created = s.create_group("  Weekend hikers ").await.unwrap();
+    let created = s.create_group(named("  Weekend hikers ")).await.unwrap();
     assert_eq!(created.id, "17");
     assert!(created.info.owner("42"));
     assert_eq!(created.info.members.len(), 1);
@@ -332,9 +339,101 @@ async fn creation_does_not_retry_or_accept_an_unverified_group() {
         GROUP,
     ]);
     s.profile().await.unwrap();
-    assert!(matches!(s.create_group("Hikers").await, Err(e) if e.contains("403")));
+    assert!(matches!(s.create_group(named("Hikers")).await, Err(e) if e.contains("403")));
     for _ in 0..3 {
-        assert!(matches!(s.create_group("Hikers").await, Err(e) if e.contains("Refresh")));
+        assert!(matches!(s.create_group(named("Hikers")).await, Err(e) if e.contains("Refresh")));
     }
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn creation_uploads_picture_then_verifies_rules_before_listing_in_discover() {
+    const HIDDEN: &str = r#"{"response":{"id":"17","name":"Hikers","creator_user_id":"42","members":[{"user_id":"42","nickname":"Test","id":"184"}],"type":"private","visibility":"hidden","requires_approval":true,"show_join_question":true,"join_question":{"text":"Why?"},"description":"Weekends","image_url":"https://i.groupme.com/pic"}}"#;
+    let (s, worker) = fixture(vec![
+        PROFILE,
+        (
+            "POST pictures",
+            200,
+            r#"{"payload":{"picture_url":"https://i.groupme.com/pic"}}"#,
+        ),
+        (
+            r#"POST groups|{"name":"Hikers","share":false,"description":"Weekends","image_url":"https://i.groupme.com/pic"}"#,
+            201,
+            r#"{"response":{"id":"17"}}"#,
+        ),
+        ("groups/17", 200, HIDDEN),
+        (
+            r#"POST groups/17/update|{"group_type":"private","visibility":"hidden","requires_approval":true,"show_join_question":true,"join_question":{"type":"join_reason/questions/text","text":"Why?"}}"#,
+            200,
+            "{}",
+        ),
+        ("groups/17", 200, HIDDEN),
+        (
+            r#"POST groups/17/update|{"visibility":"searchable"}"#,
+            200,
+            "{}",
+        ),
+        (
+            "groups/17",
+            200,
+            r#"{"response":{"id":"17","name":"Hikers","creator_user_id":"42","members":[{"user_id":"42","nickname":"Test","id":"184"}],"type":"private","visibility":"searchable","requires_approval":true,"show_join_question":true,"join_question":{"text":"Why?"},"description":"Weekends","image_url":"https://i.groupme.com/pic"}}"#,
+        ),
+    ]);
+    s.profile().await.unwrap();
+    let mut draft = named("Hikers");
+    draft.avatar = Some(Bytes::from_static(b"GIF89a"));
+    draft.topic = "x".repeat(256);
+    assert!(s.create_group(draft.clone()).await.is_err());
+    draft.topic = " Weekends ".into();
+    draft.access = Some(chat_service::GroupAccess {
+        open: true,
+        searchable: true,
+        approval: true,
+        question: "Why?".into(),
+    });
+    let created = s.create_group(draft).await.unwrap();
+    assert!(created.warning.is_none());
+    assert!(created.info.open);
+    assert_eq!(created.info.admission.searchable, Some(true));
+    assert_eq!(
+        created.info.photo.as_deref(),
+        Some("https://i.groupme.com/pic")
+    );
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn rejected_access_returns_existing_group_and_does_not_publish_or_repeat_creation() {
+    const ROW: (&str, u16, &str) = (
+        "groups/17",
+        200,
+        r#"{"response":{"id":"17","name":"Hikers","creator_user_id":"42","members":[{"user_id":"42","nickname":"Test","id":"184"}],"type":"private","visibility":"hidden","requires_approval":false}}"#,
+    );
+    let (s, worker) = fixture(vec![
+        PROFILE,
+        (
+            r#"POST groups|{"name":"Hikers","share":false}"#,
+            201,
+            r#"{"response":{"id":"17"}}"#,
+        ),
+        ROW,
+        (
+            r#"POST groups/17/update|{"group_type":"closed","visibility":"hidden","requires_approval":true,"show_join_question":false}"#,
+            403,
+            "{}",
+        ),
+        ROW,
+    ]);
+    s.profile().await.unwrap();
+    let mut draft = named("Hikers");
+    draft.access = Some(chat_service::GroupAccess {
+        searchable: true,
+        approval: true,
+        ..Default::default()
+    });
+    let created = s.create_group(draft).await.unwrap();
+    assert_eq!(created.id, "17");
+    assert_eq!(created.info.admission.searchable, Some(false));
+    assert!(created.warning.unwrap().contains("403"));
     worker.join().unwrap();
 }

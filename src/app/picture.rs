@@ -7,6 +7,7 @@ pub enum Target {
     Draft(usize, usize),
     Account,
     Group,
+    Creation,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
@@ -73,6 +74,10 @@ impl Target {
                 .get_mut(j),
             Self::Account => app.desktop.account.photo.as_mut(),
             Self::Group => app.desktop.manage.photo.as_mut(),
+            Self::Creation => match &mut app.desktop.panel {
+                Some((_, desktop::Panel::CreateGroup(form), _)) => form.photo.as_mut(),
+                _ => None,
+            },
         }
     }
 }

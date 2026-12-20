@@ -462,16 +462,21 @@ impl Session {
     }
     pub(crate) async fn create_owned_group(
         &self,
-        input: &str,
+        input: chat_service::NewGroup,
     ) -> Result<chat_service::CreatedGroup, String> {
-        let name = chat_service::group_name(input)?;
+        let name = input.validate()?;
         let me = self.account.user_id.get().ok_or("Sign in first.")?;
+        let mut body = json!({"name":name,"share":false});
+        let topic = input.topic.trim();
+        if !topic.is_empty() {
+            body["description"] = json!(topic);
+        }
+        if let Some(bytes) = &input.avatar {
+            body["image_url"] = json!(self.upload(bytes).await?);
+        }
         // A lost response can still mean a group exists. Never replay this write.
         let result = self
-            .submit(
-                format!("{}/groups", self.base),
-                Some(json!({"name":name,"share":false})),
-            )
+            .submit(format!("{}/groups", self.base), Some(body))
             .await;
         if let Some(cache) = self.account.cache.get() {
             cache.invalidate("groups").await;
@@ -480,16 +485,107 @@ impl Session {
         let unconfirmed = "Couldn’t verify the new group. Refresh your chats before trying again.";
         let id = string(&created["id"]).ok_or(unconfirmed)?;
         numeric(&id).map_err(|_| unconfirmed)?;
+        let (mut info, _) = self
+            .read_new_group(&id, me)
+            .await
+            .map_err(|_| unconfirmed)?;
+        // Once ownership is verified, a settings failure must never suggest
+        // creating a second group. Keep the last verified snapshot instead.
+        let mut warning = None;
+        if let Some(access) = &input.access {
+            if let Err(message) = self.configure_new_group(&id, me, access, &mut info).await {
+                warning = Some(message);
+            }
+            if let Some(cache) = self.account.cache.get() {
+                cache.invalidate("groups").await;
+            }
+        }
+        if warning.is_none()
+            && ((!topic.is_empty() && info.topic != topic)
+                || (input.avatar.is_some() && info.photo.is_none()))
+        {
+            warning =
+                Some("GroupMe didn’t confirm all details. Review the picture and topic.".into());
+        }
+        Ok(chat_service::CreatedGroup { id, info, warning })
+    }
+
+    async fn configure_new_group(
+        &self,
+        id: &str,
+        me: &str,
+        access: &chat_service::GroupAccess,
+        info: &mut GroupInfo,
+    ) -> Result<(), String> {
+        let question = access.question.trim();
+        let mut data = json!({
+            "group_type": if access.open {"private"} else {"closed"},
+            "requires_approval": access.approval,
+            "visibility": "hidden",
+        });
+        if access.approval {
+            data["show_join_question"] = json!(!question.is_empty());
+            if !question.is_empty() {
+                data["join_question"] =
+                    json!({"type":"join_reason/questions/text","text":question});
+            }
+        }
+        let url = format!("{}/groups/{id}/update", self.base);
+        // Only publish to Discover after confirming the requested permissions.
+        for publish in [false, true] {
+            if publish {
+                if !access.searchable {
+                    break;
+                }
+                data = json!({"visibility":"searchable"});
+            }
+            let result = self.submit(url.clone(), Some(data.clone())).await;
+            let (current, open) = self.read_new_group(id, me).await.map_err(
+                |_| "Couldn’t verify access. Check Group settings before adding people.",
+            )?;
+            *info = current;
+            let a = &info.admission;
+            if result.is_err()
+                || open != Some(access.open)
+                || a.searchable != Some(publish)
+                || a.approval != Some(access.approval)
+                || (access.approval && a.ask != Some(!question.is_empty()))
+                || (!question.is_empty() && a.question != question)
+            {
+                return Err(format!(
+                    "Check access in Group settings before adding people. {}",
+                    result
+                        .err()
+                        .unwrap_or_else(|| "GroupMe returned different settings.".into())
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    async fn read_new_group(
+        &self,
+        id: &str,
+        me: &str,
+    ) -> Result<(GroupInfo, Option<bool>), String> {
+        let unconfirmed = "Group ownership unconfirmed.";
         let group = self
             .get::<Value>(&format!("groups/{id}"))
-            .await
-            .map_err(|_| unconfirmed)?
+            .await?
             .ok_or(unconfirmed)?;
-        if string(&group["id"]).as_ref() != Some(&id)
-            || string(&group["creator_user_id"]).as_ref() != Some(me)
+        if string(&group["id"]).as_deref() != Some(id)
+            || string(&group["creator_user_id"]).as_deref() != Some(me)
         {
             return Err(unconfirmed.into());
         }
+        let open = match group["type"]
+            .as_str()
+            .or_else(|| group["group_type"].as_str())
+        {
+            Some("private") => Some(true),
+            Some("closed") => Some(false),
+            _ => None,
+        };
         let info = details(group).map_err(|_| unconfirmed)?;
         if !info.owner(me)
             || info.name.is_empty()
@@ -498,7 +594,7 @@ impl Session {
         {
             return Err(unconfirmed.into());
         }
-        Ok(chat_service::CreatedGroup { id, info })
+        Ok((info, open))
     }
     async fn add_people(&self, id: &str, users: Vec<User>) -> Result<(), String> {
         let mut members = vec![];

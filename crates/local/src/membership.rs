@@ -1,7 +1,14 @@
 use super::*;
 impl LocalService {
-    pub(super) fn new_owned_group(&self, input: &str) -> Result<CreatedGroup> {
-        let name = group_name(input)?.to_owned();
+    fn store_avatar(&self, data: Bytes) -> String {
+        let mut map = self.photos.lock().unwrap();
+        let key = format!("demo-avatar-{}", map.len());
+        map.insert(key.clone(), data);
+        key
+    }
+    pub(super) fn new_owned_group(&self, input: chat_service::NewGroup) -> Result<CreatedGroup> {
+        let name = input.validate()?.to_owned();
+        let access = input.access.unwrap_or_default();
         let me = self
             .me
             .lock()
@@ -12,8 +19,12 @@ impl LocalService {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let created = CreatedGroup {
             id: format!("local-created-{n}"),
+            warning: None,
             info: GroupInfo {
                 name,
+                photo: input.avatar.map(|data| self.store_avatar(data)),
+                topic: input.topic.trim().into(),
+                open: access.open,
                 members: vec![Member {
                     id: format!("owner-{n}"),
                     user: me,
@@ -21,9 +32,10 @@ impl LocalService {
                     status: Status::Active,
                 }],
                 admission: Admission {
-                    searchable: Some(false),
-                    approval: Some(false),
-                    ask: Some(false),
+                    searchable: Some(access.searchable),
+                    approval: Some(access.approval),
+                    ask: Some(!access.question.trim().is_empty()),
+                    question: access.question.trim().into(),
                     ..Default::default()
                 },
                 actionable_requests: Some(vec![]),
@@ -49,12 +61,7 @@ impl LocalService {
         let g = t.group.as_mut().ok_or("Group required")?;
         let uid = &self.user_id;
         g.validate(uid, &change)?;
-        let photo = |data: Bytes| {
-            let mut map = self.photos.lock().unwrap();
-            let key = format!("demo-avatar-{}", map.len());
-            map.insert(key.clone(), data);
-            key
-        };
+
         match change {
             GroupChange::Admission { after, .. } => g.admission = after,
             GroupChange::Decide { requests, approve } => {
@@ -83,7 +90,7 @@ impl LocalService {
                     g.topic = topic
                 }
                 if let Some(b) = avatar {
-                    g.photo = Some(photo(b));
+                    g.photo = Some(self.store_avatar(b));
                     t.info.photo = g.photo.clone();
                     t.info.avatar = None
                 }
@@ -94,7 +101,7 @@ impl LocalService {
                     m.user.name = n
                 }
                 if let Some(b) = avatar {
-                    m.user.photo = Some(photo(b))
+                    m.user.photo = Some(self.store_avatar(b))
                 }
             }
             GroupChange::Add(users) => {

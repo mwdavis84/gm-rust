@@ -35,7 +35,7 @@ pub enum Panel {
     Search(Box<search::Search>),
     Plans(usize),
     Invite(Box<invites::Dialog>),
-    CreateGroup(creation::Form),
+    CreateGroup(Box<creation::Form>),
     Highlights(
         highlights::Feed,
         u32,
@@ -75,7 +75,7 @@ pub struct Desktop {
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
     pub requests: requests::Summary,
-    pub creating: Option<(Instant, String)>,
+    pub creating: Option<(Instant, Box<creation::Form>)>,
     pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
@@ -191,6 +191,7 @@ impl Desktop {
             Some(Panel::Highlights(_, _, _, filter, _)) => filter.take().is_some(),
             Some(Panel::Alerts(f)) => f.selector.take().is_some(),
             Some(Panel::Campus(f)) => std::mem::take(&mut f.audience_open),
+            Some(Panel::CreateGroup(f)) => std::mem::take(&mut f.type_menu),
             Some(Panel::Members(_)) => self.manage.selector.take().is_some(),
             _ => false,
         }

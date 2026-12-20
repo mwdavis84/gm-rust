@@ -212,9 +212,19 @@ impl App {
         {
             let open = app.create_group(creation::Op::Open);
             if std::env::args().any(|s| s == "--named") {
-                open.chain(Task::done(Msg::CreateGroup(creation::Op::Name(
+                use creation::Op;
+                let mut task = open.chain(Task::done(Msg::CreateGroup(Op::Name(
                     "Weekend hikers".into(),
-                ))))
+                ))));
+                if std::env::args().any(|s| s == "--setup") {
+                    for op in [Op::Customize, Op::Discover, Op::Approve] {
+                        task = task.chain(Task::done(Msg::CreateGroup(op)));
+                    }
+                }
+                if std::env::args().any(|s| s == "--add-people") {
+                    task = task.chain(Task::done(Msg::CreateGroup(Op::Submit)));
+                }
+                task
             } else {
                 open
             }
