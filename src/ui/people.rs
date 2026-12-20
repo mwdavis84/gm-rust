@@ -284,6 +284,7 @@ impl App {
         let (title, body): (&str, View<'_>) = match which {
             Panel::Account if self.desktop.account.details.is_some() => self.showcase(p),
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
+            Panel::NewChat(pt) => return self.new_chat_menu(*pt, t, p),
             Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
             Panel::Safety(dialog) => self.safety_dialog(id, dialog, p),
             Panel::Info(i) => {

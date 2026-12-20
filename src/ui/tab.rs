@@ -380,25 +380,28 @@ pub(super) fn ring(theme: &Theme) -> Color {
     }
 }
 pub fn anchor(id: Id, i: usize) -> Task<Msg> {
-    struct Find(widget::Id, Option<iced::Point>);
-    impl Operation<iced::Point> for Find {
+    bounds(format!("add-{id:?}")).map(move |r| Msg::Desk(super::Cmd::Anchor(id, i, r.position())))
+}
+/// Measure the trigger in window coordinates for keyboard and pointer activation.
+pub fn bounds(key: impl Into<widget::Id>) -> Task<Rectangle> {
+    struct Find(widget::Id, Option<Rectangle>);
+    impl Operation<Rectangle> for Find {
         fn container(&mut self, id: Option<&widget::Id>, r: Rectangle) {
             if id == Some(&self.0) {
-                self.1 = Some(r.position());
+                self.1 = Some(r);
             }
         }
-        fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<iced::Point>)) {
+        fn traverse(&mut self, f: &mut dyn FnMut(&mut dyn Operation<Rectangle>)) {
             if self.1.is_none() {
                 f(self);
             }
         }
-        fn finish(&self) -> operation::Outcome<iced::Point> {
+        fn finish(&self) -> operation::Outcome<Rectangle> {
             self.1
                 .map_or(operation::Outcome::None, operation::Outcome::Some)
         }
     }
-    widget::operate(Find(widget::Id::from(format!("add-{id:?}")), None))
-        .map(move |pt| Msg::Desk(super::Cmd::Anchor(id, i, pt)))
+    widget::operate(Find(key.into(), None))
 }
 #[cfg(test)]
 mod tests {

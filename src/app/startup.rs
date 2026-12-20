@@ -129,6 +129,7 @@ impl App {
                         | "--admission"
                         | "--members"
                         | "--new-group"
+                        | "--new-chat"
                         | "--request-queue"
                         | "--inbox-tools"
                 )
@@ -275,6 +276,12 @@ impl App {
                 chat_service::campus::Tab::Groups
             };
             app.campus(campus::Op::Browse(tab))
+        } else if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--new-chat")
+        {
+            app.desktop.open = !app.desktop.narrow;
+            window::size(main).map(|_| Msg::Desk(Command::NewChat))
         } else if capture && std::env::args().any(|s| s == "--new-dm") {
             let load = app.update(Msg::Recipient(recipient::Edit::Open));
             if std::env::args().any(|s| s == "--dm-group") {

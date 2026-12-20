@@ -1,4 +1,38 @@
 use super::*;
+
+#[tokio::test]
+async fn new_chat_menu_dismisses_and_routes_to_the_selected_picker() {
+    use desktop::Panel;
+    let mut app = local().await;
+    let main = app.main;
+    let open = || Msg::Desk(Command::NewChatAt(iced::Point::new(250., 53.)));
+    let choose = |msg| Msg::RailAction(Box::new(msg));
+    let generation = app.desktop.recipient_generation;
+    dispatch(&mut app, open()).await;
+    let _ = app.view(main);
+    assert!(matches!(app.desktop.panel, Some((_, Panel::NewChat(_), _))));
+    dispatch(&mut app, Msg::Escape(main)).await;
+    assert!(app.desktop.panel.is_none());
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, Msg::Desk(Command::Size(main, 650.))).await;
+    assert!(app.desktop.panel.is_none());
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, choose(Msg::CreateGroup(creation::Op::Open))).await;
+    assert!(matches!(
+        app.desktop.panel,
+        Some((_, Panel::CreateGroup(_), _))
+    ));
+    assert_eq!(app.desktop.recipient_generation, generation);
+    dispatch(&mut app, Msg::Desk(Command::Close)).await;
+    dispatch(&mut app, open()).await;
+    dispatch(&mut app, choose(Msg::Recipient(recipient::Edit::Open))).await;
+    assert!(matches!(
+        app.desktop.panel,
+        Some((_, Panel::Recipient(_), _))
+    ));
+    assert_eq!(app.desktop.recipient_generation, generation + 1);
+}
+
 #[tokio::test]
 async fn picker_opens_one_empty_dm_and_keeps_rejected_draft() {
     use recipient::Edit::*;

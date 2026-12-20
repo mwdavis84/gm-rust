@@ -468,6 +468,7 @@ impl App {
                         _,
                         desktop::Panel::Settings
                             | desktop::Panel::Tools
+                            | desktop::Panel::NewChat(_)
                             | desktop::Panel::ChatSettings(_),
                         _
                     ))

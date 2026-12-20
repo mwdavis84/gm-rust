@@ -1,6 +1,6 @@
 # Create a group
 
-Choose **Inbox tools → New group**, or choose **New group** in [Invitations](invite-links.md). Enter a name up to 140 characters. Choose a photo to preview, edit or remove it before posting. A topic of up to 255 characters is optional.
+Choose **New chat → New group** above chat search. You can also start from **Inbox tools** or [Invitations](invite-links.md). Enter a name up to 140 characters. Choose a photo to preview, edit or remove it before posting. A topic of up to 255 characters is optional.
 
 Leave **Customize access** unchecked for GroupMe’s defaults. Turn it on to select the following rules.
 
