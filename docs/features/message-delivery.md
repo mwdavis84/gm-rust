@@ -21,3 +21,5 @@ If GroupMe might have accepted the post, use **Check delivery**. A matching auth
 ## Verification
 
 [Desktop tests](../../src/app/tests/delivery.rs) exercise out-of-order updates, deleted targets, cached and older pages, pop-outs, retry, cancellation and late echoes. [HTTP fixtures](../../crates/groupme/src/api/tests/edits.rs) cover the native payload and rejection paths. The automated tests use synthetic data. A live group text edit also confirmed that history retained the original ID and send time, returned an updated timestamp and included a structured update. DM writes have fixture coverage only. Run `cargo run --locked -- --local --preview --delivery-test --narrow` for a delivery warning alongside a newer draft.
+
+[Compact dark view](../screenshots/delivery-narrow-dark.png) · [Wide light view](../screenshots/delivery-wide-light.png)
