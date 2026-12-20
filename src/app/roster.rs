@@ -18,7 +18,11 @@ impl App {
             Ok(mut m) => {
                 use chat_service::Role;
                 if c.topic.is_none() {
-                    c.subtitle = format!("{} members", m.members.len());
+                    c.subtitle = if m.members.len() == 1 {
+                        "1 member".into()
+                    } else {
+                        format!("{} members", m.members.len())
+                    };
                 }
                 if c.topic.is_none() && !m.name.is_empty() {
                     c.name = m.name.clone();

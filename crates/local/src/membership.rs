@@ -1,5 +1,44 @@
 use super::*;
 impl LocalService {
+    pub(super) fn new_owned_group(&self, input: &str) -> Result<CreatedGroup> {
+        let name = group_name(input)?.to_owned();
+        let me = self
+            .me
+            .lock()
+            .map_err(|_| "Local profile unavailable.")?
+            .clone();
+        let n = self
+            .group_counter
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let created = CreatedGroup {
+            id: format!("local-created-{n}"),
+            info: GroupInfo {
+                name,
+                members: vec![Member {
+                    id: format!("owner-{n}"),
+                    user: me,
+                    role: Role::Owner,
+                    status: Status::Active,
+                }],
+                admission: Admission {
+                    searchable: Some(false),
+                    approval: Some(false),
+                    ask: Some(false),
+                    ..Default::default()
+                },
+                actionable_requests: Some(vec![]),
+                ..Default::default()
+            },
+        };
+        self.threads()?.push(Thread {
+            info: created.conversation(),
+            group: Some(created.info.clone()),
+            messages: vec![],
+            plans: vec![],
+            former: vec![],
+        });
+        Ok(created)
+    }
     pub(super) fn apply_group_change(&self, id: &str, change: GroupChange) -> Result<()> {
         let mut threads = self.threads()?;
         let pos = threads

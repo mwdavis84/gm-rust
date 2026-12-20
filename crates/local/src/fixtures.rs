@@ -406,6 +406,7 @@ impl Default for LocalService {
                 ],
             )])),
             me: Mutex::new(me),
+            group_counter: Default::default(),
             link_counter: Default::default(),
             showcase: Mutex::new(Showcase {
                 can_toggle: true,

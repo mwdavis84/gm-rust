@@ -438,3 +438,68 @@ async fn member_list_recovers_badge_when_account_summary_is_unavailable() {
     dispatch(&mut app, Msg::Members(epoch, 0, Ok(Box::new(info)))).await;
     assert_eq!(app.desktop.requests.total(), 0);
 }
+
+#[tokio::test]
+async fn new_group_opens_once_with_only_the_creator_and_no_messages() {
+    use creation::Op;
+    let mut app = local().await;
+    let prior = app.chats.len();
+    app.organization.filter = organization::Filter::Direct;
+    dispatch(&mut app, Msg::Desk(desktop::Command::Tools)).await;
+    dispatch(
+        &mut app,
+        Msg::RailAction(Box::new(Msg::CreateGroup(Op::Open))),
+    )
+    .await;
+    let _ = app.view(app.main);
+    dispatch(&mut app, Msg::CreateGroup(Op::Submit)).await;
+    assert!(app.desktop.creating.is_none());
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Name("  Weekend hikers  ".into())),
+    )
+    .await;
+    let task = app.update(Msg::CreateGroup(Op::Submit));
+    dispatch(&mut app, Msg::CreateGroup(Op::Submit)).await;
+    assert_eq!(app.chats.len(), prior);
+    run(&mut app, task).await;
+    assert!(app.desktop.creating.is_none());
+    assert!(app.desktop.panel.is_none());
+    assert_eq!(app.chats.len(), prior + 1);
+    let c = &app.chats[app.current];
+    assert_eq!(c.name, "Weekend hikers");
+    assert_eq!(c.subtitle, "1 member");
+    assert!(c.entries.is_empty());
+    assert!(app.filtered().contains(&app.current));
+    let g = c.details.as_ref().unwrap();
+    assert!(g.owner(&app.active.me.id));
+    assert!(g.share_url.is_none());
+    assert_eq!(g.members.len(), 1);
+    let list = app.active.service.conversations().await.unwrap();
+    assert_eq!(list.len(), prior + 1);
+    assert!(list.iter().any(|r| r.id == c.id && r.latest.is_none()));
+}
+
+#[tokio::test]
+async fn closing_creation_does_not_steal_focus_or_reapply_stale_results() {
+    use creation::Op;
+    let mut app = local().await;
+    let count = app.chats.len();
+    for op in [Op::Open, Op::Name("Trail club".into())] {
+        dispatch(&mut app, Msg::CreateGroup(op)).await;
+    }
+    let task = app.update(Msg::CreateGroup(Op::Submit));
+    let start = app.desktop.creating.as_ref().unwrap().0;
+    let epoch = app.epoch;
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Finished(epoch + 1, start, Err("stale".into()))),
+    )
+    .await;
+    assert!(app.desktop.creating.is_some());
+    dispatch(&mut app, Msg::Desk(desktop::Command::Close)).await;
+    run(&mut app, task).await;
+    assert_eq!(app.current, 0);
+    assert_eq!(app.chats.len(), count + 1);
+    assert!(app.desktop.creating.is_none());
+}

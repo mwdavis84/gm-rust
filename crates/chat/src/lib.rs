@@ -724,6 +724,12 @@ pub trait ChatService: Send + Sync {
     async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
         Err("Join request summary unavailable.".into())
     }
+    fn supports_group_creation(&self) -> bool {
+        false
+    }
+    async fn create_group(&self, _name: &str) -> Result<CreatedGroup> {
+        Err("Group creation unavailable.".into())
+    }
     async fn join_requests(&self, id: &str) -> Result<Vec<JoinRequest>> {
         self.group_info(id)
             .await?

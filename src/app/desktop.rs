@@ -35,6 +35,7 @@ pub enum Panel {
     Search(Box<search::Search>),
     Plans(usize),
     Invite(Box<invites::Dialog>),
+    CreateGroup(creation::Form),
     Highlights(
         highlights::Feed,
         u32,
@@ -74,6 +75,7 @@ pub struct Desktop {
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
     pub requests: requests::Summary,
+    pub creating: Option<(Instant, String)>,
     pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
@@ -246,6 +248,7 @@ impl Desktop {
         self.planner = Default::default();
         self.manage = Default::default();
         self.requests = Default::default();
+        self.creating = None;
         self.appearance = None;
         self.open = false;
         self.transition = None;

@@ -23,6 +23,7 @@ pub struct LocalService {
     pinned: Mutex<std::collections::HashMap<String, Vec<String>>>,
     user_id: String,
     showcase: Mutex<Showcase>,
+    group_counter: std::sync::atomic::AtomicU64,
     link_counter: std::sync::atomic::AtomicU64,
     campus_profile: Mutex<campus::Settings>,
     chat_pins: Mutex<Vec<String>>,
@@ -261,6 +262,12 @@ impl ChatService for LocalService {
                 (count > 0 && group.admin(&self.user_id)).then(|| (thread.info.id.clone(), count))
             })
             .collect())
+    }
+    fn supports_group_creation(&self) -> bool {
+        true
+    }
+    async fn create_group(&self, name: &str) -> Result<CreatedGroup> {
+        self.new_owned_group(name)
     }
     fn supports_join_decisions(&self) -> bool {
         true

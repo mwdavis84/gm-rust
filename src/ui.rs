@@ -8,6 +8,7 @@ mod map;
 mod body;
 
 mod campus;
+mod creation;
 mod discovery;
 
 mod choices;

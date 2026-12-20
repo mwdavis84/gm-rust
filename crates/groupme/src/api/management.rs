@@ -460,6 +460,46 @@ impl Session {
         }
         Ok(value.get("response").cloned().unwrap_or(value))
     }
+    pub(crate) async fn create_owned_group(
+        &self,
+        input: &str,
+    ) -> Result<chat_service::CreatedGroup, String> {
+        let name = chat_service::group_name(input)?;
+        let me = self.account.user_id.get().ok_or("Sign in first.")?;
+        // A lost response can still mean a group exists. Never replay this write.
+        let result = self
+            .submit(
+                format!("{}/groups", self.base),
+                Some(json!({"name":name,"share":false})),
+            )
+            .await;
+        if let Some(cache) = self.account.cache.get() {
+            cache.invalidate("groups").await;
+        }
+        let created = result?;
+        let unconfirmed = "Couldn’t verify the new group. Refresh your chats before trying again.";
+        let id = string(&created["id"]).ok_or(unconfirmed)?;
+        numeric(&id).map_err(|_| unconfirmed)?;
+        let group = self
+            .get::<Value>(&format!("groups/{id}"))
+            .await
+            .map_err(|_| unconfirmed)?
+            .ok_or(unconfirmed)?;
+        if string(&group["id"]).as_ref() != Some(&id)
+            || string(&group["creator_user_id"]).as_ref() != Some(me)
+        {
+            return Err(unconfirmed.into());
+        }
+        let info = details(group).map_err(|_| unconfirmed)?;
+        if !info.owner(me)
+            || info.name.is_empty()
+            || info.members.len() != 1
+            || info.share_url.is_some()
+        {
+            return Err(unconfirmed.into());
+        }
+        Ok(chat_service::CreatedGroup { id, info })
+    }
     async fn add_people(&self, id: &str, users: Vec<User>) -> Result<(), String> {
         let mut members = vec![];
         for u in &users {

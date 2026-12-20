@@ -128,6 +128,7 @@ impl App {
                         | "--requests"
                         | "--admission"
                         | "--members"
+                        | "--new-group"
                         | "--request-queue"
                         | "--inbox-tools"
                 )
@@ -205,7 +206,19 @@ impl App {
         } else {
             load
         };
-        let tab = if capture && std::env::args().any(|s| s == "--request-queue") {
+        let tab = if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--new-group")
+        {
+            let open = app.create_group(creation::Op::Open);
+            if std::env::args().any(|s| s == "--named") {
+                open.chain(Task::done(Msg::CreateGroup(creation::Op::Name(
+                    "Weekend hikers".into(),
+                ))))
+            } else {
+                open
+            }
+        } else if capture && std::env::args().any(|s| s == "--request-queue") {
             app.request_action(requests::Op::Open)
         } else if capture && std::env::args().any(|s| s == "--inbox-tools") {
             app.desktop_action(Command::Tools)

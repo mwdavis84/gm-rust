@@ -128,6 +128,7 @@ pub struct Chat {
     pub tail: u64,
     pub snapshot: u64,
     pub(super) bump: u64,
+    pub(super) created_here: Option<i64>,
     pub(super) arrivals: Vec<Message>,
     pub(super) last_read: Option<String>,
     pub(super) notice_generation: u64,
@@ -211,6 +212,7 @@ impl Chat {
                 }
             }
             Kind::Direct => "Direct message".into(),
+            Kind::Group { members: Some(1) } => "1 member".into(),
             Kind::Group { members: Some(n) } if *n > 0 => format!("{n} members"),
             Kind::Group { .. } => "Group".into(),
         };

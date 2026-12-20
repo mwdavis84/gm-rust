@@ -343,3 +343,41 @@ mod tests {
         assert!(!g.allows("o", Ban, &former));
     }
 }
+
+pub const GROUP_NAME_LIMIT: usize = 140;
+pub fn group_name(input: &str) -> Result<&str> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Err("Enter a group name.".into());
+    }
+    if name.chars().any(char::is_control) || name.chars().count() > GROUP_NAME_LIMIT {
+        return Err(format!(
+            "Use one line of up to {GROUP_NAME_LIMIT} characters."
+        ));
+    }
+    Ok(name)
+}
+
+/// Creation returns an owner-verified roster, without inviting anyone.
+#[derive(Clone)]
+pub struct CreatedGroup {
+    pub id: String,
+    pub info: GroupInfo,
+}
+impl CreatedGroup {
+    pub fn conversation(&self) -> super::Conversation {
+        super::Conversation {
+            id: self.id.clone(),
+            name: self.info.name.clone(),
+            kind: super::Kind::Group {
+                members: Some(self.info.members.len()),
+            },
+            peer: None,
+            avatar: None,
+            photo: self.info.photo.clone(),
+            default_reaction: Default::default(),
+            unread: 0,
+            latest: None,
+        }
+    }
+}

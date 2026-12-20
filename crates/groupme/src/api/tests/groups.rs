@@ -289,3 +289,52 @@ async fn relationships_page_and_add_status_are_verified() {
 }
 
 mod discovery;
+
+#[tokio::test]
+async fn create_group_posts_only_name_and_disabled_sharing_then_verifies_owner() {
+    let (s, worker) = fixture(vec![
+        PROFILE,
+        (
+            r#"POST groups|{"name":"Weekend hikers","share":false}"#,
+            201,
+            r#"{"meta":{"code":201},"response":{"id":"17"}}"#,
+        ),
+        (
+            "groups/17",
+            200,
+            r#"{"response":{"id":"17","name":"Weekend hikers","creator_user_id":"42","members":[{"user_id":"42","nickname":"Test","id":"184"}],"share_url":null}}"#,
+        ),
+    ]);
+    s.profile().await.unwrap();
+    assert!(s.supports_group_creation());
+    for name in [" ", "two\nlines", &"a".repeat(141)] {
+        assert!(s.create_group(name).await.is_err());
+    }
+    let created = s.create_group("  Weekend hikers ").await.unwrap();
+    assert_eq!(created.id, "17");
+    assert!(created.info.owner("42"));
+    assert_eq!(created.info.members.len(), 1);
+    assert!(created.info.share_url.is_none());
+    assert!(created.conversation().latest.is_none());
+    worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn creation_does_not_retry_or_accept_an_unverified_group() {
+    const POST: &str = r#"POST groups|{"name":"Hikers","share":false}"#;
+    let (s, worker) = fixture(vec![
+        PROFILE,
+        (POST, 403, "{}"),
+        (POST, 201, r#"{"response":{}}"#),
+        (POST, 201, r#"{"response":{"id":"1"}}"#),
+        ORDINARY,
+        (POST, 201, r#"{"response":{"id":"1"}}"#),
+        GROUP,
+    ]);
+    s.profile().await.unwrap();
+    assert!(matches!(s.create_group("Hikers").await, Err(e) if e.contains("403")));
+    for _ in 0..3 {
+        assert!(matches!(s.create_group("Hikers").await, Err(e) if e.contains("Refresh")));
+    }
+    worker.join().unwrap();
+}

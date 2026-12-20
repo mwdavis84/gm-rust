@@ -360,7 +360,15 @@ impl App {
             ));
         }
         if !self.welcome && self.pending.is_none() && !self.busy {
-            items = items.push(line(p)).push(item(
+            items = items.push(line(p));
+            if self.active.service.supports_group_creation() {
+                items = items.push(item(
+                    super::creation::NEW_GROUP,
+                    "New group",
+                    Msg::CreateGroup(crate::app::creation::Op::Open),
+                ));
+            }
+            items = items.push(item(
                 "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
                 "Discover groups",
                 crate::app::discovery::msg(crate::app::discovery::Op::Open),

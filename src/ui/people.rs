@@ -590,6 +590,7 @@ impl App {
                     .into(),
                 )
             }
+            Panel::CreateGroup(form) => ("New group", self.creation_form(form, p)),
             Panel::Invite(dialog) => self.invitation(dialog, p),
             Panel::Members(i) => self.management(id, *i, p),
             Panel::Discovery(d) => self.discovery_dialog(d, p),
