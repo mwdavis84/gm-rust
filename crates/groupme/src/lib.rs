@@ -153,8 +153,31 @@ impl ChatService for api::Session {
     async fn discover(&self, q: DiscoveryQuery) -> Result<DiscoveryPage> {
         self.discover_groups(q).await
     }
+    async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
+        self.pending_summary().await
+    }
+    fn supports_join_decisions(&self) -> bool {
+        true
+    }
+    async fn my_join_requests(&self) -> Result<Vec<Listing>> {
+        self.outgoing_requests().await
+    }
+    async fn cancel_join(&self, id: &str) -> Result<()> {
+        self.revoke_request(id).await
+    }
+    async fn invitation_preview(&self, id: &str, token: &str) -> Result<Listing> {
+        self.applicant_preview(id, Some(token)).await
+    }
+    async fn request_join(
+        &self,
+        group: &Listing,
+        token: Option<&str>,
+        answer: &str,
+    ) -> Result<JoinStatus> {
+        self.submit_request(group, token, answer).await
+    }
     async fn discovery_preview(&self, id: &str) -> Result<Listing> {
-        self.preview_group(id).await
+        self.applicant_preview(id, None).await
     }
     async fn mark_read(&self, id: &str, last: &str) {
         self.remember(id, last).await

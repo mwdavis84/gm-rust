@@ -27,6 +27,7 @@ mod picture;
 mod plans;
 mod presence;
 mod reactions;
+mod request_queue;
 mod signals;
 pub mod tab;
 mod timeline;

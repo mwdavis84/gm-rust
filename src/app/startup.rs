@@ -118,7 +118,18 @@ impl App {
                 app.organization.menu = Some((0, iced::Point::new(128., 234.)));
             }
         }
-        let capture_delay = if capture && std::env::args().any(|a| a == "--discover") {
+        let capture_delay = if capture
+            && std::env::args().any(|a| {
+                matches!(
+                    a.as_str(),
+                    "--discover"
+                        | "--requests"
+                        | "--admission"
+                        | "--members"
+                        | "--request-queue"
+                        | "--inbox-tools"
+                )
+            }) {
             2000
         } else {
             600
@@ -178,7 +189,11 @@ impl App {
         } else {
             Task::batch([app.refresh(app.current), app.roster(app.current)])
         };
-        let tab = if capture && std::env::args().any(|s| s == "--former-groups") {
+        let tab = if capture && std::env::args().any(|s| s == "--request-queue") {
+            app.request_action(requests::Op::Open)
+        } else if capture && std::env::args().any(|s| s == "--inbox-tools") {
+            app.desktop_action(Command::Tools)
+        } else if capture && std::env::args().any(|s| s == "--former-groups") {
             let task = app.update(Msg::Former(former::Op::Open));
             if std::env::args().any(|s| s == "--review") {
                 task.chain(Task::done(Msg::Former(former::Op::Review(Some(
@@ -353,9 +368,12 @@ impl App {
         } else {
             app.open_startup_invite()
         };
+        let requests = app.refresh_requests();
         (
             app,
-            Task::batch([task, load, preview, extra, tab, resume, invitation]),
+            Task::batch([
+                task, load, preview, extra, tab, resume, invitation, requests,
+            ]),
         )
     }
 }

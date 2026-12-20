@@ -1,10 +1,18 @@
+use super::invites::Link;
 use super::*;
+use chat_service::JoinStatus;
 use chat_service::{Directory, DiscoveryPage, DiscoveryQuery, Listing};
 use desktop::Panel;
 use std::time::Instant;
 
 #[derive(Default)]
 pub struct Browser {
+    pub mine: bool,
+    pub invitation: Option<Link>,
+    pub answer: String,
+    pub ready: bool,
+    pub confirming: bool,
+    pub writing: bool,
     pub directory: Directory,
     pub keyword: String,
     pub lat: String,
@@ -61,6 +69,13 @@ impl Browser {
 #[derive(Clone)]
 pub enum Op {
     Open,
+    Invitation(Link),
+    Mine,
+    Answer(String),
+    ConfirmCancel(bool),
+    Submit,
+    Cancel,
+    Written(u64, Instant, Result<Option<JoinStatus>, String>),
     Tab(Directory),
     Keyword(String),
     Lat(String),
@@ -87,6 +102,25 @@ impl App {
     }
     pub(super) fn discover(&mut self, op: Op) -> Task<Msg> {
         use Op::*;
+        if let Invitation(link) = op {
+            let item = Listing {
+                id: link.group.clone(),
+                name: format!("Group {}", link.group),
+                category: "Invitation",
+                ..Default::default()
+            };
+            let browser = Browser {
+                invitation: Some(link),
+                results: vec![item],
+                ..Default::default()
+            };
+            self.desktop.panel = Some((
+                self.main,
+                Panel::Discovery(Box::new(browser)),
+                Instant::now(),
+            ));
+            return self.discover(Select(0));
+        }
         if matches!(op, Open) {
             self.desktop.panel =
                 Some((self.main, Panel::Discovery(Box::default()), Instant::now()));
@@ -97,7 +131,87 @@ impl App {
         };
         let epoch = self.epoch;
         let svc = self.active.service.clone();
+        if d.writing && !matches!(op, Written(..)) {
+            return Task::none();
+        }
         match op {
+            Mine => {
+                **d = Browser {
+                    mine: true,
+                    ..Default::default()
+                };
+                let t = d.start();
+                return Task::perform(
+                    async move {
+                        svc.my_join_requests()
+                            .await
+                            .map(|groups| DiscoveryPage { groups, next: None })
+                    },
+                    move |r| msg(Page(epoch, t, r)),
+                );
+            }
+            Answer(value) if d.ready && !d.busy => d.answer = value,
+            ConfirmCancel(on) if !d.busy => d.confirming = on,
+            Submit | Cancel if !d.busy => {
+                let Some(g) = d.selected.and_then(|i| d.results.get(i)).cloned() else {
+                    return Task::none();
+                };
+                let cancel = matches!(op, Cancel);
+                if cancel {
+                    if !g.pending || !d.confirming {
+                        return Task::none();
+                    }
+                } else if !d.ready || g.validate_answer(&d.answer).is_err() {
+                    return Task::none();
+                }
+                let answer = d.answer.clone();
+                let link = d.invitation.clone();
+                d.confirming = false;
+                d.writing = true;
+                let t = d.start();
+                return Task::perform(
+                    async move {
+                        if cancel {
+                            svc.cancel_join(&g.id).await.map(|_| None)
+                        } else {
+                            svc.request_join(&g, link.as_ref().map(Link::token), &answer)
+                                .await
+                                .map(Some)
+                        }
+                    },
+                    move |r| msg(Written(epoch, t, r)),
+                );
+            }
+            Written(e, t, result) if e == epoch && d.request == Some(t) && d.writing => {
+                d.busy = false;
+                d.writing = false;
+                d.request = None;
+                let Some(i) = d.selected else {
+                    return Task::none();
+                };
+                match result {
+                    Ok(Some(JoinStatus::Pending)) => {
+                        d.results[i].pending = true;
+                        d.answer.clear();
+                    }
+                    Ok(Some(JoinStatus::Active)) => {
+                        d.answer.clear();
+                        d.ready = false;
+                        return self.discover(Refresh);
+                    }
+                    Ok(None) => {
+                        d.answer.clear();
+                        if d.mine {
+                            d.results.remove(i);
+                            d.selected = None;
+                        } else {
+                            d.results[i].pending = false;
+                        }
+                        d.notice = "Request cancelled.".into();
+                    }
+                    Err(e) => d.notice = e,
+                }
+            }
             Tab(mode) => {
                 **d = Browser {
                     directory: mode,
@@ -159,6 +273,13 @@ impl App {
                             .next
                             .filter(|n| *n > d.next.unwrap_or(0) && d.empty_pages < 3);
                         if cfg!(debug_assertions)
+                            && !d.mine
+                            && std::env::args().any(|a| a == "--preview")
+                            && std::env::args().any(|a| a == "--my-requests")
+                        {
+                            return self.discover(Mine);
+                        }
+                        if cfg!(debug_assertions)
                             && std::env::args().any(|a| a == "--preview")
                             && std::env::args().any(|a| a == "--group-preview")
                         {
@@ -168,6 +289,9 @@ impl App {
                 }
             }
             Select(i) if !d.busy && i < d.results.len() => {
+                d.ready = false;
+                d.answer.clear();
+                d.confirming = false;
                 let id = d.results[i].id.clone();
                 if !d.unconfirmed.contains(&id)
                     && self
@@ -179,9 +303,20 @@ impl App {
                     return self.discover(Refresh);
                 }
                 d.selected = Some(i);
+                if d.mine {
+                    d.notice.clear();
+                    return Task::none();
+                }
+                let link = d.invitation.clone();
                 let t = d.start();
                 return Task::perform(
-                    async move { svc.discovery_preview(&id).await.map(Box::new) },
+                    async move {
+                        match link {
+                            Some(link) => svc.invitation_preview(&id, link.token()).await,
+                            None => svc.discovery_preview(&id).await,
+                        }
+                        .map(Box::new)
+                    },
                     move |r| msg(Detail(epoch, t, r)),
                 );
             }
@@ -204,13 +339,21 @@ impl App {
                         }
                         g.count = info.count.or(g.count);
                         g.pending |= info.pending;
-                        g.approval |= info.approval;
-                        g.question = info.question.or(g.question.take());
+                        d.ready = true;
+                        g.directory_id = info.directory_id.or(g.directory_id.take());
+                        g.approval = info.approval;
+                        g.question = info.question;
                     }
                     _ => d.notice = "Full preview unavailable. Check the group in GroupMe.".into(),
                 }
             }
             Back => {
+                if let Some(link) = d.invitation.take() {
+                    return self.invite(invites::Op::Open(Some(link)));
+                }
+                d.answer.clear();
+                d.ready = false;
+                d.confirming = false;
                 d.selected = None;
                 d.busy = false;
                 d.request = None;
@@ -219,6 +362,11 @@ impl App {
             }
             Handoff if d.selected.is_some() && !d.busy => {
                 d.returning = true;
+                if let Some(link) = d.invitation.take() {
+                    return self
+                        .invite(invites::Op::Open(Some(link)))
+                        .chain(Task::done(Msg::Invite(invites::Op::Visit)));
+                }
                 return self.update(Msg::Url("https://web.groupme.com/".into()));
             }
             Refresh if !d.busy => {

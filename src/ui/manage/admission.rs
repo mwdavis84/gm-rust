@@ -8,7 +8,15 @@ fn note(s: impl Into<String>, p: Colors) -> View<'static> {
 fn heading(s: impl Into<String>, p: Colors) -> View<'static> {
     text(s.into()).size(15).font(font(true)).color(p.ink).into()
 }
-pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<'static> {
+pub(super) fn view(
+    app: &App,
+    id: Id,
+    f: &Management,
+    g: &GroupInfo,
+    uid: &str,
+    p: Colors,
+) -> View<'static> {
+    let allowed = app.active.service.supports_join_decisions();
     let mut body = column![row![
         action("‹  Settings", go(Page::Settings), p),
         space().width(Fill),
@@ -22,7 +30,11 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
         if f.requests.is_empty() && f.error.is_empty() {
             body = body.push(note("No pending requests", p))
         }
-        let allowed = g.actionable_requests.is_some();
+        if g.admission.ask == Some(true) && !g.admission.question.is_empty() {
+            body = body
+                .push(heading("Current join question", p))
+                .push(note(g.admission.question.clone(), p));
+        }
         if !allowed {
             body = body.push(note(
                 "Use GroupMe to approve or decline. Refresh here after a decision.",
@@ -37,22 +49,25 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                     .font(font(true))
                     .color(p.ink)
                     .width(Fill),
-                note(
-                    r.mutuals.map_or_else(
-                        || "Mutual groups unavailable".into(),
-                        |n| format!("{n} mutual groups")
-                    ),
-                    p
-                )
             ]
             .spacing(6);
+            if let Some(n) = r.mutuals {
+                content = content.push(note(
+                    if n == 1 {
+                        "1 mutual group".into()
+                    } else {
+                        format!("{n} mutual groups")
+                    },
+                    p,
+                ))
+            }
             if let Some(answer) = &r.answer {
                 content = content.push(text(answer.clone()).size(14).color(p.ink))
             }
             body = body.push(line(p)).push(
                 button(
                     row![
-                        avatar(&r.user.name, 36., None, false),
+                        app.face(id, &r.user.name, 36., r.user.photo.as_deref(), false),
                         content.width(Fill),
                         if !allowed {
                             View::from(space().width(0))
@@ -84,25 +99,34 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                     })
                 })
             };
-            body = body
-                .push(note("Select one or more requests to review.", p))
-                .push(
-                    row![
-                        primary(
-                            &format!("Approve ({})", f.chosen.len()),
-                            decide(true),
-                            p,
-                            false
-                        ),
-                        primary(
-                            &format!("Decline ({})", f.chosen.len()),
-                            decide(false),
-                            p,
-                            true
-                        )
-                    ]
-                    .spacing(8),
+            // Decisions stay reachable even for a long list of applicants.
+            return column![
+                container(
+                    scrollable(container(body).padding(iced::Padding::default().right(12)))
+                        .style(rail_style)
                 )
+                .max_height(436),
+            ]
+            .spacing(10)
+            .push(note("Select one or more requests to review.", p))
+            .push(
+                row![
+                    primary(
+                        &format!("Approve ({})", f.chosen.len()),
+                        decide(true),
+                        p,
+                        false
+                    ),
+                    primary(
+                        &format!("Decline ({})", f.chosen.len()),
+                        decide(false),
+                        p,
+                        true
+                    )
+                ]
+                .spacing(8),
+            )
+            .into();
         }
     } else {
         let (before, policy) = f
@@ -139,8 +163,8 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                     let mut next = policy.clone();
                     next.approval = Some(value);
                     if !value {
-                        next.ask = before.ask;
-                        next.question = before.question.clone()
+                        next.ask = before.ask.map(|_| false);
+                        next.question.clear()
                     }
                     edit(Edit::Policy(before.clone(), next))
                 },
@@ -151,6 +175,8 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                     let mut next = policy.clone();
                     next.ask = Some(!ask);
                     if ask {
+                        next.question.clear()
+                    } else {
                         next.question = before.question.clone()
                     }
                     body = body.push(choices::check(
@@ -214,7 +240,11 @@ pub(super) fn view(f: &Management, g: &GroupInfo, uid: &str, p: Colors) -> View<
                 p,
                 false,
             ))
-            .push(settings::requests(p))
+            .push(settings::request_row(
+                go(Page::Requests),
+                p,
+                app.desktop.requests.count(&app.chats[app.index(id)].id),
+            ))
             .push(line(p))
             .push(heading("Group details", p));
         if let Some(n) = g.limit {

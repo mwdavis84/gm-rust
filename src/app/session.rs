@@ -105,6 +105,7 @@ impl App {
                     self.sidebar.jump(0.),
                     self.close_popouts(),
                     self.open_startup_invite(),
+                    self.refresh_requests(),
                 ]);
             }
 

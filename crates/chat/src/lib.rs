@@ -564,6 +564,26 @@ pub trait ChatService: Send + Sync {
     async fn discover(&self, _query: DiscoveryQuery) -> Result<DiscoveryPage> {
         Err("Group discovery is unavailable.".into())
     }
+    async fn my_join_requests(&self) -> Result<Vec<Listing>> {
+        Err("Pending requests unavailable.".into())
+    }
+    async fn cancel_join(&self, _id: &str) -> Result<()> {
+        Err("Cancellation unavailable.".into())
+    }
+    async fn invitation_preview(&self, _id: &str, _token: &str) -> Result<Listing> {
+        Err("Invitation preview unavailable.".into())
+    }
+    async fn request_join(
+        &self,
+        _group: &Listing,
+        _token: Option<&str>,
+        _answer: &str,
+    ) -> Result<JoinStatus> {
+        Err("Request access in GroupMe.".into())
+    }
+    fn supports_join_decisions(&self) -> bool {
+        false
+    }
     async fn discovery_preview(&self, _id: &str) -> Result<Listing> {
         Err("Preview unavailable.".into())
     }
@@ -628,6 +648,10 @@ pub trait ChatService: Send + Sync {
     }
     async fn contacts(&self) -> Result<Vec<User>> {
         Err("Contacts unavailable".into())
+    }
+    /// Incoming requests requiring action, grouped by the owning group ID.
+    async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
+        Err("Join request summary unavailable.".into())
     }
     async fn join_requests(&self, id: &str) -> Result<Vec<JoinRequest>> {
         self.group_info(id)

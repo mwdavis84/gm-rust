@@ -18,6 +18,7 @@ struct Thread {
 }
 pub struct LocalService {
     featured_group: String,
+    outgoing: Mutex<std::collections::BTreeMap<String, (String, String)>>,
     me: Mutex<User>,
     pinned: Mutex<std::collections::HashMap<String, Vec<String>>>,
     user_id: String,
@@ -230,8 +231,12 @@ impl ChatService for LocalService {
                 "Local meetups, shared plans and conversation."
             }
             .into(),
-            pending: i == 2,
-            approval: i == 0,
+            pending: self
+                .outgoing
+                .lock()
+                .unwrap()
+                .contains_key(&format!("fixture-{i}")),
+            approval: matches!(i, 0 | 2),
             ..Default::default()
         })
         .filter(|g| g.name.to_lowercase().contains(&q.keyword.to_lowercase()))
@@ -245,10 +250,82 @@ impl ChatService for LocalService {
             next,
         })
     }
+    async fn join_request_counts(&self) -> Result<Vec<(String, usize)>> {
+        Ok(self
+            .threads()?
+            .iter()
+            .filter_map(|thread| {
+                let group = thread.group.as_ref()?;
+                let count = group.actionable_requests.as_ref()?.len();
+                (count > 0 && group.admin(&self.user_id)).then(|| (thread.info.id.clone(), count))
+            })
+            .collect())
+    }
+    fn supports_join_decisions(&self) -> bool {
+        true
+    }
+    async fn my_join_requests(&self) -> Result<Vec<Listing>> {
+        Ok(self
+            .outgoing
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, (name, _))| Listing {
+                id: id.clone(),
+                name: name.clone(),
+                category: "Group",
+                pending: true,
+                ..Default::default()
+            })
+            .collect())
+    }
+    async fn cancel_join(&self, id: &str) -> Result<()> {
+        self.outgoing
+            .lock()
+            .unwrap()
+            .remove(id)
+            .map(|_| ())
+            .ok_or_else(|| "Request no longer pending.".into())
+    }
+    async fn invitation_preview(&self, id: &str, token: &str) -> Result<Listing> {
+        if id != "900002" || token != "FixtureOnly" {
+            return Err("Invalid invitation.".into());
+        }
+        self.discovery_preview(id).await
+    }
+    async fn request_join(
+        &self,
+        g: &Listing,
+        token: Option<&str>,
+        answer: &str,
+    ) -> Result<JoinStatus> {
+        let fresh = match token {
+            Some(key) => self.invitation_preview(&g.id, key).await?,
+            None if g.id.starts_with("fixture-") => self.discovery_preview(&g.id).await?,
+            _ => return Err("Invalid invitation.".into()),
+        };
+        if fresh.question != g.question {
+            return Err("Join question changed.".into());
+        }
+        fresh.validate_answer(answer)?;
+        let mut requests = self.outgoing.lock().unwrap();
+        requests
+            .entry(g.id.clone())
+            .or_insert((g.name.clone(), answer.trim().to_owned()));
+        Ok(JoinStatus::Pending)
+    }
     async fn discovery_preview(&self, id: &str) -> Result<Listing> {
         Ok(Listing {
             id: id.into(),
-            question: (id == "fixture-0").then(|| "What’s your favorite local trail?".into()),
+            name: if id == "900002" {
+                "Trail volunteers".into()
+            } else {
+                String::new()
+            },
+            approval: matches!(id, "fixture-0" | "fixture-2" | "900002"),
+            pending: self.outgoing.lock().unwrap().contains_key(id),
+            question: matches!(id, "fixture-0" | "900002")
+                .then(|| "What’s your favorite local trail?".into()),
             ..Default::default()
         })
     }

@@ -27,6 +27,7 @@ pub mod picture;
 pub mod profile;
 
 pub mod recipient;
+pub mod requests;
 mod roster;
 pub mod safety;
 pub mod search;
@@ -100,6 +101,7 @@ pub enum Msg {
     Tab(Id, bool),
     Done,
     Invite(invites::Op),
+    Requests(requests::Op),
     Focused(Id, bool),
     Live(u64, chat_service::Live),
     Campus(Box<campus::Op>),
@@ -510,6 +512,7 @@ impl App {
             | Msg::Drop(..)
             | Msg::View(viewer::Action::Paste(_))
                 if self.confirm_logout => {}
+            Msg::Requests(op) => return self.request_action(op),
             Msg::Invite(op) => return self.invite(op),
             Msg::Legal(policy) => self.legal = policy,
             Msg::Escape(id) if id == self.main && self.legal.is_some() => self.legal = None,
@@ -637,7 +640,7 @@ impl App {
                     Ok(inbox) => {
                         let task = self.merge_groups(inbox.rows);
                         self.status = inbox.warning;
-                        return task;
+                        return Task::batch([task, self.refresh_requests()]);
                     }
                     Err(e) => self.status = e,
                 }

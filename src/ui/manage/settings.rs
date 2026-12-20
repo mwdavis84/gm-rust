@@ -16,6 +16,17 @@ pub(in crate::ui) fn destination(
     p: Colors,
     danger: bool,
 ) -> View<'static> {
+    counted(path, label, msg, p, danger, 0)
+}
+
+pub(in crate::ui) fn counted(
+    path: &str,
+    label: &str,
+    msg: Msg,
+    p: Colors,
+    danger: bool,
+    count: usize,
+) -> View<'static> {
     let ink = if !danger {
         p.ink
     } else if p.base.r < 0.5 {
@@ -23,14 +34,18 @@ pub(in crate::ui) fn destination(
     } else {
         rgb(0xb3233a)
     };
+    let mut content = row![
+        icon(path, if danger { ink } else { p.muted }, 19., false),
+        text(label.to_owned()).size(15).color(ink).width(Fill),
+    ];
+    if count > 0 {
+        content = content.push(request_queue::badge(count));
+    }
     button(
-        row![
-            icon(path, if danger { ink } else { p.muted }, 19., false),
-            text(label.to_owned()).size(15).color(ink).width(Fill),
-            icon(choices::NEXT, p.muted, 14., false)
-        ]
-        .align_y(Center)
-        .spacing(12),
+        content
+            .push(icon(choices::NEXT, p.muted, 14., false))
+            .align_y(Center)
+            .spacing(12),
     )
     .on_press(msg)
     .width(Fill)
@@ -39,8 +54,8 @@ pub(in crate::ui) fn destination(
     .into()
 }
 
-pub(super) fn requests(p: Colors) -> View<'static> {
-    destination(REQUESTS, "Join requests", go(Page::Requests), p, false)
+pub(in crate::ui) fn request_row(msg: Msg, p: Colors, n: usize) -> View<'static> {
+    counted(REQUESTS, "Join requests", msg, p, false, n)
 }
 
 pub(super) fn member_action(action: Act, m: &Member, p: Colors) -> View<'static> {
@@ -104,7 +119,11 @@ impl App {
                         p,
                         false,
                     ))
-                    .push(requests(p));
+                    .push(request_row(
+                        go(Page::Requests),
+                        p,
+                        self.desktop.requests.count(&self.chats[self.index(id)].id),
+                    ));
             }
             body = body.push(line(p));
             if g.owner(uid) {
