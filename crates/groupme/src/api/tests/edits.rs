@@ -75,7 +75,7 @@ async fn put_group_caption_preserves_native_file_reply_and_relative_offsets() {
     ]);
     service.profile().await.unwrap();
     assert!(service.supports_edits(false));
-    assert!(!service.supports_edits(true));
+    assert!(service.supports_edits(true));
     let body = "🙂 :gm_1_2: @Kai";
     let edit = MessageEdit {
         original: "Before".into(),
@@ -103,7 +103,7 @@ async fn put_group_caption_preserves_native_file_reply_and_relative_offsets() {
             .unwrap();
         assert!(e.contains(reason), "{e}");
     }
-    assert!(service.edit_message("dm:9", "33", edit).await.is_err());
+    assert!(service.edit_message("dm:42", "33", edit).await.is_err());
     server.join().unwrap();
 }
 
@@ -130,6 +130,64 @@ async fn send_outcome_separates_rejection_from_ambiguous_responses() {
         );
         assert!(p.guid().is_some());
         assert_eq!(p.uncertain(), uncertain);
+    }
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn direct_edits_use_peer_and_retain_the_sent_time_and_native_attachments() {
+    let now = chrono::Utc::now().timestamp();
+    let file = json!({"type":"file","name":"weekend.txt","file_id":"28","size":6});
+    let source = json!({"id":"31","sender_id":"42","recipient_id":"9","conversation_id":"9+42","created_at":now-75,
+        "text":"before","attachments":[file]});
+    let read = "direct_messages/31?other_user_id=9&acceptFiles=1";
+    let put = r#"PUT v4/direct_messages/9/messages/31|{"text":"after","attachments":[{"type":"file","name":"weekend.txt","file_id":"28","size":6}]}"#;
+    let before: &'static str = json!({"response":{"direct_message":source}})
+        .to_string()
+        .leak();
+    let saved = json!({"response":{"message":{"id":"31","user_id":"42","recipient_id":"9","conversation_id":"42+9",
+        "text":"after","updated_at":now,"attachments":[file]}}});
+    let mut wrong = source.clone();
+    wrong["conversation_id"] = json!("42+8");
+    let mut expired = source.clone();
+    expired["created_at"] = json!(now - 901);
+    let (service, server) = fixture(vec![
+        PROFILE,
+        (read, 200, before),
+        (put, 200, saved.to_string().leak()),
+        (read, 404, "{}"),
+        (
+            "direct_messages?other_user_id=9&limit=1&acceptFiles=1&before_id=32",
+            200,
+            json!({"response":{"direct_messages":[source]}})
+                .to_string()
+                .leak(),
+        ),
+        (put, 403, "{}"),
+        (read, 200, wrong.to_string().leak()),
+        (read, 200, expired.to_string().leak()),
+    ]);
+    service.profile().await.unwrap();
+    let edit = MessageEdit {
+        original: "before".into(),
+        body: "after".into(),
+        mentions: vec![],
+    };
+    let m = service
+        .edit_message("dm:9", "31", edit.clone())
+        .await
+        .unwrap();
+    assert_eq!(m.body, "after");
+    assert_eq!(m.timestamp, now - 75);
+    assert_eq!(m.edited.unwrap().at, now);
+    assert!(matches!(m.media, Some(Media::File { .. })));
+    for reason in ["403", "verify", "window"] {
+        let e = service
+            .edit_message("dm:9", "31", edit.clone())
+            .await
+            .err()
+            .unwrap();
+        assert!(e.contains(reason), "{e}");
     }
     server.join().unwrap();
 }

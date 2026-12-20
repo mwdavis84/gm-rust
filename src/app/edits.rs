@@ -141,9 +141,10 @@ impl App {
                     && chat_service::edit_allowed(
                         e.timestamp,
                         chrono::Utc::now().timestamp(),
-                        c.details
-                            .as_ref()
-                            .is_some_and(|g| g.announcement && g.admin(me)),
+                        c.group
+                            && c.details
+                                .as_ref()
+                                .is_some_and(|g| g.announcement && g.admin(me)),
                     )
             })
     }

@@ -232,8 +232,8 @@ impl ChatService for api::Session {
     async fn react(&self, id: &str, message: &str, choice: Option<Icon>) -> Result<()> {
         self.change(id, message, choice).await
     }
-    fn supports_edits(&self, direct: bool) -> bool {
-        !direct
+    fn supports_edits(&self, _direct: bool) -> bool {
+        true
     }
     async fn edit_message(&self, id: &str, mid: &str, edit: MessageEdit) -> Result<Message> {
         self.revise(id, mid, edit).await

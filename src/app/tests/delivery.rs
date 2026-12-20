@@ -145,7 +145,7 @@ async fn edit_caption_retains_media_mentions_reply_reactions_and_next_draft() {
     assert_eq!(app.chats[0].draft, "another draft");
     app.chats[0].entries.back_mut().unwrap().timestamp -= 901;
     assert!(!app.can_correct(0, &mid));
-    assert!(!app.active.service.supports_edits(true));
+    assert!(app.active.service.supports_edits(true));
 }
 
 #[tokio::test]
@@ -279,4 +279,37 @@ fn announcement_admin_edit_window_is_bounded() {
     assert!(edit_allowed(100, 1000, true));
     assert!(!edit_allowed(100, 100 + 30 * 86400, true));
     assert!(!edit_allowed(100, 99, true));
+}
+
+#[tokio::test]
+async fn edit_my_dm_from_a_popout_and_keep_the_next_draft() {
+    let mut app = local().await;
+    let i = app.chats.iter().position(|c| !c.group).unwrap();
+    dispatch(&mut app, Msg::Select(i)).await;
+    let incoming = &app.chats[i].entries.back().unwrap().id;
+    assert!(!app.can_correct(i, incoming));
+    app.chats[i].draft = "See you Friday".into();
+    dispatch(&mut app, Msg::Send(i)).await;
+    let mid = app.chats[i].entries.back().unwrap().id.clone();
+    assert!(app.can_correct(i, &mid));
+    let _ = app.update(Msg::Pop);
+    let pop = *app.windows.keys().next().unwrap();
+    app.chats[i].draft = "Separate draft".into();
+    dispatch(&mut app, Msg::Select(0)).await;
+    for op in [
+        Edit::Open(pop, Some(mid.clone())),
+        Edit::Input("See you Saturday".into()),
+        Edit::Save(pop),
+    ] {
+        dispatch(&mut app, Msg::Correct(i, op)).await;
+    }
+    assert!(app.chats[i].correction.is_none());
+    dispatch(&mut app, Msg::Refresh(i)).await;
+    let c = &app.chats[i];
+    assert_eq!(c.entries.back().unwrap().id, mid);
+    assert_eq!(c.entries.back().unwrap().body, "See you Saturday");
+    assert!(c.entries.back().unwrap().edited.is_some());
+    assert_eq!(c.draft, "Separate draft");
+    assert_eq!(app.current, 0);
+    let _ = app.view(pop);
 }
