@@ -235,6 +235,8 @@ impl Default for LocalService {
                     })
                     .collect();
                 t.group = Some(GroupInfo {
+                    admin_delete: true,
+                    self_delete: Some(true),
                     share_url: (i == 0)
                         .then(|| "https://groupme.com/join_group/900001/FixtureOnly".to_owned()),
                     name: t.info.name.clone(),

@@ -45,11 +45,6 @@ impl Chat {
     pub fn last_visible(&self) -> Option<&Entry> {
         self.entries.iter().rev().find(|e| e.span != 0)
     }
-    pub fn can_delete(&self) -> bool {
-        self.details
-            .as_ref()
-            .is_none_or(|g| g.self_delete != Some(false))
-    }
     pub fn can_post(&self, uid: &str) -> bool {
         if let Some(t) = &self.topic {
             use chat_service::TopicAccess;

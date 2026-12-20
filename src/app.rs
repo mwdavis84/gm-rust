@@ -17,6 +17,7 @@ mod history;
 pub mod invites;
 pub mod manage;
 pub mod message_pins;
+pub mod moderation;
 mod navigation;
 pub mod organization;
 pub mod pins;

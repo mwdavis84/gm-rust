@@ -149,7 +149,7 @@ async fn manual_refresh_keeps_drafts_and_selection() {
 }
 
 #[tokio::test]
-async fn quote_jump_and_delete_require_ownership_and_confirmation() {
+async fn quote_jump_and_delete_require_permission_and_confirmation() {
     let mut a = local().await;
     let id = a.main;
     let parent = a.chats[0]
@@ -160,6 +160,7 @@ async fn quote_jump_and_delete_require_ownership_and_confirmation() {
         .unwrap()
         .id
         .clone();
+    a.chats[0].details.as_mut().unwrap().admin_delete = false;
     dispatch(&mut a, Msg::Desk(Command::Delete(id, 0, parent.clone()))).await;
     assert!(a.desktop.panel.is_none());
     dispatch(&mut a, Msg::Desk(Command::Reply(id, 0, parent.clone()))).await;

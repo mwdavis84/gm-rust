@@ -23,6 +23,7 @@ mod manage;
 mod message_pins;
 mod message_search;
 mod messages;
+mod moderation_view;
 mod people;
 mod picture;
 mod plans;
@@ -671,18 +672,21 @@ impl App {
             }
             items = items.push(action("Copy message", Msg::Copy(body.clone()), p));
             items = items.push(action("Report message", Msg::Safety(safety::Op::Report), p));
-            if self.chats[i].can_delete()
-                && self.chats[i]
-                    .entries
-                    .iter()
-                    .any(|m| m.id == *mid && m.mine && m.can_reply())
-            {
+            if let Some(entry) = self.deletable(i, mid) {
                 count += 1;
                 items = items.push(action(
                     "Delete message",
                     Msg::Desk(Cmd::Delete(id, i, mid.clone())),
                     p,
-                ))
+                ));
+                if self.removable(i, &entry.author).is_some() {
+                    count += 1;
+                    items = items.push(action(
+                        "Delete & kick",
+                        Msg::Desk(Cmd::DeleteAndKick(id, i, mid.clone())),
+                        p,
+                    ));
+                }
             }
             let menu = container(scrollable(items).height(iced::Length::Shrink))
                 .max_height((bounds.height - 16.).max(40.))

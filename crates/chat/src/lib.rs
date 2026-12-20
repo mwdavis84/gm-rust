@@ -497,6 +497,7 @@ pub struct Pack {
 pub const PAGE: usize = 40;
 #[derive(Clone, Copy, Default)]
 pub struct Capabilities {
+    pub group_moderation: bool,
     pub send: bool,
     pub like: bool,
     pub images: bool,
