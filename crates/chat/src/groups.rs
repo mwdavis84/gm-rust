@@ -343,3 +343,77 @@ mod tests {
         assert!(!g.allows("o", Ban, &former));
     }
 }
+
+pub const GROUP_NAME_LIMIT: usize = 140;
+pub fn group_name(input: &str) -> Result<&str> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Err("Enter a group name.".into());
+    }
+    if name.chars().any(char::is_control) || name.chars().count() > GROUP_NAME_LIMIT {
+        return Err(format!(
+            "Use one line of up to {GROUP_NAME_LIMIT} characters."
+        ));
+    }
+    Ok(name)
+}
+
+/// Omit access to keep the service's defaults.
+#[derive(Clone, Default)]
+pub struct NewGroup {
+    pub name: String,
+    pub topic: String,
+    pub avatar: Option<Bytes>,
+    pub access: Option<GroupAccess>,
+}
+
+#[derive(Clone, Default)]
+pub struct GroupAccess {
+    pub open: bool,
+    pub searchable: bool,
+    pub approval: bool,
+    pub question: String,
+}
+
+impl NewGroup {
+    pub fn validate(&self) -> Result<&str> {
+        let name = group_name(&self.name)?;
+        if self.topic.trim().chars().count() > 255 {
+            return Err("Use up to 255 characters for the group topic.".into());
+        }
+        if self
+            .access
+            .as_ref()
+            .is_some_and(|a| !a.approval && !a.question.is_empty())
+        {
+            return Err("A join question requires approval.".into());
+        }
+        Ok(name)
+    }
+}
+
+/// Creation returns an owner-verified roster, without inviting anyone.
+#[derive(Clone)]
+pub struct CreatedGroup {
+    pub id: String,
+    pub info: GroupInfo,
+    /// Creation succeeded, but optional settings could not be verified.
+    pub warning: Option<String>,
+}
+impl CreatedGroup {
+    pub fn conversation(&self) -> super::Conversation {
+        super::Conversation {
+            id: self.id.clone(),
+            name: self.info.name.clone(),
+            kind: super::Kind::Group {
+                members: Some(self.info.members.len()),
+            },
+            peer: None,
+            avatar: None,
+            photo: self.info.photo.clone(),
+            default_reaction: Default::default(),
+            unread: 0,
+            latest: None,
+        }
+    }
+}

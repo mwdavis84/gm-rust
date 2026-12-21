@@ -284,6 +284,7 @@ impl App {
         let (title, body): (&str, View<'_>) = match which {
             Panel::Account if self.desktop.account.details.is_some() => self.showcase(p),
             Panel::Add(i, pt) => return self.attachment_menu(id, *i, *pt, t, p),
+            Panel::NewChat(pt) => return self.new_chat_menu(*pt, t, p),
             Panel::Search(_) => ("Search messages", self.search_messages(id, p)),
             Panel::Safety(dialog) => self.safety_dialog(id, dialog, p),
             Panel::Info(i) => {
@@ -590,6 +591,7 @@ impl App {
                     .into(),
                 )
             }
+            Panel::CreateGroup(form) => ("New group", self.creation_form(form, p)),
             Panel::Invite(dialog) => self.invitation(dialog, p),
             Panel::Members(i) => self.management(id, *i, p),
             Panel::Discovery(d) => self.discovery_dialog(d, p),
@@ -735,7 +737,7 @@ impl App {
             .width(Fill)
             .max_width(if matches!(which, Panel::Plans(_) | Panel::Search(_)) {
                 482
-            } else if matches!(which, Panel::Members(_)) {
+            } else if matches!(which, Panel::Members(_) | Panel::CreateGroup(_)) {
                 456
             } else if matches!(which, Panel::Highlights(..)) {
                 520

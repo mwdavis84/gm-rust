@@ -438,3 +438,193 @@ async fn member_list_recovers_badge_when_account_summary_is_unavailable() {
     dispatch(&mut app, Msg::Members(epoch, 0, Ok(Box::new(info)))).await;
     assert_eq!(app.desktop.requests.total(), 0);
 }
+
+#[tokio::test]
+async fn new_group_opens_once_with_only_the_creator_and_no_messages() {
+    use creation::Op;
+    let mut app = local().await;
+    let prior = app.chats.len();
+    app.organization.filter = organization::Filter::Direct;
+    dispatch(&mut app, Msg::Desk(desktop::Command::Tools)).await;
+    dispatch(
+        &mut app,
+        Msg::RailAction(Box::new(Msg::CreateGroup(Op::Open))),
+    )
+    .await;
+    let _ = app.view(app.main);
+    dispatch(&mut app, Msg::CreateGroup(Op::Submit)).await;
+    assert!(app.desktop.creating.is_none());
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Name("  Weekend hikers  ".into())),
+    )
+    .await;
+    let task = app.update(Msg::CreateGroup(Op::Submit));
+    dispatch(&mut app, Msg::CreateGroup(Op::Submit)).await;
+    assert_eq!(app.chats.len(), prior);
+    run(&mut app, task).await;
+    assert!(app.desktop.creating.is_none());
+    assert!(app.desktop.manage.after_creation);
+    assert!(app.desktop.manage.page == manage::Page::Invite);
+    let _ = app.view(app.main);
+    dispatch(&mut app, Msg::Desk(desktop::Command::Close)).await;
+    assert!(app.desktop.panel.is_none());
+    assert_eq!(app.chats.len(), prior + 1);
+    let c = &app.chats[app.current];
+    assert_eq!(c.name, "Weekend hikers");
+    assert_eq!(c.subtitle, "1 member");
+    assert!(c.entries.is_empty());
+    assert!(app.filtered().contains(&app.current));
+    let g = c.details.as_ref().unwrap();
+    assert!(g.owner(&app.active.me.id));
+    assert!(g.share_url.is_none());
+    assert_eq!(g.members.len(), 1);
+    let list = app.active.service.conversations().await.unwrap();
+    assert_eq!(list.len(), prior + 1);
+    assert!(list.iter().any(|r| r.id == c.id && r.latest.is_none()));
+}
+
+#[tokio::test]
+async fn closing_creation_does_not_steal_focus_or_reapply_stale_results() {
+    use creation::Op;
+    let mut app = local().await;
+    let count = app.chats.len();
+    for op in [Op::Open, Op::Name("Trail club".into())] {
+        dispatch(&mut app, Msg::CreateGroup(op)).await;
+    }
+    let task = app.update(Msg::CreateGroup(Op::Submit));
+    let start = app.desktop.creating.as_ref().unwrap().0;
+    let epoch = app.epoch;
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Finished(epoch + 1, start, Err("stale".into()))),
+    )
+    .await;
+    assert!(app.desktop.creating.is_some());
+    dispatch(&mut app, Msg::Desk(desktop::Command::Close)).await;
+    run(&mut app, task).await;
+    assert_eq!(app.current, 0);
+    assert_eq!(app.chats.len(), count + 1);
+    assert!(app.desktop.creating.is_none());
+}
+
+#[tokio::test]
+async fn new_group_customizes_access_and_adds_only_confirmed_contacts() {
+    use creation::Op;
+    use manage::Edit as E;
+    let mut app = local().await;
+    for op in [
+        Op::Open,
+        Op::Name("Weekend hikers".into()),
+        Op::Topic("Trails".into()),
+        Op::Customize,
+        Op::OpenGroup(true),
+        Op::Discover,
+        Op::Approve,
+        Op::Question("Why?".into()),
+        Op::Approve,
+        Op::Approve,
+        Op::Customize,
+        Op::Customize,
+    ] {
+        dispatch(&mut app, Msg::CreateGroup(op)).await;
+    }
+    let main = app.main;
+    dispatch(&mut app, Msg::CreateGroup(Op::TypeMenu)).await;
+    let _ = app.view(main);
+    dispatch(&mut app, Msg::Escape(main)).await;
+    let t = std::time::Instant::now();
+    let epoch = app.epoch;
+    let Some((_, desktop::Panel::CreateGroup(form), _)) = &mut app.desktop.panel else {
+        panic!()
+    };
+    assert!(!form.type_menu);
+    form.picking = Some(t);
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Photo(epoch + 1, t, Err("stale".into()))),
+    )
+    .await;
+    let Some((_, desktop::Panel::CreateGroup(form), _)) = &app.desktop.panel else {
+        panic!()
+    };
+    assert_eq!(form.picking, Some(t));
+    assert!(form.error.is_empty());
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Photo(
+            epoch,
+            t,
+            Ok(Some(Media::Encoded(
+                "demo".into(),
+                Bytes::from_static(b"GIF89a"),
+            ))),
+        )),
+    )
+    .await;
+    dispatch(&mut app, Msg::CreateGroup(Op::Submit)).await;
+    let i = app.current;
+    let g = app.chats[i].details.as_ref().unwrap();
+    assert!(g.photo.is_some() && g.open);
+    assert_eq!(g.topic, "Trails");
+    assert_eq!(g.admission.searchable, Some(true));
+    assert_eq!(g.admission.approval, Some(true));
+    assert_eq!(g.admission.question, "Why?");
+    let users: Vec<_> = app
+        .desktop
+        .manage
+        .people
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter(|u| g.find(&u.id).is_none())
+        .take(2)
+        .cloned()
+        .collect();
+    assert_eq!(users.len(), 2);
+    for user in &users {
+        dispatch(&mut app, Msg::Manage(E::Toggle(user.clone()))).await;
+    }
+    dispatch(
+        &mut app,
+        Msg::Manage(E::Review(Box::new(chat_service::GroupChange::Add(
+            users.clone(),
+        )))),
+    )
+    .await;
+    assert_eq!(app.chats[i].details.as_ref().unwrap().members.len(), 1);
+    dispatch(&mut app, Msg::Manage(E::Approve)).await;
+    let g = app.chats[i].details.as_ref().unwrap();
+    assert_eq!(g.members.len(), 3);
+    assert!(users.iter().all(|u| g.find(&u.id).is_some()));
+}
+
+#[tokio::test]
+async fn unconfirmed_group_access_routes_to_settings_without_prompting_for_contacts() {
+    use creation::Op;
+    let mut app = local().await;
+    dispatch(&mut app, Msg::CreateGroup(Op::Open)).await;
+    let mut created = app
+        .active
+        .service
+        .create_group(chat_service::NewGroup {
+            name: "Trail maps".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    created.warning = Some("Access unconfirmed".into());
+    let epoch = app.epoch;
+    let t = std::time::Instant::now();
+    app.desktop.creating = Some((t, Default::default()));
+    dispatch(
+        &mut app,
+        Msg::CreateGroup(Op::Finished(epoch, t, Ok(Box::new(created)))),
+    )
+    .await;
+    assert_eq!(app.chats[app.current].name, "Trail maps");
+    assert!(app.desktop.manage.page == manage::Page::Settings);
+    assert!(app.desktop.manage.error.contains("Access unconfirmed"));
+    assert!(app.desktop.manage.people.is_none());
+    assert!(app.desktop.creating.is_none());
+}

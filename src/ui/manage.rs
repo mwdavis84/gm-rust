@@ -619,6 +619,7 @@ impl App {
             Page::Details => "Edit group details",
             Page::Personal => "My group profile",
             Page::People | Page::Former | Page::Banned => "Members",
+            Page::Invite if f.after_creation => "Add people",
             Page::Invite => "Add members",
             Page::Transfer => "Transfer ownership",
             Page::Actions => "Manage member",
@@ -697,7 +698,22 @@ impl App {
         if matches!(f.page, Page::Details | Page::Personal | Page::Transfer) {
             body = body.push(action("‹  Group settings", go(Page::Settings), p))
         }
-        if f.page == Page::Invite {
+        if f.page == Page::Invite && f.after_creation {
+            body = body.push(
+                row![
+                    text(format!(
+                        "{} is ready. You can add people later.",
+                        clip(&g.name, 36)
+                    ))
+                    .width(Fill)
+                    .size(14)
+                    .color(p.muted),
+                    action("Skip", Msg::Desk(Cmd::Close), p)
+                ]
+                .spacing(10)
+                .align_y(Center),
+            );
+        } else if f.page == Page::Invite {
             body = body.push(row![
                 action("‹  Members", go(Page::People), p),
                 space().width(Fill),

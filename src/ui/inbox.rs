@@ -6,28 +6,83 @@ const FOLDERS: [(Folder, &str); 3] = [
     (Folder::Friends, "Friends"),
     (Folder::Teams, "Teams"),
 ];
+fn menu_option(path: &str, label: &'static str, msg: Msg, p: Colors) -> View<'static> {
+    button(
+        row![
+            icon(path, p.muted, 16., false),
+            text(label).size(14).color(p.ink)
+        ]
+        .spacing(10)
+        .align_y(Center),
+    )
+    .padding([6, 9])
+    .width(Fill)
+    .height(32)
+    .style(flat(Color::TRANSPARENT, p.active, 5.))
+    .on_press(msg)
+    .into()
+}
+
+fn menu_style(p: Colors) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(p.side.into()),
+        border: Border::default().color(p.rule).rounded(9).width(1),
+        shadow: iced::Shadow {
+            color: Color::BLACK.scale_alpha(0.24),
+            offset: iced::Vector::new(0., 4.),
+            blur_radius: 18.,
+        },
+        ..Default::default()
+    }
+}
+
 impl App {
+    fn can_create_group(&self) -> bool {
+        !self.welcome
+            && self.pending.is_none()
+            && !self.busy
+            && self.active.service.supports_group_creation()
+    }
+
+    pub(super) fn new_chat_menu(&self, at: iced::Point, t: f32, p: Colors) -> View<'static> {
+        let mut items = column![].spacing(2);
+        if self.can_create_group() {
+            items = items.push(menu_option(
+                super::creation::NEW_GROUP,
+                "New group",
+                Msg::CreateGroup(crate::app::creation::Op::Open),
+                p,
+            ));
+        }
+        items = items.push(menu_option(
+            "M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z",
+            "New DM",
+            Msg::Recipient(recipient::Edit::Open),
+            p,
+        ));
+        let actions: View<'static> = items.into();
+        let width = 174.;
+        let menu = container(actions.map(|msg| Msg::RailAction(Box::new(msg))))
+            .width(width)
+            .padding(6)
+            .style(menu_style(p));
+        let popup = iced::widget::pin(opaque(menu))
+            .x((at.x - width).max(8.))
+            .y(at.y + 6. * t);
+        opaque(
+            mouse_area(container(popup).width(Fill).height(Fill))
+                .on_press(Msg::Desk(Cmd::Close))
+                .on_right_press(Msg::Desk(Cmd::Close)),
+        )
+    }
+
     pub(super) fn chat_options(&self, i: usize, at: iced::Point, p: Colors) -> View<'_> {
         let chat = &self.chats[i];
         let pinned = self.layout().rank(chat).is_some();
         let archived = self.layout().matches(chat, Filter::Archive);
         let folder = self.layout().folder(chat);
         iced::widget::responsive(move |size| {
-            let option = |path: &str, label: &'static str, msg| {
-                button(
-                    row![
-                        icon(path, p.muted, 16., false),
-                        text(label).size(14).color(p.ink)
-                    ]
-                    .spacing(10)
-                    .align_y(Center),
-                )
-                .padding([6, 9])
-                .width(Fill)
-                .height(32)
-                .style(flat(Color::TRANSPARENT, p.active, 5.))
-                .on_press(msg)
-            };
+            let option = |path: &str, label: &'static str, msg| menu_option(path, label, msg, p);
             let mut items = column![option(
                 message_pins::PIN,
                 if pinned { "Unpin" } else { "Pin" },
@@ -83,16 +138,7 @@ impl App {
             .max_height((size.height - 16.).max(40.))
             .width(196)
             .padding(6)
-            .style(move |_| container::Style {
-                background: Some(p.side.into()),
-                border: Border::default().color(p.rule).rounded(9).width(1),
-                shadow: iced::Shadow {
-                    color: Color::BLACK.scale_alpha(0.24),
-                    offset: iced::Vector::new(0., 4.),
-                    blur_radius: 18.,
-                },
-                ..Default::default()
-            });
+            .style(menu_style(p));
             let height = 14. + 32. * if pinned { 9. } else { 7. };
             let pinned = iced::widget::pin(opaque(menu))
                 .x(at.x.min(size.width - 204.).max(8.))
@@ -360,7 +406,15 @@ impl App {
             ));
         }
         if !self.welcome && self.pending.is_none() && !self.busy {
-            items = items.push(line(p)).push(item(
+            items = items.push(line(p));
+            if self.can_create_group() {
+                items = items.push(item(
+                    super::creation::NEW_GROUP,
+                    "New group",
+                    Msg::CreateGroup(crate::app::creation::Op::Open),
+                ));
+            }
+            items = items.push(item(
                 "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-3 6-5 2 3-6Z",
                 "Discover groups",
                 crate::app::discovery::msg(crate::app::discovery::Op::Open),
@@ -468,12 +522,12 @@ impl App {
             heading,
             space().width(Fill),
             if self.active.caps.send {
-                tool(
+                container(tool(
                     "M13 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-8M17 3l4 4-10 10-5 1 1-5z",
-                    "New direct message",
-                    Msg::Recipient(recipient::Edit::Open),
+                    "New chat",
+                    Msg::Desk(Cmd::NewChat),
                     p
-                )
+                )).id("new-chat").into()
             } else {
                 View::from(space().width(0))
             },

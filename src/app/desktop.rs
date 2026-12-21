@@ -24,6 +24,7 @@ pub async fn inbox(s: Service) -> Result<Inbox, String> {
 }
 pub enum Panel {
     Requests,
+    NewChat(iced::Point),
     Tools,
     Settings,
     Pinned(usize),
@@ -35,6 +36,7 @@ pub enum Panel {
     Search(Box<search::Search>),
     Plans(usize),
     Invite(Box<invites::Dialog>),
+    CreateGroup(Box<creation::Form>),
     Highlights(
         highlights::Feed,
         u32,
@@ -74,6 +76,7 @@ pub struct Desktop {
     pub calendar: calendar::Calendar,
     pub manage: manage::Management,
     pub requests: requests::Summary,
+    pub creating: Option<(Instant, Box<creation::Form>)>,
     pub appearance: Option<appearance::Dialog>,
     pub account: profile::Editor,
     pub open: bool,
@@ -102,6 +105,8 @@ pub enum Command {
     Info(Id, usize),
     Size(Id, f32),
     Back,
+    NewChat,
+    NewChatAt(iced::Point),
     Tools,
     Settings,
     MarkAll,
@@ -189,6 +194,7 @@ impl Desktop {
             Some(Panel::Highlights(_, _, _, filter, _)) => filter.take().is_some(),
             Some(Panel::Alerts(f)) => f.selector.take().is_some(),
             Some(Panel::Campus(f)) => std::mem::take(&mut f.audience_open),
+            Some(Panel::CreateGroup(f)) => std::mem::take(&mut f.type_menu),
             Some(Panel::Members(_)) => self.manage.selector.take().is_some(),
             _ => false,
         }
@@ -246,6 +252,7 @@ impl Desktop {
         self.planner = Default::default();
         self.manage = Default::default();
         self.requests = Default::default();
+        self.creating = None;
         self.appearance = None;
         self.open = false;
         self.transition = None;
@@ -497,7 +504,18 @@ impl App {
                 self.fx.hover = None;
                 self.desktop.panel = Some((id, Panel::Add(i, pt), Instant::now()));
             }
-            Size(id, _) if matches!(self.desktop.panel,Some((w,Panel::Add(..),_)) if id==w) => {
+            NewChat if self.active.caps.send => {
+                return crate::ui::tab::bounds("new-chat").map(|r| {
+                    Msg::Desk(NewChatAt(iced::Point::new(r.x + r.width, r.y + r.height)))
+                });
+            }
+            NewChatAt(pt)
+                if self.active.caps.send && self.desktop.panel.is_none() && !self.welcome =>
+            {
+                self.desktop.panel = Some((self.main, Panel::NewChat(pt), Instant::now()));
+            }
+            Size(id, _) if matches!(self.desktop.panel,Some((w,Panel::Add(..) | Panel::NewChat(_),_)) if id==w) =>
+            {
                 self.desktop.panel = None;
                 return self.desktop_action(action);
             }

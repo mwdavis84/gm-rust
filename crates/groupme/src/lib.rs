@@ -315,6 +315,12 @@ impl ChatService for api::Session {
     async fn former(&self, id: &str) -> Result<Vec<Member>> {
         self.inactive(id).await
     }
+    fn supports_group_creation(&self) -> bool {
+        true
+    }
+    async fn create_group(&self, group: chat_service::NewGroup) -> Result<CreatedGroup> {
+        self.create_owned_group(group).await
+    }
     async fn change_group(&self, id: &str, change: GroupChange) -> Result<()> {
         self.manage(id, change).await
     }

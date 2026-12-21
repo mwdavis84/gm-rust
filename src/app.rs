@@ -4,6 +4,7 @@ pub mod appearance;
 pub mod calendar;
 pub mod campus;
 mod chat;
+pub mod creation;
 pub mod desktop;
 pub mod discovery;
 pub mod edits;
@@ -106,6 +107,7 @@ pub enum Msg {
     Tab(Id, bool),
     Done,
     Invite(invites::Op),
+    CreateGroup(creation::Op),
     Requests(requests::Op),
     Focused(Id, bool),
     Live(u64, chat_service::Live),
@@ -340,7 +342,8 @@ impl App {
                     .as_ref()
                     .map(|v| &v.entry)
                     .or_else(|| c.latest())
-                    .map(|m| m.timestamp),
+                    .map(|m| m.timestamp)
+                    .or(c.created_here),
                 c.bump,
             ))
         });
@@ -465,6 +468,7 @@ impl App {
                         _,
                         desktop::Panel::Settings
                             | desktop::Panel::Tools
+                            | desktop::Panel::NewChat(_)
                             | desktop::Panel::ChatSettings(_),
                         _
                     ))
@@ -518,6 +522,7 @@ impl App {
             | Msg::View(viewer::Action::Paste(_))
                 if self.confirm_logout => {}
             Msg::Requests(op) => return self.request_action(op),
+            Msg::CreateGroup(op) => return self.create_group(op),
             Msg::Invite(op) => return self.invite(op),
             Msg::Legal(policy) => self.legal = policy,
             Msg::Escape(id) if id == self.main && self.legal.is_some() => self.legal = None,

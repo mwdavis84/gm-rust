@@ -60,11 +60,34 @@ impl App {
                 }
                 body = body.push(choice("Use a different invitation", Op::Open(None)));
             } else if !d.busy {
-                body=body.push(hint("Paste a private group invitation or choose a QR image on this device."))
-                    .push(text_input("GroupMe invitation link",&d.input).secure(true).padding(10).style(manage::field_style(p)).on_input(|s|Msg::Invite(Op::Input(s))).on_submit(Msg::Invite(Op::Review)))
-                    .push(row![choice("Review link",Op::Review),choice("Scan QR image",Op::Scan)].wrap())
-                    .push(hint("To create or clone a group, continue in GroupMe and return here to refresh your chats."))
-                    .push(choice("New group in GroupMe ↗",Op::Create));
+                body = body
+                    .push(hint(
+                        "Paste a private group invitation or choose a QR image on this device.",
+                    ))
+                    .push(
+                        text_input("GroupMe invitation link", &d.input)
+                            .secure(true)
+                            .padding(10)
+                            .style(manage::field_style(p))
+                            .on_input(|s| Msg::Invite(Op::Input(s)))
+                            .on_submit(Msg::Invite(Op::Review)),
+                    )
+                    .push(
+                        row![
+                            choice("Review link", Op::Review),
+                            choice("Scan QR image", Op::Scan)
+                        ]
+                        .wrap(),
+                    )
+                    .push(line(p));
+                if self.active.service.supports_group_creation() {
+                    body = body.push(action(
+                        "New group",
+                        Msg::CreateGroup(crate::app::creation::Op::Open),
+                        p,
+                    ));
+                }
+                body = body.push(choice("Open GroupMe to clone a group ↗", Op::Create));
             }
             if d.waiting {
                 body=body.push(hint("Membership may still be pending. If the invitation expired, ask for a new link.")).push(choice("Refresh chats",Op::Refresh));

@@ -128,6 +128,8 @@ impl App {
                         | "--requests"
                         | "--admission"
                         | "--members"
+                        | "--new-group"
+                        | "--new-chat"
                         | "--request-queue"
                         | "--inbox-tools"
                 )
@@ -205,7 +207,29 @@ impl App {
         } else {
             load
         };
-        let tab = if capture && std::env::args().any(|s| s == "--request-queue") {
+        let tab = if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--new-group")
+        {
+            let open = app.create_group(creation::Op::Open);
+            if std::env::args().any(|s| s == "--named") {
+                use creation::Op;
+                let mut task = open.chain(Task::done(Msg::CreateGroup(Op::Name(
+                    "Weekend hikers".into(),
+                ))));
+                if std::env::args().any(|s| s == "--setup") {
+                    for op in [Op::Customize, Op::Discover, Op::Approve] {
+                        task = task.chain(Task::done(Msg::CreateGroup(op)));
+                    }
+                }
+                if std::env::args().any(|s| s == "--add-people") {
+                    task = task.chain(Task::done(Msg::CreateGroup(Op::Submit)));
+                }
+                task
+            } else {
+                open
+            }
+        } else if capture && std::env::args().any(|s| s == "--request-queue") {
             app.request_action(requests::Op::Open)
         } else if capture && std::env::args().any(|s| s == "--inbox-tools") {
             app.desktop_action(Command::Tools)
@@ -252,6 +276,12 @@ impl App {
                 chat_service::campus::Tab::Groups
             };
             app.campus(campus::Op::Browse(tab))
+        } else if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--new-chat")
+        {
+            app.desktop.open = !app.desktop.narrow;
+            window::size(main).map(|_| Msg::Desk(Command::NewChat))
         } else if capture && std::env::args().any(|s| s == "--new-dm") {
             let load = app.update(Msg::Recipient(recipient::Edit::Open));
             if std::env::args().any(|s| s == "--dm-group") {
