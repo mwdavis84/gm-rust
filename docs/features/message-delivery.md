@@ -14,6 +14,8 @@ A [structured update](https://github.com/beeper/groupme/blob/main/pkg/connector/
 
 The composer counts the 1,000-character limit with each PowerUp encoded as one placeholder. Use the arrows under attachment previews to change their order. A possible duplicate warning is advisory. It compares text with the last visible message and checks for repeated attachments within the draft.
 
+Sending scrolls the conversation to the newest message. The [timeline](../../src/motion.rs) accounts for the space freed by clearing the composer when it adds the pending row. Pending and delivered messages use the same spacing, including in compact mode. A [layout test](../../src/app/tests/composer.rs) checks the position of existing messages through submission and confirmation.
+
 A failed upload or rejected send stays above the composer in its original chat. **Edit** revises its text, **Retry** submits it again and **Discard** asks for confirmation. You can write a new draft while resolving the previous send. Recovery state is held in memory for this session.
 
 If GroupMe might have accepted the post, use **Check delivery**. A matching author and client ID in that chat's live updates or history clears the pending copy. The client never retries automatically. If the newest page has no match, **Retry anyway** reuses the original ID. A missing match does not prove failure. Check the conversation first because [GroupMe documents only a one-minute deduplication interval](https://dev.groupme.com/docs/v3#messages).

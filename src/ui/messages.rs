@@ -1,6 +1,10 @@
 use super::*;
 use iced::widget::column;
 impl App {
+    pub(super) fn message_spacing(&self) -> f32 {
+        if self.look.compact { 7. } else { 19. }
+    }
+
     pub(super) fn entry(&self, id: Id, i: usize, j: usize, p: Colors) -> View<'static> {
         let c = &self.chats[i];
         let e = &c.entries[j];
@@ -319,11 +323,7 @@ impl App {
             mouse_area(
                 container(rows.push(body))
                     .clip(true)
-                    .padding(iced::Padding::default().bottom(if self.look.compact {
-                        7
-                    } else {
-                        19
-                    }))
+                    .padding(iced::Padding::default().bottom(self.message_spacing()))
                     .width(Fill),
             )
             .on_right_press(Msg::Menu(id, e.id.clone(), e.menu_text())),
