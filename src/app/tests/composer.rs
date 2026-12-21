@@ -1,4 +1,86 @@
 use super::*;
+
+#[tokio::test]
+async fn sending_keeps_existing_rows_still_until_they_scroll_up() {
+    use iced::advanced::{renderer::Headless, widget};
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    // The origin of the scrollable content moves with the existing rows.
+    #[derive(Default)]
+    struct Timeline(Option<f32>);
+    impl widget::Operation for Timeline {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn widget::Operation)) {
+            visit(self);
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&widget::Id>,
+            bounds: iced::Rectangle,
+            _: iced::Rectangle,
+            translation: iced::Vector,
+            _: &mut dyn widget::operation::Scrollable,
+        ) {
+            if id == Some(&widget::Id::new("thread")) {
+                self.0 = Some(bounds.y - translation.y);
+            }
+        }
+    }
+
+    let mut renderer = iced::Renderer::new(iced::Font::DEFAULT, 16.into(), Some("tiny-skia"))
+        .await
+        .unwrap();
+    for (width, compact, delayed) in [
+        (420., true, true),
+        (950., false, false),
+        (1280., false, true),
+    ] {
+        let mut app = local().await;
+        let _ = app.update(Msg::Desk(Command::Size(app.main, width)));
+        app.look.compact = compact;
+        let mut cache = Cache::new();
+        let mut position = |app: &App, settled: bool| {
+            let mut ui = UserInterface::build(
+                app.view(app.main),
+                iced::Size::new(width, 640.),
+                std::mem::take(&mut cache),
+                &mut renderer,
+            );
+            if settled {
+                let later = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                let _ = ui.update(
+                    &[iced::Event::Window(iced::window::Event::RedrawRequested(
+                        later,
+                    ))],
+                    iced::mouse::Cursor::Unavailable,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut vec![],
+                );
+            }
+            let mut timeline = Timeline::default();
+            ui.operate(&renderer, &mut timeline);
+            cache = ui.into_cache();
+            timeline.0.unwrap()
+        };
+        let _ = app.update(Msg::Draft(0, "On my way".into()));
+        let before = position(&app, false);
+        let send = app.update(Msg::Send(0));
+        let mut pending = position(&app, false);
+        assert!((pending - before).abs() <= 1., "{before} -> {pending}");
+        if delayed {
+            // A slow send can settle before the server acknowledges it.
+            pending = position(&app, true);
+        }
+        run(&mut app, send).await;
+        let confirmed = position(&app, false);
+        assert!(
+            (confirmed - pending).abs() <= 1.,
+            "{pending} -> {confirmed}"
+        );
+        assert!(position(&app, true) < before);
+    }
+}
+
 #[tokio::test]
 async fn image_and_like_are_persisted_by_the_active_service() {
     let mut app = local().await;

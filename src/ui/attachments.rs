@@ -1039,14 +1039,18 @@ impl App {
             ((send.started.elapsed().as_millis() / 40) % 24) as f32 * std::f32::consts::TAU / 24.;
         let mut body = column![
             row![
-                text("You").size(14).font(font(true)).color(p.blue),
+                text("You")
+                    .size(14)
+                    .font(font(true))
+                    .color(p.blue)
+                    .height(20),
                 text(e.time.clone()).size(12).color(p.muted),
                 ring(None, angle, 17., p.blue)
             ]
             .spacing(9)
             .align_y(Center)
         ]
-        .spacing(3)
+        .spacing(1)
         .width(Fill);
         if let Some(reply) = &e.reply {
             body = body.push(self.quote_preview(i, id, reply, p));
@@ -1103,7 +1107,8 @@ impl App {
             }
             body = body.push(stack![preview, layer]);
         }
-        let rise = 16.
+        let spacing = self.message_spacing();
+        let rise = spacing.min(16.)
             * (1. - send.started.elapsed().as_secs_f32() / 0.2)
                 .max(0.)
                 .powi(2);
@@ -1114,7 +1119,7 @@ impl App {
             ]
             .spacing(12),
         )
-        .padding(iced::Padding::default().top(rise).bottom(19. - rise))
+        .padding(iced::Padding::default().top(rise).bottom(spacing - rise))
         .into()
     }
 }

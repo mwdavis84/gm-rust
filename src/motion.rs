@@ -26,7 +26,7 @@ pub struct Thread<'a> {
 #[derive(Default)]
 struct State {
     key: Option<(u64, usize)>,
-    height: f32,
+    max: f32,
     tail: u64,
     jump: u64,
     animation: Option<(Instant, f32, f32)>,
@@ -96,11 +96,11 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
             .child
             .as_widget_mut()
             .layout(&mut t.children[0], r, limits);
-        let height = node.children()[0].size().height;
         let l = Layout::new(&node);
         let op = self.scroll(t, l, r, None);
         let s = t.state.downcast_mut::<State>();
         let key = Some((self.epoch, self.chat));
+        let scrolling_to_bottom = s.animation.is_some_and(|(_, _, target)| target == 0.);
         let mut set = None;
         if s.key != key {
             *s = State {
@@ -114,18 +114,21 @@ impl Widget<Msg, Theme, Renderer> for Thread<'_> {
                     .copied()
                     .unwrap_or_default(),
             );
-        } else if self.tail != s.tail && height > s.height {
-            // Appending changes distances from the bottom. Prepending does not.
+        } else if self.tail != s.tail && (op.max > s.max || scrolling_to_bottom) {
+            // Sending can shrink the composer in the same layout that adds a row.
+            // Anchor existing rows by the change in scroll range, including any
+            // size correction when the confirmed message replaces the pending one.
+            let delta = op.max - s.max;
             if let Some(saved) = &self.return_offset {
-                saved.set((saved.get() + height - s.height).min(op.max));
+                saved.set((saved.get() + delta).clamp(0., op.max));
             }
-            let from = (op.offset + height - s.height).min(op.max);
-            if op.offset <= 2. || s.animation.is_some_and(|(_, _, target)| target == 0.) {
+            let from = (op.offset + delta).clamp(0., op.max);
+            if op.offset <= 2. || scrolling_to_bottom {
                 s.animation = Some((Instant::now(), from, 0.))
             }
             set = Some(from);
         }
-        s.height = height;
+        s.max = op.max;
         s.tail = self.tail;
         if let Some((serial, to)) = &self.jump
             && s.jump != *serial
