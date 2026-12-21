@@ -58,7 +58,7 @@ impl Session {
             .await
             .map_err(|_| "Cannot check the original message.")?;
         if peer.is_some() && matches!(res.status().as_u16(), 404 | 405 | 501) {
-            // Same exact-ID history fallback as quote lookup. Keep the raw attachments.
+            // Same exact-ID history fallback as quote lookup.
             let before = mid
                 .parse::<u128>()
                 .ok()
@@ -121,34 +121,14 @@ impl Session {
                 return Err("The edit window has closed.".into());
             }
         }
-        // Preserve native media, file and reply fields verbatim. Only text-relative
-        // attachments need fresh offsets. Never upload the original files again.
+        // GroupMe keeps the original media and reply. Like the web editor,
+        // send only attachments that describe the revised text.
         let draft = Draft {
             body: edit.body,
             mentions: edit.mentions,
             ..Default::default()
         };
-        let mut body = send::content(&draft)?;
-        if let Some(items) = raw["attachments"].as_array() {
-            body["attachments"].as_array_mut().unwrap().extend(
-                items
-                    .iter()
-                    .filter(|a| {
-                        !matches!(
-                            a["type"].as_str(),
-                            Some(
-                                "mentions"
-                                    | "emoji"
-                                    | "inline_downloader"
-                                    | "link_preview"
-                                    | "url"
-                                    | "link"
-                            )
-                        )
-                    })
-                    .cloned(),
-            );
-        }
+        let body = send::content(&draft)?;
         let res = self
             .http
             .put(url)
@@ -158,10 +138,15 @@ impl Session {
             .await
             .map_err(|_| "Could not confirm edit. Refresh the chat.")?;
         if !res.status().is_success() {
-            return Err(format!(
-                "Edit rejected (HTTP {}). Check permissions and the edit window.",
-                res.status().as_u16()
-            ));
+            let status = res.status().as_u16();
+            let reason = match status {
+                400 => "GroupMe rejected the edit request.",
+                403 => "Check your permissions and the edit window.",
+                404 => "Message unavailable. Refresh the chat.",
+                429 => "Wait a moment before editing again.",
+                _ => "Could not confirm the edit. Refresh the chat.",
+            };
+            return Err(format!("{reason} (HTTP {status})"));
         }
         if let Some(cache) = self.account.cache.get() {
             cache.invalidate(&format!("history/{id}")).await;
