@@ -40,6 +40,54 @@ fn update_decodes_content_and_not_the_system_notice() {
 }
 
 #[tokio::test]
+async fn photo_caption_edit_sends_only_text_and_keeps_the_photo() {
+    let now = chrono::Utc::now().timestamp();
+    let read = "v4/groups/8/messages/33";
+    let put = r#"PUT v4/groups/8/messages/33|{"text":"Coffee + cake","attachments":[]}"#;
+    let mut message = json!({"id":"33","group_id":"8","created_at":now-30,"user_id":"42",
+        "text":"Coffee","attachments":[{"type":"image","url":"https://i.groupme.com/photo",
+            "preview_url":"https://i.groupme.com/preview","width":800,"height":600}]});
+    let before: &'static str = json!({"response":{"message":message}}).to_string().leak();
+    message["text"] = json!("Coffee + cake");
+    message["updated_at"] = json!(now);
+    let saved = json!({"response":{"message":message},"meta":{"code":200}});
+    let (service, server) = fixture(vec![
+        PROFILE,
+        (read, 200, before),
+        (
+            put,
+            400,
+            r#"{"meta":{"code":400,"errors":["Invalid message: private content"]}}"#,
+        ),
+        (read, 200, before),
+        (put, 200, saved.to_string().leak()),
+    ]);
+    service.profile().await.unwrap();
+    let edit = MessageEdit {
+        original: "Coffee".into(),
+        body: "Coffee + cake".into(),
+        mentions: vec![],
+    };
+    let error = service
+        .edit_message("8", "33", edit.clone())
+        .await
+        .err()
+        .unwrap();
+    assert!(error.contains("400"));
+    assert!(!error.contains("permissions"));
+    assert!(!error.contains("private content"));
+    let saved = service.edit_message("8", "33", edit).await.unwrap();
+    assert_eq!(saved.id, "33");
+    assert_eq!(saved.timestamp, now - 30);
+    assert_eq!(saved.edited.unwrap().at, now);
+    assert_eq!(saved.body, "Coffee + cake");
+    assert!(
+        matches!(saved.media, Some(Media::Remote(url)) if url == "https://i.groupme.com/photo")
+    );
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn put_group_caption_preserves_native_file_reply_and_relative_offsets() {
     let now = chrono::Utc::now().timestamp();
     let before = json!({"message":{"id":"33","group_id":"8","created_at":now-60,"user_id":"42","text":"Before",
@@ -55,7 +103,7 @@ async fn put_group_caption_preserves_native_file_reply_and_relative_offsets() {
             json!({"type":"emoji","placeholder":"�","charmap":[[1,2]]}),
             json!({"type":"mentions","user_ids":["9"],"loci":[[5,4]]}),
         ]);
-    let put = r#"PUT v4/groups/8/messages/33|{"text":"🙂 � @Kai","attachments":[{"type":"emoji","placeholder":"�","charmap":[[1,2]]},{"type":"mentions","user_ids":["9"],"loci":[[5,4]]},{"type":"file","file_id":"17","name":"notes.txt","size":12},{"type":"reply","reply_id":"20","base_reply_id":"19"}]}"#;
+    let put = r#"PUT v4/groups/8/messages/33|{"text":"🙂 � @Kai","attachments":[{"type":"emoji","placeholder":"�","charmap":[[1,2]]},{"type":"mentions","user_ids":["9"],"loci":[[5,4]]}]}"#;
     let (service, server) = fixture(vec![
         PROFILE,
         ("v4/groups/8/messages/33", 200, original),
@@ -141,7 +189,7 @@ async fn direct_edits_use_peer_and_retain_the_sent_time_and_native_attachments()
     let source = json!({"id":"31","sender_id":"42","recipient_id":"9","conversation_id":"9+42","created_at":now-75,
         "text":"before","attachments":[file]});
     let read = "direct_messages/31?other_user_id=9&acceptFiles=1";
-    let put = r#"PUT v4/direct_messages/9/messages/31|{"text":"after","attachments":[{"type":"file","name":"weekend.txt","file_id":"28","size":6}]}"#;
+    let put = r#"PUT v4/direct_messages/9/messages/31|{"text":"after","attachments":[]}"#;
     let before: &'static str = json!({"response":{"direct_message":source}})
         .to_string()
         .leak();
