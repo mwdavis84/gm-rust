@@ -4,7 +4,55 @@ pub(super) fn voice_key(value: &str) -> Option<String> {
     url.set_fragment(None);
     Some(original(url.into()))
 }
+impl From<WirePreview> for Preview {
+    fn from(mut preview: WirePreview) -> Self {
+        // Cache only the decoded text. Unrelated or malformed attachments
+        // must not prevent the rest of the inbox from loading.
+        if let Some(body) = &mut preview.text {
+            for value in preview.attachments.into_iter().flatten() {
+                if value["type"] == "emoji"
+                    && let Ok(item) = serde_json::from_value::<Attachment>(value)
+                {
+                    item.expand_emoji(body, &mut Vec::new());
+                }
+            }
+        }
+        Self {
+            nickname: preview.nickname,
+            text: preview.text,
+        }
+    }
+}
 impl Attachment {
+    fn expand_emoji(self, body: &mut String, mentions: &mut Vec<Mention>) {
+        let marker = self
+            .placeholder
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("�");
+        let mut start = 0;
+        for [p, i] in self.charmap.unwrap_or_default() {
+            let Some(pos) = body[start..].find(marker) else {
+                break;
+            };
+            let at = start + pos;
+            let end = at + marker.len();
+            let token = Icon::Power(p, i).token();
+            let change = token.len() as isize - marker.len() as isize;
+            mentions.retain_mut(|m| {
+                if m.range.start >= end {
+                    m.range = m.range.start.saturating_add_signed(change)
+                        ..m.range.end.saturating_add_signed(change);
+                } else if m.range.end > at {
+                    return false;
+                }
+                true
+            });
+            body.replace_range(at..end, &token);
+            start = at + token.len();
+        }
+    }
+
     fn voice_note(&self) -> chat_service::VoiceNote {
         let seconds = self
             .duration
@@ -269,32 +317,7 @@ impl Post {
                     other_attachment = true;
                     voice_notes.push(item.voice_note());
                 }
-                "emoji" => {
-                    let marker = item
-                        .placeholder
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| "�".into());
-                    let mut codes = item.charmap.unwrap_or_default().into_iter();
-                    let mut start = 0;
-                    while let Some(pos) = body[start..].find(&marker) {
-                        let Some([p, i]) = codes.next() else { break };
-                        let at = start + pos;
-                        let end = at + marker.len();
-                        let token = Icon::Power(p, i).token();
-                        let change = token.len() as isize - marker.len() as isize;
-                        mentions.retain_mut(|m| {
-                            if m.range.start >= end {
-                                m.range = m.range.start.saturating_add_signed(change)
-                                    ..m.range.end.saturating_add_signed(change);
-                            } else if m.range.end > at {
-                                return false;
-                            }
-                            true
-                        });
-                        body.replace_range(at..end, &token);
-                        start = at + token.len();
-                    }
-                }
+                "emoji" => item.expand_emoji(&mut body, &mut mentions),
                 "inline_downloader" | "link_preview" | "url" | "link" => {
                     if let Some(url) = item.url {
                         links.push(chat_service::LinkPreview {
