@@ -107,6 +107,20 @@ impl App {
             previous: None,
         };
         app.organization.activate(&app.active.me.id, &app.chats);
+        if capture
+            && std::env::args().any(|s| s == "--local")
+            && std::env::args().any(|s| s == "--powerups")
+        {
+            for (entry, body) in app
+                .chats
+                .iter_mut()
+                .skip(1)
+                .filter_map(|c| c.entries.back_mut())
+                .zip([":gm_0_0:", "Great :gm_0_1::gm_0_0: view!"])
+            {
+                entry.body = body.into();
+            }
+        }
         if capture && std::env::args().any(|s| s == "--inbox") && app.chats.len() > 4 {
             use organization::Change;
             app.chats[4].draft = "See you tomorrow".into();

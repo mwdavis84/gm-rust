@@ -1,5 +1,35 @@
 use super::*;
 #[tokio::test]
+async fn group_previews_expand_powerups_without_loading_history() {
+    let (s, server) = fixture(vec![
+        (
+            "groups?omit=memberships&page=1&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[
+                {"id":"1","name":"Team","messages":{"last_message_id":"20","last_message_created_at":400,
+                    "preview":{"nickname":"Sam","text":"�","attachments":[{"type":"emoji","charmap":[[3,4]]}]}}},
+                {"id":"2","name":"Club","messages":{"last_message_id":"21","last_message_created_at":401,
+                    "preview":{"nickname":"Kai","text":"Go ☃☃!","attachments":[
+                        {"type":"image"},{"type":"emoji","charmap":"invalid"},
+                        {"type":"emoji","placeholder":"☃","charmap":[[1,42],[2,34]]}]}}}
+            ]}"#,
+        ),
+        (
+            "groups?omit=memberships&page=2&per_page=50&include=unread_count",
+            200,
+            r#"{"response":[]}"#,
+        ),
+    ]);
+    let chats = s.refresh_conversations().await.unwrap();
+    assert_eq!(chats[0].latest.as_ref().unwrap().body, ":gm_3_4:");
+    assert_eq!(
+        chats[1].latest.as_ref().unwrap().body,
+        "Go :gm_1_42::gm_2_34:!"
+    );
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn newer_local_read_marker_caps_server_counts() {
     let first = "groups?omit=memberships&page=1&per_page=50&include=unread_count";
     let next = "groups?omit=memberships&page=2&per_page=50&include=unread_count";

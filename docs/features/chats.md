@@ -18,6 +18,8 @@ See [Attachments and media](../media.md) for files, videos, links and the galler
 
 ## Local inbox and history
 
+The chat list shows GroupMe PowerUps inline with the latest message or draft. For unopened groups, the app decodes the emoji attachments in the [group preview](https://dev.groupme.com/docs/v3) without fetching chat history. Run `cargo run --locked -- --local --preview --powerups` to see a single PowerUp and a pair mixed with text.
+
 The [inbox layout](../../src/app/organization.rs) keeps local archive markers, folder membership and pin order separate from service membership. Search and keyboard navigation share the filtered list. An incoming message or refreshed summary with a different message ID at the same or a later time clears the local archive marker. Leaving a group still blocks posting. The desktop reads inbox settings at startup and saves them atomically on normal exit.
 
 The desktop keeps a bottom-relative scroll offset for each window and chat during the session. Quoted replies, gallery posts and the first unread marker share a cancellable paging loop. Return restores the saved offset, adjusted for new arrivals. Explicit unread reminders stay local until Latest or Mark all read. The [community v4 lookup](https://groupme-js.github.io/GroupMeCommunityDocs/api/groups/messages/#show-a-specific-message) resolves group quote previews. The adapter checks the returned ID and falls back to verified history for missing or unsupported lookups. DMs use history directly. Only synthetic HTTP fixtures have verified the v4 response shape here.

@@ -3,6 +3,42 @@ use chat_service::{Reply, User};
 use iced::widget::column;
 
 impl App {
+    pub(super) fn inline_preview(
+        &self,
+        mut prefix: String,
+        body: &str,
+        bold: bool,
+        p: Colors,
+    ) -> View<'static> {
+        let label = |s: String| {
+            text(s)
+                .font(font(bold))
+                .size(13)
+                .color(if bold { p.ink } else { p.muted })
+                .wrapping(text::Wrapping::None)
+        };
+        if !body.contains(":gm_") {
+            prefix.push_str(body);
+            return label(prefix).into();
+        }
+        let display = crate::compose::Display::new(body);
+        let mut summary = row![].align_y(Center);
+        let mut start = 0;
+        for (at, image) in &display.icons {
+            prefix.push_str(&body[start..display.byte(*at)]);
+            if !prefix.is_empty() {
+                summary = summary.push(label(std::mem::take(&mut prefix)));
+            }
+            summary = summary.push(self.glyph(image, 17., p));
+            start = display.byte(*at + 1);
+        }
+        prefix.push_str(&body[start..]);
+        if !prefix.is_empty() {
+            summary = summary.push(label(prefix));
+        }
+        summary.into()
+    }
+
     pub(super) fn quote_card(&self, reply: &Reply, p: Colors) -> View<'static> {
         let label = if reply.sender.is_empty() {
             "Reply"
@@ -18,29 +54,7 @@ impl App {
         } else {
             &reply.text
         };
-        let display = crate::compose::Display::new(shown);
-        let mut start = 0;
-        for (at, image) in &display.icons {
-            let end = display.byte(*at);
-            if start < end {
-                summary = summary.push(
-                    text(shown[start..end].to_owned())
-                        .size(13)
-                        .color(p.muted)
-                        .wrapping(text::Wrapping::None),
-                )
-            }
-            summary = summary.push(self.glyph(image, 17., p));
-            start = display.byte(*at + 1);
-        }
-        if start < shown.len() {
-            summary = summary.push(
-                text(shown[start..].to_owned())
-                    .size(13)
-                    .color(p.muted)
-                    .wrapping(text::Wrapping::None),
-            )
-        }
+        summary = summary.push(self.inline_preview(String::new(), shown, false, p));
         container(
             row![
                 container(space())

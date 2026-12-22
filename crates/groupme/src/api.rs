@@ -66,9 +66,16 @@ pub struct Summary {
     pub preview: Option<Preview>,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(from = "WirePreview")]
 pub struct Preview {
     pub nickname: Option<String>,
     pub text: Option<String>,
+}
+#[derive(Deserialize)]
+struct WirePreview {
+    nickname: Option<String>,
+    text: Option<String>,
+    attachments: Option<Vec<Value>>,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct WireIcon {

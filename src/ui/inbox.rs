@@ -36,6 +36,47 @@ fn menu_style(p: Colors) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+fn preview_content(c: &Chat) -> (String, String) {
+    let mut sender = String::new();
+    let body = if !c.draft.trim().is_empty() {
+        &c.draft
+    } else if let Some(pin) = &c.pin {
+        return (sender, clip(pin.name(), 26));
+    } else if !c.attachments.is_empty() {
+        return (sender, "Attachment".into());
+    } else if c.reply.is_some() {
+        return (sender, "Reply".into());
+    } else if let Some(m) = c.inbox_preview() {
+        if m.mine {
+            sender.push_str("You: ");
+        } else if c.group {
+            sender = format!("{}: ", m.name.split_whitespace().next().unwrap_or_default());
+        }
+        if m.body.is_empty() {
+            return (clip(&format!("{sender}{}", m.brief()), 26), String::new());
+        }
+        &m.body
+    } else {
+        return (sender, "Open conversation".into());
+    };
+    let used = sender.chars().count();
+    if used >= 26 {
+        return (clip(&format!("{sender}{body}"), 26), String::new());
+    }
+    let limit = 26 - used;
+    if !body.contains(":gm_") {
+        return (sender, clip(body, limit));
+    }
+    // Normalize whitespace before parsing so each PowerUp occupies one slot.
+    let mut body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let display = crate::compose::Display::new(&body);
+    if display.len() > limit {
+        body.truncate(display.byte(limit));
+        body.push('…');
+    }
+    (sender, body)
+}
+
 impl App {
     fn can_create_group(&self) -> bool {
         !self.welcome
@@ -155,53 +196,23 @@ impl App {
 
     fn chat_row(&self, i: usize, c: &Chat, selected: bool, p: Colors) -> View<'static> {
         let latest = c.inbox_preview();
-        let preview = latest
-            .map(|m| {
-                let prefix = if m.mine {
-                    "You: ".to_owned()
-                } else if c.group {
-                    format!("{}: ", m.name.split_whitespace().next().unwrap_or_default())
-                } else {
-                    String::new()
-                };
-                let body = if m.body.contains(":gm_") {
-                    crate::compose::Display::new(&m.body)
-                        .shown
-                        .replace('\u{2003}', "◈")
-                } else {
-                    m.body.replace(['\n', '\r'], " ")
-                };
-                clip(
-                    &format!(
-                        "{}{}",
-                        prefix,
-                        if body.is_empty() { m.brief() } else { body }
-                    ),
-                    26,
-                )
-            })
-            .unwrap_or_else(|| "Open conversation".into());
-        let preview = if !c.draft.trim().is_empty() {
-            clip(c.draft.trim(), 26).replace(['\n', '\r'], " ")
-        } else if let Some(pin) = &c.pin {
-            clip(pin.name(), 26)
-        } else if !c.attachments.is_empty() {
-            "Attachment".into()
-        } else if c.reply.is_some() {
-            "Reply".into()
-        } else {
-            preview
-        };
-        let preview = if let Some(t) = &c.topic {
+        let mut prefix = String::new();
+        if self.layout().rank(c).is_some() {
+            prefix.push_str("Pinned · ");
+        }
+        if c.has_draft() {
+            prefix.push_str("Draft · ");
+        }
+        if let Some(t) = &c.topic {
             let parent = self
                 .chats
                 .iter()
                 .find(|g| g.id == t.parent)
                 .map_or("Group", |g| g.name.as_str());
-            format!("{} · {preview}", clip(parent, 16))
-        } else {
-            preview
-        };
+            prefix.push_str(&format!("{} · ", clip(parent, 16)));
+        }
+        let (sender, body) = preview_content(c);
+        prefix.push_str(&sender);
         let stamp = latest.map_or("", |m| {
             if m.day == "Today" {
                 m.time.as_str()
@@ -210,25 +221,10 @@ impl App {
             }
         });
         let mut bottom = row![
-            container(
-                text(format!(
-                    "{}{}{}",
-                    if self.layout().rank(c).is_some() {
-                        "Pinned · "
-                    } else {
-                        ""
-                    },
-                    if c.has_draft() { "Draft · " } else { "" },
-                    preview
-                ))
-                .font(font(c.unread > 0))
-                .wrapping(text::Wrapping::None)
+            container(self.inline_preview(prefix, &body, c.unread > 0, p))
                 .height(19)
-                .size(13)
-                .color(if c.unread > 0 { p.ink } else { p.muted })
-            )
-            .clip(true)
-            .width(Fill)
+                .clip(true)
+                .width(Fill)
         ]
         .align_y(Center);
         if c.unread > 0 {
@@ -794,4 +790,40 @@ pub(super) fn rail_menu(body: View<'static>) -> View<'static> {
         Msg::Privacy(..) => msg,
         _ => Msg::RailAction(Box::new(msg)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_service::ChatService;
+
+    #[tokio::test]
+    async fn preview_keeps_powerups_whole_and_respects_the_sender_and_draft() {
+        let service = local_service::LocalService::default();
+        let mut message = service
+            .conversations()
+            .await
+            .unwrap()
+            .remove(0)
+            .latest
+            .unwrap();
+        message.author.name = "Kai Taylor".into();
+        message.body = ":gm_3_4:".into();
+        let mut chat = Chat::default();
+        chat.group = true;
+        chat.entries.push_back(Entry::from_message(message, "me"));
+        assert_eq!(preview_content(&chat), ("Kai: ".into(), ":gm_3_4:".into()));
+        let m = chat.entries.back_mut().unwrap();
+        m.mine = true;
+        m.body = "123456789012345678\n:gm_3_4::gm_12_3:more".into();
+        assert_eq!(
+            preview_content(&chat),
+            (
+                "You: ".into(),
+                "123456789012345678 :gm_3_4::gm_12_3:…".into()
+            )
+        );
+        chat.draft = "🙂 :gm_0_1:".into();
+        assert_eq!(preview_content(&chat), (String::new(), chat.draft.clone()));
+    }
 }
