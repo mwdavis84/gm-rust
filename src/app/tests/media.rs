@@ -246,4 +246,5 @@ async fn compression_requires_approval_and_only_affects_the_correct_draft() {
     assert_eq!(image::load_from_memory(&original).unwrap().width(), 10001);
 }
 
+mod copy;
 mod voice_notes;

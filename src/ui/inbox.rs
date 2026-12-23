@@ -6,7 +6,7 @@ const FOLDERS: [(Folder, &str); 3] = [
     (Folder::Friends, "Friends"),
     (Folder::Teams, "Teams"),
 ];
-fn menu_option(path: &str, label: &'static str, msg: Msg, p: Colors) -> View<'static> {
+pub(super) fn menu_option(path: &str, label: &'static str, msg: Msg, p: Colors) -> View<'static> {
     button(
         row![
             icon(path, p.muted, 16., false),
@@ -23,7 +23,7 @@ fn menu_option(path: &str, label: &'static str, msg: Msg, p: Colors) -> View<'st
     .into()
 }
 
-fn menu_style(p: Colors) -> impl Fn(&Theme) -> container::Style {
+pub(super) fn menu_style(p: Colors) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(p.side.into()),
         border: Border::default().color(p.rule).rounded(9).width(1),

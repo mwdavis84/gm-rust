@@ -142,10 +142,11 @@ impl App {
     }
     pub(super) fn paste(&mut self, i: usize) -> Task<Msg> {
         let epoch = self.epoch;
+        let clipboard = self.layers.copy.clipboard.clone();
         self.chats[i].preparing += 1;
         Task::perform(
-            async {
-                tokio::task::spawn_blocking(compose::clipboard)
+            async move {
+                tokio::task::spawn_blocking(move || compose::clipboard(clipboard.file()))
                     .await
                     .unwrap_or_else(|_| Err("Clipboard unavailable".into()))
             },

@@ -32,6 +32,13 @@ pub(super) fn layer<'a>(id: Id, content: View<'a>, active: bool) -> View<'a> {
         kind: Kind::Layer(active.then(|| widget::Id::from(format!("active-{id:?}")))),
     })
 }
+/// Viewer surfaces are outside the timeline, so capture their window coordinates here.
+pub(super) fn viewer(id: Id, child: View<'_>) -> View<'_> {
+    iced::Element::new(Control {
+        child,
+        kind: Kind::Viewer(id),
+    })
+}
 /// Wrap a message row so Tab can stop on it. Enter or Space publishes `action`;
 /// [`locate`] reports the row's key when it, or a control inside it, has focus.
 pub(super) fn row<'a>(content: impl Into<View<'a>>, key: String, action: Msg) -> View<'a> {
@@ -192,6 +199,7 @@ fn first_button(t: &mut Tree) -> Option<&mut Focus> {
     t.children.iter_mut().find_map(first_button)
 }
 enum Kind {
+    Viewer(Id),
     Disclosure(bool),
     Layer(Option<widget::Id>),
     Button(Box<Msg>),
@@ -229,7 +237,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
     }
     fn operate(&mut self, t: &mut Tree, l: Layout<'_>, r: &Renderer, op: &mut dyn Operation) {
         match &self.kind {
-            Kind::Layer(_) | Kind::Disclosure(_) => {
+            Kind::Layer(_) | Kind::Disclosure(_) | Kind::Viewer(_) => {
                 if let Kind::Layer(scope) = &self.kind {
                     op.container(scope.as_ref(), l.bounds());
                 }
@@ -268,6 +276,18 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
             return;
         }
         let focused = t.state.downcast_mut::<Focus>();
+        if let Kind::Viewer(id) = self.kind
+            && matches!(
+                e,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right))
+            )
+            && !shell.is_event_captured()
+            && let Some(at) = cursor.position_over(l.bounds())
+        {
+            shell.capture_event();
+            shell.publish(Msg::View(crate::viewer::Action::Menu(id, at)));
+            return;
+        }
         if let Kind::Button(action) = &self.kind
             && let Msg::Select(i) = action.as_ref()
             && !shell.is_event_captured()

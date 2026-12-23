@@ -180,7 +180,10 @@ async fn keyboard_menu_opens_at_the_focused_row_and_closes_on_reaction() {
     let _ = app.update(Msg::MenuAt(id, "missing".into(), at));
     assert!(app.fx.menu.is_none());
     let _ = app.update(Msg::MenuAt(id, mid.clone(), at));
-    assert_eq!(app.fx.menu, Some((id, at, mid.clone(), text)));
+    assert!(
+        matches!(&app.fx.menu, Some((w, point, activity::Menu::Message { mid: key, body, media: None }))
+        if *w == id && *point == at && key == &mid && body == &text)
+    );
     // A second key press while the menu is open leaves it where it is.
     let _ = app.update(Msg::KeyMenu(id));
     assert!(app.fx.menu.as_ref().is_some_and(|m| m.1 == at));

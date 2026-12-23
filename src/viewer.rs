@@ -1,4 +1,6 @@
 //! Shared lightbox, gallery and native media handoff. All I/O stays off the UI thread.
+mod copy;
+pub use copy::Source;
 mod voice;
 use crate::app::{App, Msg};
 use chat_service::{Bytes, GalleryItem, GalleryPage, Media, Service};
@@ -101,6 +103,7 @@ pub(crate) fn hydrate_files(items: &mut [GalleryItem], details: &[(String, Strin
 
 #[derive(Default)]
 pub struct Layers {
+    pub copy: copy::State,
     pub editing: Option<(Id, usize)>,
     pub galleries: HashSet<Id>,
     pub file_filters: HashMap<Id, String>,
@@ -160,6 +163,10 @@ pub struct Viewer {
 }
 #[derive(Clone)]
 pub enum Action {
+    Menu(Id, Point),
+    Copy(Id, Source),
+    Copied(u64, u64, Result<(), String>),
+    ClearCopy(u64, u64),
     Paste(Id),
     Gallery(Id),
     Files(Id, Option<String>),
@@ -208,6 +215,9 @@ impl App {
     pub fn media_action(&mut self, action: Action) -> Task<Msg> {
         let epoch = self.epoch;
         match action {
+            Action::Menu(..) | Action::Copy(..) | Action::Copied(..) | Action::ClearCopy(..) => {
+                return self.copy_action(action);
+            }
             Action::Paste(id)
                 if self.desktop.panel.is_none()
                     && !self.layers.open(id)
@@ -417,14 +427,7 @@ impl App {
                         if let Some(f) = cached {
                             return Ok(f);
                         }
-                        let data = match media {
-                            Media::Clip(bytes, _) => bytes,
-                            Media::Video { url, .. } => service.video(&url).await?,
-                            _ => return Err("Video unavailable".into()),
-                        };
-                        tokio::task::spawn_blocking(move || video_file(data))
-                            .await
-                            .map_err(|_| "Video unavailable")?
+                        prepare_video(service, media).await
                     },
                     move |r| Msg::View(Action::Ready(epoch, id, i, serial, key.clone(), r)),
                 );
@@ -506,19 +509,32 @@ impl App {
         Task::none()
     }
 }
+async fn prepare_video(service: Service, media: Media) -> Result<Arc<tempfile::TempPath>, String> {
+    let data = match media {
+        Media::Clip(bytes, _) => bytes,
+        Media::Video { url, .. } => service.video(&url).await?,
+        _ => return Err("Video unavailable".into()),
+    };
+    tokio::task::spawn_blocking(move || video_file(data))
+        .await
+        .map_err(|_| "Video unavailable")?
+}
 fn video_file(data: Bytes) -> Result<Arc<tempfile::TempPath>, String> {
-    use std::io::Write;
-    if data.get(4..8) != Some(b"ftyp") {
+    if data.len() > chat_service::MAX_VIDEO_BYTES || data.get(4..8) != Some(b"ftyp") {
         return Err("This video format is unsupported.".into());
     }
+    media_file(&data, ".mp4")
+}
+fn media_file(data: &[u8], suffix: &str) -> Result<Arc<tempfile::TempPath>, String> {
+    use std::io::Write;
     let mut f = tempfile::Builder::new()
         .prefix("CrabMe-")
-        .suffix(".mp4")
+        .suffix(suffix)
         .tempfile()
-        .map_err(|_| "Cannot prepare video")?;
-    f.write_all(&data).map_err(|_| "Cannot write video")?;
+        .map_err(|_| "Cannot prepare media file.")?;
+    f.write_all(data).map_err(|_| "Cannot write media file.")?;
     let path = f.into_temp_path();
-    // The default player opens this file, so tag it like a download.
+    // Other apps may open the file, so tag it like a download.
     crate::zone::mark(&path);
     Ok(Arc::new(path))
 }
@@ -534,8 +550,8 @@ fn play(epoch: u64, i: usize, path: Arc<tempfile::TempPath>) -> Task<Msg> {
         move |r| Msg::View(Action::Played(epoch, i, r)),
     )
 }
-async fn save(service: Service, image: Media) -> Result<bool, String> {
-    let (data, ext) = match image {
+async fn original(service: Service, image: Media) -> Result<(Bytes, &'static str), String> {
+    Ok(match image {
         Media::Illustration(svg) => (Bytes::from_static(svg), "svg"),
         Media::Video { .. } | Media::File { .. } | Media::Clip(..) => {
             return Err("Use the video player to save this clip".into());
@@ -556,7 +572,10 @@ async fn save(service: Service, image: Media) -> Result<bool, String> {
             };
             (b, ext)
         }
-    };
+    })
+}
+async fn save(service: Service, image: Media) -> Result<bool, String> {
+    let (data, ext) = original(service, image).await?;
     let Some(dest) = rfd::AsyncFileDialog::new()
         .set_file_name(format!("{}.{ext}", crate::branding::NAME))
         .add_filter("Image", &[ext])
