@@ -10,6 +10,14 @@ use std::{
 
 pub type Offsets = Rc<RefCell<HashMap<(Id, usize), f32>>>;
 pub type Pointers = Rc<RefCell<HashMap<Id, (Point, Rectangle)>>>;
+pub enum Menu {
+    Message {
+        mid: String,
+        body: String,
+        media: Option<Media>,
+    },
+    Viewer,
+}
 #[derive(Default)]
 pub struct Activity {
     pub picker_search: String,
@@ -24,7 +32,7 @@ pub struct Activity {
     pub restore: HashMap<Id, f32>,
     pub jump_error: HashMap<Id, &'static str>,
     pub jumps: HashMap<Id, (u64, Option<String>)>,
-    pub menu: Option<(Id, Point, String, String)>,
+    pub menu: Option<(Id, Point, Menu)>,
     pub hover_version: u64,
     pub hover: Option<(Id, Point, usize, String, Icon)>,
     pub burst: Option<(Id, Point, Icon, Instant)>,
@@ -100,6 +108,33 @@ fn stream(feed: &Feed) -> impl iced::futures::Stream<Item = Msg> + use<> {
     })
 }
 impl App {
+    pub(super) fn message_menu(
+        &mut self,
+        id: Id,
+        mid: String,
+        at: Point,
+        media: Option<Media>,
+    ) -> bool {
+        let Some(entry) = self
+            .chats
+            .get(self.index(id))
+            .and_then(|c| c.entries.iter().find(|m| m.id == mid))
+        else {
+            return false;
+        };
+        self.fx.hover = None;
+        self.fx.menu = Some((
+            id,
+            at,
+            Menu::Message {
+                mid,
+                body: entry.menu_text(),
+                media,
+            },
+        ));
+        true
+    }
+
     pub(super) fn feed(&self) -> Subscription<Msg> {
         Subscription::run_with(Feed(self.epoch, self.active.service.clone()), stream)
     }

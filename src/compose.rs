@@ -525,8 +525,15 @@ pub enum Paste {
     Image(crate::prepare::Prepared),
     Text(String),
 }
-pub fn clipboard() -> Result<Paste, String> {
+pub fn clipboard(copied: Option<std::sync::Arc<tempfile::TempPath>>) -> Result<Paste, String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|_| "Clipboard unavailable.")?;
+    // Only follow file references to the attachment we put on the clipboard.
+    if let Some(path) = copied
+        && let Ok(files) = clipboard.get().file_list()
+        && matches!(files.as_slice(), [file] if file == &**path)
+    {
+        return crate::prepare::prepare(path.to_path_buf()).map(Paste::Image);
+    }
     let Ok(bitmap) = clipboard.get_image() else {
         return Ok(Paste::Text(clipboard.get_text().unwrap_or_default()));
     };

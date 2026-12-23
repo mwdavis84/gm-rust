@@ -18,6 +18,12 @@ Select **Files** to filter loaded documents by name. **Load older files** reques
 
 Click an image, GIF or photo avatar to open the same [viewer](../src/viewer.rs). Use the wheel, zoom buttons or two-finger pinch on supported touchscreens. Drag to pan and click the percentage to reset. The viewer requests the original image and bypasses chat thumbnail downsampling for stills. Tap once to toggle the caption. **Jump to message** appears when that message is in the open conversation's loaded history. The download button saves the original file. Escape returns to the gallery or conversation.
 
+## Copying media
+
+Right-click an attachment in a conversation or the open viewer and choose **Copy image** or **Copy video**. In a message with several attachments, the one you clicked is copied. **Copy message** still copies text. In the viewer, Escape dismisses the menu before closing the viewer.
+
+Still images paste at their original resolution. GIFs, other animated images and MP4s paste as files to preserve the full animation or clip. Paste them into CrabMe or another app that accepts files while CrabMe is open. CrabMe keeps a temporary file for the last media copy until you copy other media, switch accounts or exit. The Windows player reuses the downloaded MP4. On macOS and Linux, copy videos from the conversation before opening the system player.
+
 ## Video playback
 
 Click a video in a draft, conversation or gallery. On Windows, [MediaPlayer](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer) decodes video on a worker thread. Direct3D frames are displayed inside the originating window at up to 1,280 pixels on the long side. The client hides duplicated GroupMe video URLs and their web previews in messages with a matching video attachment. Use the bottom controls to pause, seek and mute. Escape stops playback. If playback fails, a button offers the system player. Other platforms use the system player. The app downloads clips on demand into temporary MP4 files. It keeps up to four paths per session for replay and attempts cleanup when they are released. The video download limit is 350 MiB.

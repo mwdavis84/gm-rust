@@ -435,6 +435,7 @@ impl App {
         let dialog = d.panel.as_ref().is_some_and(|(w, _, _)| *w == id);
         let appearance = d.appearance.as_ref().filter(|e| e.window == id);
         let chat_menu = self.organization.menu.filter(|_| id == self.main);
+        let menu = self.fx.menu.as_ref().filter(|x| x.0 == id);
         let modal = chat_menu.is_some()
             || appearance.is_some()
             || confirm
@@ -442,7 +443,7 @@ impl App {
             || self.layers.open(id)
             || dialog
             || self.picker.as_ref().is_some_and(|x| x.0 == id)
-            || self.fx.menu.as_ref().is_some_and(|x| x.0 == id);
+            || menu.is_some();
         let mut scene = stack![tab::layer(id, base, !modal)];
         if let Some((i, at)) = chat_menu {
             return scene
@@ -511,7 +512,7 @@ impl App {
             ));
         }
         if let Some(viewer) = self.layers.images.get(&id) {
-            scene = scene.push(tab::layer(id, self.lightbox(id, viewer, p), true));
+            scene = scene.push(tab::layer(id, self.lightbox(id, viewer, p), menu.is_none()));
         }
         use iced::widget::pin;
         let bounds = self
@@ -584,16 +585,24 @@ impl App {
                     .y((pt.y - size - 62. * t).max(0.)),
             );
         }
-        if let Some((w, pt, mid, body)) = &self.fx.menu
-            && *w == id
-        {
+        if let Some((_, pt, activity::Menu::Message { mid, body, media })) = menu {
             let i = self.index(id);
-            let mut items = column![action(
+            let mut items = column![];
+            let mut count = 4;
+            if let Some(media) = media {
+                let source = crate::viewer::Source::Attachment(media.clone());
+                items = items.push(action(
+                    source.label(),
+                    Msg::View(Action::Copy(id, source)),
+                    p,
+                ));
+                count += 1;
+            }
+            items = items.push(action(
                 "Reply",
                 Msg::Desk(Cmd::Reply(id, i, mid.clone())),
-                p
-            )];
-            let mut count = 4;
+                p,
+            ));
             // The hover tools are mouse-first; repeat them here for keyboard users.
             if self.active.caps.like {
                 count += 2;
@@ -722,7 +731,29 @@ impl App {
             } else {
                 self.player_view(id, v)
             };
-            scene = scene.push(tab::layer(id, view, true));
+            scene = scene.push(tab::layer(id, view, menu.is_none()));
+        }
+        if let Some((_, at, activity::Menu::Viewer)) = menu
+            && let Some(source) = self.layers.viewer_source(id)
+        {
+            scene = scene.push(tab::layer(
+                id,
+                attachments::copy_menu(id, *at, source, p),
+                true,
+            ));
+        }
+        if let Some((w, status)) = &self.layers.copy.status
+            && *w == id
+        {
+            scene = scene.push(
+                container(
+                    container(text(status.as_str()).size(14).color(p.ink))
+                        .padding([8, 16])
+                        .style(inbox::menu_style(p)),
+                )
+                .center_x(Fill)
+                .padding(16),
+            );
         }
         scene.into()
     }

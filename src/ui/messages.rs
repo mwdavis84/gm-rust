@@ -326,7 +326,7 @@ impl App {
                     .padding(iced::Padding::default().bottom(self.message_spacing()))
                     .width(Fill),
             )
-            .on_right_press(Msg::Menu(id, e.id.clone(), e.menu_text())),
+            .on_right_press(Msg::Menu(id, e.id.clone(), None)),
             e.id.clone(),
             Msg::KeyMenu(id),
         )

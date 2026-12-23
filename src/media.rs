@@ -53,17 +53,33 @@ fn reserve_pixels(decoder: &mut impl ImageDecoder, mut limits: ::image::Limits) 
     limits.reserve(decoder.total_bytes()).ok()?;
     decoder.set_limits(limits).ok()
 }
+pub(crate) fn image_limits() -> ::image::Limits {
+    let mut limits = ::image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits.max_image_width = Some(10000);
+    limits.max_image_height = Some(10000);
+    limits
+}
+
+pub(crate) fn still_image(mut input: ImageReader<Cursor<Bytes>>) -> Option<::image::DynamicImage> {
+    let limits = image_limits();
+    input.limits(limits.clone());
+    let mut decoder = input.into_decoder().ok()?;
+    reserve_pixels(&mut decoder, limits)?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(::image::metadata::Orientation::NoTransforms);
+    let mut img = ::image::DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    Some(img)
+}
 fn decode_part(
     data: Bytes,
     original: bool,
     pack: Option<bool>,
     local: bool,
 ) -> Option<Arc<Frames>> {
-    let mut limits = ::image::Limits::default();
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    limits.max_image_width = Some(10000);
-    limits.max_image_height = Some(10000);
-    let mut input = ImageReader::new(Cursor::new(data.clone()))
+    let input = ImageReader::new(Cursor::new(data.clone()))
         .with_guessed_format()
         .ok()?;
     let mut reduced_still = false;
@@ -71,7 +87,7 @@ fn decode_part(
     let mut bytes = 0;
     if pack.is_none()
         && (local || input.format() == Some(ImageFormat::Gif))
-        && let Some(animation) = crate::photo::animation(&data, limits.clone()).ok()?
+        && let Some(animation) = crate::photo::animation(&data, image_limits()).ok()?
     {
         let (w, h) = input.into_dimensions().ok()?;
         if w as u64 * h as u64 > 12_000_000 {
@@ -119,14 +135,7 @@ fn decode_part(
             )
         }));
     } else {
-        input.limits(limits.clone());
-        let mut decoder = input.into_decoder().ok()?;
-        reserve_pixels(&mut decoder, limits)?;
-        let orientation = decoder
-            .orientation()
-            .unwrap_or(::image::metadata::Orientation::NoTransforms);
-        let mut img = ::image::DynamicImage::from_decoder(decoder).ok()?;
-        img.apply_orientation(orientation);
+        let mut img = still_image(input)?;
         if let Some(light) = pack {
             img = pack_icon(img, light)
         }

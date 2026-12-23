@@ -128,7 +128,7 @@ pub enum Msg {
     Preview(String),
     Previewed(u64, String, Option<chat_service::LinkPreview>),
     Copy(String),
-    Menu(Id, String, String),
+    Menu(Id, String, Option<Media>),
     /// Open the context menu of the focused message row in a window.
     KeyMenu(Id),
     /// Open a message's context menu at a window-relative point.
@@ -705,29 +705,27 @@ impl App {
                     }
                 }
             }
-            Msg::Menu(id, mid, body) => {
-                self.fx.hover = None;
-                self.fx.menu = Some((id, self.fx.point(id), mid, body));
-            }
             Msg::Copy(body) => {
                 self.fx.menu = None;
+                self.layers.copy.cancel();
                 return iced::clipboard::write(body);
+            }
+            Msg::KeyMenu(id)
+                if self.fx.menu.is_none() && self.layers.viewer_source(id).is_some() =>
+            {
+                return self.media_action(viewer::Action::Menu(id, self.fx.point(id)));
             }
             Msg::KeyMenu(id) if self.fx.menu.is_none() => {
                 return crate::ui::tab::locate(id).map(move |(mid, at)| Msg::MenuAt(id, mid, at));
             }
             Msg::KeyMenu(_) => {}
+            Msg::Menu(id, mid, media) => {
+                self.message_menu(id, mid, self.fx.point(id), media);
+            }
             Msg::MenuAt(id, mid, at) => {
-                let i = self.index(id);
-                let Some(body) = self
-                    .chats
-                    .get(i)
-                    .and_then(|c| c.entries.iter().find(|m| m.id == mid).map(Entry::menu_text))
-                else {
+                if !self.message_menu(id, mid, at, None) {
                     return Task::none();
-                };
-                self.fx.hover = None;
-                self.fx.menu = Some((id, at, mid, body));
+                }
                 // Move focus into the menu; the row keeps its own focus for
                 // when the menu closes.
                 return crate::ui::tab::traverse(id, false);

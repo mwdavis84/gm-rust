@@ -12,6 +12,35 @@ const DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5";
 const PLUS: &str = "M5 12h14M12 5v14";
 const MINUS: &str = "M5 12h14";
 
+pub(super) fn copy_menu(
+    id: Id,
+    at: iced::Point,
+    source: crate::viewer::Source,
+    p: Colors,
+) -> View<'static> {
+    responsive(move |size| {
+        let item = inbox::menu_option(
+            "M8 8h12v13H8zM16 5V3H4v13h1",
+            source.label(),
+            Msg::View(Action::Copy(id, source.clone())),
+            p,
+        );
+        let menu = container(item)
+            .width(152)
+            .padding(6)
+            .style(inbox::menu_style(p));
+        let pinned = iced::widget::pin(opaque(menu))
+            .x(at.x.min(size.width - 160.).max(8.))
+            .y(at.y.min(size.height - 52.).max(8.));
+        opaque(
+            mouse_area(container(pinned).width(Fill).height(Fill))
+                .on_press(Msg::HideMenu)
+                .on_right_press(Msg::HideMenu),
+        )
+    })
+    .into()
+}
+
 const PIN: &str =
     "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0";
 pub(super) fn place_card(pin: &chat_service::Place, p: Colors) -> View<'static> {
@@ -474,15 +503,19 @@ impl App {
         p: Colors,
     ) -> View<'static> {
         if let Media::File { name, size, .. } = m {
-            clickable(document(name, *size, p), Msg::SaveFile(i, m.clone()))
-        } else if matches!(m, Media::Video { .. } | Media::Clip(..)) {
+            return clickable(document(name, *size, p), Msg::SaveFile(i, m.clone()));
+        }
+        let tile = if matches!(m, Media::Video { .. } | Media::Clip(..)) {
             self.video_tile(id, i, m, p, 302., 170.)
         } else {
             clickable(
                 self.picture(m, 302.),
                 Msg::View(Action::Post(id, m.clone(), Box::new(e.clone()))),
             )
-        }
+        };
+        mouse_area(tile)
+            .on_right_press(Msg::Menu(id, e.id.clone(), Some(m.clone())))
+            .into()
     }
 
     fn gallery_grid(&self, id: Id, i: usize, width: f32, p: Colors) -> View<'_> {
@@ -830,7 +863,7 @@ impl App {
                 });
             image = image.push(container(strip).align_bottom(Fill).width(Fill));
         }
-        let mut view = column![bar, image];
+        let mut view = column![bar, tab::viewer(id, image.into())];
         let key = match &v.image {
             Media::Remote(key) | Media::Encoded(key, _) => Some(key),
             _ => None,
@@ -973,10 +1006,16 @@ impl App {
         }
         .align_y(Center)
         .width(Fill);
+        let middle = container(middle).center(Fill).into();
+        let middle = if cut.is_none() && v.file.is_some() {
+            tab::viewer(id, middle)
+        } else {
+            middle
+        };
         opaque(
             container(column![
                 container(title).padding([0, 12]).height(48).align_y(Center),
-                container(middle).center(Fill),
+                middle,
                 container(controls)
                     .height(64)
                     .padding([0, 12])

@@ -21,6 +21,8 @@ For visual checks, [regenerate the fixture screenshots](screenshots.md) and comp
 
 ## Windows integration tests
 
+The optional media clipboard test replaces the system clipboard with a synthetic bitmap and then a two-frame GIF. Run `cargo test --locked -p CrabMe clipboard_round_trip -- --ignored` when it is safe to overwrite the clipboard. It checks that pasting into CrabMe preserves the GIF bytes.
+
 The ignored Windows toast test sends a synthetic notification, checks its title, preview and avatar markup in notification history and removes the test entry. The optional credential store test saves, reads and deletes a test token in the current user's store, restoring any remembered sign-in. It never contacts GroupMe.
 
 ```powershell
