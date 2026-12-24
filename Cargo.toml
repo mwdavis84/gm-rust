@@ -43,7 +43,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sys-locale = "0.3"
 pure-rust-locales = "0.8"
 qrcode = { version = "0.14", default-features = false }
-rqrr = "0.10"
+rqrr = "0.11"
 
 [profile.dev]
 debug = 0
